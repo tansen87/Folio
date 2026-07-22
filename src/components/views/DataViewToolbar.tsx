@@ -1,17 +1,14 @@
 import { IconDecimal } from '@tabler/icons-react';
-import * as dialog from '@tauri-apps/plugin-dialog';
 
 import {
   CodeIcon,
   CrossIcon,
-  DownloadIcon,
   EyeIcon,
   RefreshCw,
 } from 'lucide-react';
 
 import { Stack, ToolbarContainer } from '@/components/Toolbar';
 
-import { exportCsv } from '@/api';
 import { TransposeIcon } from '@/components/custom/Icons';
 import { TooltipButton } from '@/components/custom/button';
 import { Pagination } from '@/components/custom/pagination';
@@ -20,7 +17,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from '@/components/ui/hover-card';
-import { toast } from '@/lib/toast';
+import { ExportFileDialog } from '@/pages/sidebar/dialog/ExportFileDialog';
 
 export interface DataViewToolbarProps {
   dbId: string;
@@ -61,27 +58,6 @@ export function DataViewToolbar({
   setTranspose,
   setCross,
 }: DataViewToolbarProps) {
-  const handleExport = async () => {
-    const file = await dialog.save({
-      title: 'Export',
-      defaultPath: `xxx-${new Date().getTime()}.csv`,
-      filters: [{ name: 'CSV', extensions: ['csv'] }, { name: 'Parquet', extensions: ['parquet'] }, {
-        name: 'XLSX',
-        extensions: ['xlsx'],
-      }],
-    });
-    if (file && sql) {
-      const info = toast.loading('Exporting file...');
-      await exportCsv({ file, dbId, sql }).then(() => {
-        toast.dismiss(info);
-        toast.success("Export file successfully");
-      }).catch((e) => {
-          toast.dismiss(info);
-          toast.error(`Failed to export file: ${e}`);
-        });
-    }
-  };
-
   return (
     <ToolbarContainer>
       <Stack>
@@ -142,11 +118,7 @@ export function DataViewToolbar({
           onClick={setShowValue}
           tooltip="Value Viewer"
         />
-        <TooltipButton
-          icon={<DownloadIcon />}
-          tooltip="Export to CSV"
-          onClick={handleExport}
-        />
+        <ExportFileDialog dbId={dbId} sql={sql || ''} />
       </Stack>
     </ToolbarContainer>
   );

@@ -92,10 +92,10 @@ impl Connection for FolderConnection {
     name.to_string()
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str) -> Result<()> {
+  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
     let conn = self.connect()?;
 
-    let _ = duckdb_sync::export(&conn, sql, file, format)?;
+    let _ = duckdb_sync::export(&conn, sql, file, format, separator)?;
 
     Ok(())
   }

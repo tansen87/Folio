@@ -102,8 +102,8 @@ impl Connection for DuckDbConnection {
     }
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str) -> Result<()> {
-    self.connect()?.export(sql, file, format)?;
+  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
+    self.connect()?.export(sql, file, format, separator)?;
     Ok(())
   }
   fn start_quote(&self) -> &'static str {

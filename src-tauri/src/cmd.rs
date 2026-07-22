@@ -119,6 +119,7 @@ pub async fn export(
   sql: String,
   file: String,
   format: Option<String>,
+  separator: Option<String>,
   dialect: DialectPayload,
 ) -> Result<(), String> {
   let d = get_dialect(dialect.clone())
@@ -132,7 +133,7 @@ pub async fn export(
   let re = Regex::new(r"select \* from \((.*?)\) ____ limit 500 offset 0").unwrap();
   let clean_sql = re.replace(&sql, |caps: &regex::Captures| caps[1].to_string());
 
-  d.export(&clean_sql, &file, &format)
+  d.export(&clean_sql, &file, &format, separator.as_deref())
     .await
     .map_err(|e| e.to_string())
 }

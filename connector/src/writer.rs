@@ -10,9 +10,10 @@ use parquet::basic::{Compression, ZstdLevel};
 use parquet::{arrow::ArrowWriter, file::properties::WriterProperties};
 use rust_xlsxwriter::Workbook;
 
-pub fn write_csv(file: &str, batch: &RecordBatch) -> Result<()> {
+pub fn write_csv(file: &str, batch: &RecordBatch, separator: Option<&str>) -> Result<()> {
   let file = File::create(file)?;
-  let builder = WriterBuilder::new().with_header(true);
+  let delimiter = separator.unwrap_or("|").as_bytes()[0];
+  let builder = WriterBuilder::new().with_header(true).with_delimiter(delimiter);
   let mut writer = builder.build(file);
   writer.write(batch)?;
   Ok(())
@@ -69,9 +70,9 @@ pub fn write_xlsx(file: &str, batch: &RecordBatch) -> Result<()> {
   Ok(())
 }
 
-pub fn batch_write(file: &str, batch: &RecordBatch, format: &str) -> Result<()> {
+pub fn batch_write(file: &str, batch: &RecordBatch, format: &str, separator: Option<&str>) -> Result<()> {
   if format == "csv" {
-    write_csv(file, batch)?;
+    write_csv(file, batch, separator)?;
   } else if format == "parquet" {
     write_parquet(file, batch)?;
   } else if format == "xlsx" {

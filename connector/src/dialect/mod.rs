@@ -141,9 +141,9 @@ pub trait Connection: Sync + Send {
     sql
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str) -> Result<()> {
+  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
     let batch = self.query(sql, 0, 0).await?.batch;
-    batch_write(&file, &batch, format)?;
+    batch_write(&file, &batch, format, separator)?;
     Ok(())
   }
 

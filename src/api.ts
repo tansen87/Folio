@@ -105,6 +105,7 @@ export async function exportCsv(
     file: string;
     format?: 'csv' | 'parquet' | 'xlsx';
     dbId?: string;
+    separator?: string;
   },
 ): Promise<ResultType | undefined> {
   const db = getDatabase(params.dbId ?? '');
