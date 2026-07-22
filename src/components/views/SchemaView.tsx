@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { RefreshCw, Search } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { find, showColumns, showSchema } from '@/api';
 import { Loading } from '@/components/views/TableView';

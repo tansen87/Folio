@@ -1,7 +1,8 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use connector::utils::{self, RawArrowData, Title};
+use connector::types::{RawArrowData, Title};
+use connector::utils;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ArrowResponse {
@@ -20,32 +21,34 @@ pub struct ArrowResponse {
 
 impl ArrowResponse {
   pub fn from_raw_data(res: Result<RawArrowData>, elapsed: Option<u128>) -> ArrowResponse {
-    match res {
-      Ok(raw) => match utils::serialize_preview(&raw.batch) {
-        Ok(data) => ArrowResponse {
-          total: raw.total,
-          sql: raw.sql,
-          data,
-          elapsed,
-          titles: raw.titles,
-          ..Self::default()
-        },
-        Err(err) => ArrowResponse {
-          code: 401,
-          elapsed,
-          message: err.to_string(),
-          ..Self::default()
-        },
-      },
+    let raw = match res {
+      Ok(raw) => raw,
       Err(err) => {
         log::error!("Error processing RawArrowData: {}", err);
-        ArrowResponse {
+        return ArrowResponse {
           code: 401,
           elapsed,
           message: err.to_string(),
           ..Self::default()
-        }
+        };
       }
+    };
+
+    match utils::serialize_preview(&raw.batch) {
+      Ok(data) => ArrowResponse {
+        total: raw.total,
+        sql: raw.sql,
+        data,
+        elapsed,
+        titles: raw.titles,
+        ..Self::default()
+      },
+      Err(err) => ArrowResponse {
+        code: 401,
+        elapsed,
+        message: err.to_string(),
+        ..Self::default()
+      },
     }
   }
 }

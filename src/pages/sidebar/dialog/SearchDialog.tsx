@@ -25,8 +25,6 @@ export function SearchDialog(props: DialogProps & { ctx: NodeElementType }) {
   const updateTab = useTabsStore((state) => state.update);
 
   const handleSubmit = async ({ value }: { value: string }) => {
-    console.log(value, ctx);
-
     const path = ctx?.path;
     if (path) {
       const item: SearchContextType = {

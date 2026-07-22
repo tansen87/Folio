@@ -2,14 +2,14 @@ use anyhow::Result;
 use async_trait::async_trait;
 use itertools::Itertools;
 
-use crate::dialect::ast::first_stmt;
-use crate::utils::{Metadata, RawArrowData};
-use crate::utils::{TreeNode, batch_write};
+use crate::dialect::sql::first_stmt;
+use crate::types::{Metadata, RawArrowData, TreeNode};
+use crate::writer::batch_write;
 
-pub mod ast;
 pub mod duckdb;
 pub mod file;
 pub mod folder;
+pub mod sql;
 
 #[async_trait]
 pub trait Connection: Sync + Send {
@@ -42,13 +42,13 @@ pub trait Connection: Sync + Send {
     let stmt = first_stmt(dialect, &sql);
 
     if let Some(ref _stmt) = stmt {
-      sql = ast::limit_stmt(dialect, _stmt, limit, offset).unwrap_or(sql);
+      sql = sql::limit_stmt(dialect, _stmt, limit, offset).unwrap_or(sql);
     }
     let mut res = self.query(&sql, 0, 0).await?;
 
     // get total row count
     if let Some(ref _stmt) = stmt
-      && let Some(count_sql) = ast::count_stmt(dialect, _stmt)
+      && let Some(count_sql) = sql::count_stmt(dialect, _stmt)
     {
       log::info!("count_sql: {count_sql}");
       if let Ok(count) = self.query_count(&count_sql).await {
@@ -147,15 +147,14 @@ pub trait Connection: Sync + Send {
     Ok(())
   }
 
-  async fn find(&self, value: &str, path: &str) -> Result<RawArrowData> {
+  async fn find(&self, _value: &str, _path: &str) -> Result<RawArrowData> {
     unimplemented!()
   }
 
-  async fn execute(&self, sql: &str) -> Result<usize> {
+  async fn execute(&self, _sql: &str) -> Result<usize> {
     unimplemented!()
   }
 
-  /// check if the identifier is valid
   fn validator(&self, _id: &str) -> bool {
     true
   }
@@ -171,22 +170,15 @@ pub trait Connection: Sync + Send {
   fn quote(&self, identifier: &str) -> String {
     let start_quote = self.start_quote();
     let end_quote = self.end_quote();
-    // 1. 检查是否已经正确引用
     if identifier.starts_with(start_quote) && identifier.ends_with(end_quote) {
       return identifier.to_string();
     }
 
-    // 2. 使用配置的验证器判断是否需要引用
     if self.validator(identifier) {
       return identifier.to_string();
     }
 
-    // 3. 执行引用和转义
-    // 转义规则：将标识符中的 "结束引用符" 替换为两个 "结束引用符"
-    // 例如： my"table -> "my""table"  或  my]table -> [my]]table]
     let escaped = identifier.replace(end_quote, &format!("{}{}", end_quote, end_quote));
-
-    // 4. 用开始和结束引用符包裹
     format!("{}{}{}", start_quote, escaped, end_quote)
   }
 }

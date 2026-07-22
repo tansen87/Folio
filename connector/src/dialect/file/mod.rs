@@ -5,8 +5,8 @@ use async_trait::async_trait;
 
 use crate::dialect::Connection;
 use crate::dialect::duckdb::duckdb_sync;
-use crate::utils::RawArrowData;
-use crate::utils::{TreeNode, get_file_name};
+use crate::types::{RawArrowData, TreeNode};
+use crate::utils::get_file_name;
 
 #[derive(Debug, Default)]
 pub struct FileConnection {

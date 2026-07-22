@@ -343,7 +343,6 @@ export const TreeView3 = forwardRef(
           type: 'table',
         };
 
-        console.log('update tab:', item);
         updateTab(item);
       } else {
         console.warn('doubleClick node is null!');

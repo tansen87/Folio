@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use arrow::array::RecordBatch;
 
-use crate::utils::{Metadata, RawArrowData};
-use crate::utils::{Table, Title, TreeNode, build_tree, get_file_name};
+use crate::types::{Metadata, RawArrowData, Table, Title, TreeNode};
+use crate::utils::{build_tree, get_file_name};
 
 #[derive(Debug)]
 pub struct DuckDbSyncConnection {
@@ -26,15 +26,6 @@ impl DuckDbSyncConnection {
     }
     Ok(Self { path, inner, cwd })
   }
-
-  // pub(crate) fn set_cwd(&mut self, cwd: Option<String>) -> duckdb::Result<()> {
-  //   self.cwd = cwd.clone();
-  //   self.inner.execute(
-  //     format!("SET file_search_path='{}'", cwd.unwrap_or_default()).as_str(),
-  //     duckdb::params![],
-  //   )?;
-  //   Ok(())
-  // }
 
   pub(crate) fn show_schema(&self, schema: &str) -> Result<RecordBatch> {
     let sql = format!(
@@ -89,11 +80,6 @@ impl DuckDbSyncConnection {
     self.inner.execute(&sql, [])?;
     Ok(())
   }
-
-  // fn execute_batch(&self, sql: &str) -> Result<()> {
-  //   self.inner.execute_batch(sql)?;
-  //   Ok(())
-  // }
 
   pub fn get_tables(&self) -> Result<Vec<Table>> {
     let sql = r"

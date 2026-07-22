@@ -19,10 +19,6 @@ export function registerUriBasedCompletionProvider(languageId: string) {
     return;
   }
 
-  console.log(
-    `Registering URI-based GLOBAL completion provider for language: ${languageId}`,
-  );
-
   const disposable = monaco.languages.registerCompletionItemProvider(
     languageId,
     {
@@ -35,8 +31,6 @@ export function registerUriBasedCompletionProvider(languageId: string) {
 
   // Store the disposable for potential future cleanup
   globalProviderDisposable[languageId] = disposable;
-
-  console.log(`Provider registered successfully for ${languageId}`);
 
   // Return the disposable in case the caller wants to manage it specifically
   return disposable;
@@ -52,9 +46,7 @@ export function setCompletionsForUri(
     console.error('Cannot set completions for a null or undefined URI.');
     return;
   }
-  console.log(
-    `Setting completion source for URI: ${modelUri}. Type: ${typeof completeMeta}`,
-  );
+
   completionRegistry.set(modelUri, completeMeta);
 }
 

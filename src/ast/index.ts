@@ -17,8 +17,7 @@ export class Parser extends _Parser {
   static async init() {
     await _Parser.init({
       // Optional: Configure locator if WASM files aren't in the default location
-      locateFile(scriptName: string, scriptDirectory: string) {
-        console.log('Locate File:', scriptName, scriptDirectory);
+      locateFile(scriptName: string, _scriptDirectory: string) {
         if (import.meta.env.DEV) {
           return CORE_WASM_PATH;
         }

@@ -20,7 +20,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from '@/components/ui/hover-card';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 export interface DataViewToolbarProps {
   dbId: string;

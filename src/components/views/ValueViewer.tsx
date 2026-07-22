@@ -140,8 +140,6 @@ function CalcViewer({ cells }: { cells?: SelectedCellType[][] | null }) {
     }) ?? [];
   const df = new DataFrame(data);
 
-  console.log(data);
-
   const statsArr = df.statsAll();
   return (
     <Table className="text-xs font-mono">

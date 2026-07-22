@@ -1,13 +1,12 @@
-use std::path::{Path, PathBuf};
-
 use anyhow::Result;
 use async_trait::async_trait;
 use regex::Regex;
 
 use crate::dialect::Connection;
 use crate::dialect::duckdb::duckdb_sync::DuckDbSyncConnection;
-use crate::utils::{Metadata, RawArrowData, TreeNode, detect_separator};
+use crate::types::{Metadata, RawArrowData, TreeNode};
 
+pub mod csv;
 pub mod duckdb_sync;
 
 #[derive(Debug, Default)]
@@ -144,36 +143,4 @@ impl DuckDbConnection {
       self.cwd.clone(),
     )?)
   }
-}
-
-pub async fn csv2duckdb(
-  path: String,
-  quote: String,
-  table_name: String,
-  all_varchar: String,
-) -> Result<String, String> {
-  let parent_path = Path::new(&path).parent().unwrap().to_str().unwrap();
-  let file_stem = Path::new(&path).file_stem().unwrap().to_str().unwrap();
-  let mut insert_path = PathBuf::from(parent_path);
-  insert_path.push(format!("{file_stem}.duckdb"));
-
-  let sep = detect_separator(&path).map_err(|e| e.to_string())?;
-  let sep_str = String::from(sep as char);
-
-  let conn = duckdb::Connection::open(insert_path)
-    .map_err(|e| format!("Failed to open duckdb connection: {e}"))?;
-
-  let idata = format!(
-    "
-    CREATE TABLE {table_name}
-    AS SELECT *
-    FROM read_csv('{path}', all_varchar={all_varchar}, sep='{sep_str}', quote='{quote}');
-    "
-  );
-
-  conn
-    .execute_batch(&idata)
-    .map_err(|e| format!("Failed to insert csv to duckdb: {e}"))?;
-
-  Ok("CSV imported successfully into DuckDB".to_string())
 }

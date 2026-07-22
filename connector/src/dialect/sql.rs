@@ -1,5 +1,4 @@
 use sqlparser::ast::Statement;
-// use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
 
 pub fn count_sql(sql: &str) -> String {
@@ -87,26 +86,6 @@ pub fn limit_stmt(
     _ => None,
   }
 }
-
-// fn parse_order_by_expr(order_by: &str) -> Vec<(String, Option<bool>)> {
-//   let sql = format!("select * from __ order by {order_by}");
-
-//   let dialect = GenericDialect {};
-//   let stmts = Parser::parse_sql(&dialect, &sql).unwrap();
-
-//   let mut exprs = vec![];
-//   for stmt in &stmts {
-//     if let Statement::Query(tmp) = stmt
-//       && let Some(order_by) = &tmp.order_by
-//       && let OrderByKind::Expressions(_exprs) = &order_by.kind
-//     {
-//       for expr in _exprs {
-//         exprs.push((expr.expr.to_string(), expr.options.asc));
-//       }
-//     }
-//   }
-//   exprs
-// }
 
 fn convert_dialect(d: &str) -> Box<dyn sqlparser::dialect::Dialect> {
   match d {

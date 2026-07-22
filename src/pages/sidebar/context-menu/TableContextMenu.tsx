@@ -71,14 +71,12 @@ export function TableContextMenu({
         type: 'table',
       };
 
-      console.log('item', item);
       updateTab!(item);
     }
   };
 
   const handleShowParquet = async (e: Event) => {
     e.stopPropagation();
-    console.log(node);
     const item: TableContextType = {
       id: nanoid(),
       dbId: db.id,
@@ -95,7 +93,6 @@ export function TableContextMenu({
 
   const handleShowCsv = async (e: Event) => {
     e.stopPropagation();
-    console.log(node);
     const item: TableContextType = {
       id: nanoid(),
       dbId: db.id,

@@ -44,7 +44,6 @@ function App() {
     if (autoUpdate) {
       (async () => {
         const update = await check({ proxy });
-        console.log(update);
         if (update?.version != update?.currentVersion) {
           await update?.downloadAndInstall(async (e) => {
             console.log(e);

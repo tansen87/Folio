@@ -4,7 +4,6 @@
 mod api;
 mod cmd;
 
-use std::env;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -31,19 +30,14 @@ fn handle_menu(app: &mut tauri::App) -> tauri::Result<()> {
   let _menu = MenuBuilder::new(app)
     .items(&[&file_menu, &toggle, &help])
     .build()?;
-  // app.set_menu(menu)?;
 
   app.on_menu_event(move |app, event| {
-    println!("{:?}", event.id());
-
     let id = event.id();
     if id == help.id() {
       println!(
         "`check` triggered, do something! is checked? {}",
         help.is_checked().unwrap()
       );
-
-      // open(&self, path, with)
     } else if id == "toggle" {
       println!("toggle triggered!");
     } else if id == "open-directory" {
@@ -61,7 +55,7 @@ fn handle_open_files(app: &mut tauri::App) {
 
   // NOTICE: `args` may include URL protocol (`your-app-protocol://`)
   // or arguments (`--`) if your app supports them.
-  // files may aslo be passed as `file://path/to/file`
+  // files may also be passed as `file://path/to/file`
   for maybe_file in std::env::args().skip(1) {
     log::info!("maybe_file: {:?}", maybe_file);
 
@@ -78,19 +72,21 @@ fn handle_open_files(app: &mut tauri::App) {
       continue;
     }
     files.push(PathBuf::from(maybe_file));
+  }
 
-    log::info!("opened_paths: {:?}", files.clone());
-    handle_file_associations(app.handle().clone(), files.clone());
+  if !files.is_empty() {
+    log::info!("opened_paths: {:?}", files);
+    handle_file_associations(app.handle().clone(), files);
   }
 }
 
 fn handle_file_associations(app: AppHandle, files: Vec<PathBuf>) {
-  let files = files
+  let files: Vec<String> = files
     .into_iter()
     .map(|f| f.to_string_lossy().to_string())
-    .collect::<Vec<_>>();
+    .collect();
 
-  log::info!("opened_files: {:?}", files.clone());
+  log::info!("opened_files: {:?}", files);
   app.state::<OpenedFiles>().0.lock().unwrap().replace(files);
 }
 

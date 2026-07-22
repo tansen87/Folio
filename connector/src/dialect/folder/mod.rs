@@ -9,7 +9,8 @@ use walkdir::WalkDir;
 
 use crate::dialect::Connection;
 use crate::dialect::duckdb::duckdb_sync;
-use crate::utils::{detect_separator, Metadata, RawArrowData, TreeNode};
+use crate::types::{Metadata, RawArrowData, TreeNode};
+use crate::utils::detect_separator;
 
 #[derive(Debug, Default)]
 pub struct FolderConnection {
@@ -126,7 +127,9 @@ impl Connection for FolderConnection {
     } else if ext == "csv" {
       let sep = detect_separator(table).map_err(|e| anyhow::anyhow!("{e}"))?;
       let sep_str = String::from(sep as char);
-      format!("select * from read_csv('{table}', union_by_name=true, filename=true, sep='{sep_str}')")
+      format!(
+        "select * from read_csv('{table}', union_by_name=true, filename=true, sep='{sep_str}')"
+      )
     } else if ext == "xlsx" {
       format!("select * from read_xlsx('{table}', ignore_errors=true)")
     } else {
@@ -161,13 +164,6 @@ impl Connection for FolderConnection {
 }
 
 impl FolderConnection {
-  // fn new(path: &str) -> Self {
-  //   Self {
-  //     path: String::from(path),
-  //     cwd: None,
-  //   }
-  // }
-
   fn connect(&self) -> Result<duckdb::Connection> {
     let conn = duckdb::Connection::open_in_memory()?;
     conn.execute(&format!("SET file_search_path='{}'", self.path.clone()), [])?;
@@ -176,15 +172,13 @@ impl FolderConnection {
 
   fn _all_columns(&self) -> Result<Vec<Metadata>> {
     let extensions = ["csv", "parquet", "xlsx"];
-    // 遍历目录并过滤文件
     let files: Vec<_> = WalkDir::new(self.path.clone())
       .into_iter()
-      .filter_map(|e| e.ok()) // 过滤无效路径[7](@ref)
+      .filter_map(|e| e.ok())
       .filter(|entry| {
         let path = entry.path();
-        // 排除目录，仅保留文件
         path.is_file()
-          && path // 提取扩展名并匹配目标类型
+          && path
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| extensions.contains(&ext.to_lowercase().as_str()))

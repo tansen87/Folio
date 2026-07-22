@@ -3,7 +3,7 @@ import * as dialog from '@tauri-apps/plugin-dialog';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { invoke } from '@tauri-apps/api/core';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { getDB } from '@/api';
 import { Dialog } from '@/components/custom/Dialog';
@@ -33,11 +33,12 @@ export function LoadCsvFileDialog() {
         quote: '"',
         tableName: 't1',
         allVarchar: 'true',
+        chunkSize: '1000000',
     },
   });
 
-  async function onSubmit(values: { path: string; quote: string; tableName: string; allVarchar: string; }) {
-    const { path, quote, tableName, allVarchar } = values;
+  async function onSubmit(values: { path: string; quote: string; tableName: string; allVarchar: string; chunkSize: string }) {
+    const { path, quote, tableName, allVarchar, chunkSize: chunkSizeStr } = values;
 
     if (!path) {
       toast.error('"Csv path" cannot be empty');
@@ -49,7 +50,8 @@ export function LoadCsvFileDialog() {
     }
 
     try {
-      const result = await invoke("load_csv", { path, quote, tableName, allVarchar });
+      const chunkSize = chunkSizeStr ? parseInt(chunkSizeStr, 10) : undefined;
+      const result = await invoke("load_csv", { path, quote, tableName, allVarchar, chunkSize });
 
       const duckdbConfig: DuckdbConfig = {
         path: path.replace(/\.[^/.]+$/, '.duckdb'),
@@ -155,6 +157,25 @@ export function LoadCsvFileDialog() {
                 </FormItem>
               )}
             />
+            <FormField
+              control={form.control}
+              name="chunkSize"
+              render={({ field }) => (
+                <FormItem className="flex items-center w-full">
+                  <FormLabel className="w-1/8 mt-2">Chunk Size</FormLabel>
+                  <FormControl className="flex-grow">
+                    <Input
+                      {...field}
+                      type="number"
+                      placeholder="Empty for no splitting"
+                      min="0"
+                      className="w-full"
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </div>
         </form>
       </Form>
@@ -162,20 +183,13 @@ export function LoadCsvFileDialog() {
         <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
           Cancel
         </Button>
-        <Button 
-          type="submit" 
+        <Button
+          type="submit"
           onClick={async (e) => {
             e.preventDefault();
             setIsSubmitting(true);
-
-            const success = await form.handleSubmit(async (values) => {
-              return await onSubmit(values);
-            })();
-
-            if (success) {
-              setOpen(false);
-            }
-
+            const success = await onSubmit(form.getValues());
+            if (success) setOpen(false);
             setIsSubmitting(false);
           }}
           disabled={isSubmitting}

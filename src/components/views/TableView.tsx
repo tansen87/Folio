@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { Loader2Icon } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 
 import { CanvasTable } from '@/components/tables';
 import { cn } from '@/lib/utils';
