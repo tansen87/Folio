@@ -33,7 +33,7 @@ export function LoadCsvFileDialog() {
         quote: '"',
         tableName: 't1',
         allVarchar: 'true',
-        chunkSize: '1000000',
+        chunkSize: '2000000',
     },
   });
 

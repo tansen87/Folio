@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::utils::detect_separator;
 
-const DEFAULT_CHUNK_SIZE: usize = 1_000_000;
+const DEFAULT_CHUNK_SIZE: usize = 2_000_000;
 
 pub async fn csv2duckdb(
   path: String,
@@ -33,12 +33,22 @@ pub async fn csv2duckdb_with_options(
   let conn = duckdb::Connection::open(&db_path)
     .map_err(|e| format!("Failed to open duckdb connection: {e}"))?;
 
+  // For large files, always use direct import — DuckDB's parallel reader
+  // handles multi-GB files better than Rust-side splitting ever could.
+  // Only split when the caller explicitly requests a small chunk_size.
+  let file_size = std::fs::metadata(&path)
+    .map(|m| m.len())
+    .unwrap_or(0);
+
   let should_split = match chunk_size {
-    Some(cs) if cs > 0 => {
-      let file_size = std::fs::metadata(&path)
-        .map(|m| m.len())
-        .unwrap_or(0);
-      file_size > 0 && should_split_file(&path, cs)?
+    Some(cs) if cs > 0 && file_size > 0 => {
+      // Skip splitting for files > 4GB — DuckDB's native parallel reader
+      // is faster than reading the file 3x in Rust.
+      if file_size > 8 * 1024 * 1024 * 1024 {
+        false
+      } else {
+        should_split_file(&path, cs)?
+      }
     }
     _ => false,
   };
@@ -73,7 +83,16 @@ fn import_direct(
   all_varchar: &str,
 ) -> Result<String, String> {
   let sql = format!(
-    "CREATE TABLE {table_name} AS SELECT * FROM read_csv('{path}', delim='{sep_str}', quote='{quote}', all_varchar={all_varchar}, parallel=true, sample_size=1000, buffer_size=2097152);"
+    "CREATE TABLE {table_name} AS 
+    SELECT * FROM read_csv(
+      '{path}',
+      delim='{sep_str}',
+      quote='{quote}',
+      all_varchar={all_varchar},
+      parallel=true,
+      sample_size=1000,
+      buffer_size=33554432
+    );"
   );
   conn
     .execute_batch(&sql)
@@ -189,16 +208,24 @@ fn import_with_split(
       format!("Failed to create table from chunk: {e}")
     })?;
   } else {
-    let union_sql = temp_tables
-      .iter()
-      .map(|t| format!("SELECT * FROM {t}"))
-      .collect::<Vec<_>>()
-      .join(" UNION ALL ");
-    let sql = format!("CREATE TABLE {table_name} AS {union_sql};");
+    // Create table from first chunk, then INSERT INTO for the rest.
+    // This avoids the overhead of building a giant UNION ALL statement.
+    let sql = format!(
+      "CREATE TABLE {table_name} AS SELECT * FROM {};",
+      temp_tables[0]
+    );
     conn.execute_batch(&sql).map_err(|e| {
       cleanup_files(&chunk_files);
-      format!("Failed to merge chunks: {e}")
+      format!("Failed to create table from first chunk: {e}")
     })?;
+
+    for t in &temp_tables[1..] {
+      let sql = format!("INSERT INTO {table_name} SELECT * FROM {t};");
+      conn.execute_batch(&sql).map_err(|e| {
+        cleanup_files(&chunk_files);
+        format!("Failed to merge chunk: {e}")
+      })?;
+    }
   }
 
   cleanup_files(&chunk_files);

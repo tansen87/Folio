@@ -158,10 +158,19 @@ export const useTabsStore = create<TabsState & TabsAction>()(
       setSession: (item: TabContextType) => {
         set((state) => {
           const { ids, tabs } = state;
-          if (ids.findIndex((id) => id === item.id) >= 0) {
-            tabs[item.id] = item;
+          // Find an existing tab with matching dbId (different from current)
+          const targetId = ids.find(
+            (id) => id !== item.id && tabs[id]?.dbId === item.dbId,
+          );
+          if (targetId) {
+            // Switch to the existing tab for this database
+            return { currentId: targetId };
           }
-          return { tabs };
+          // No existing tab found — update current tab's data
+          return {
+            tabs: { ...tabs, [item.id]: item },
+            currentId: item.id,
+          };
         });
       },
       remove: (key, force) => {

@@ -1,12 +1,9 @@
 import { IconDatabasePlus } from '@tabler/icons-react';
 import * as dialog from '@tauri-apps/plugin-dialog';
-import { useState } from 'react';
-import { useForm, UseFormReturn } from 'react-hook-form';
+import { UseFormReturn } from 'react-hook-form';
 
-import { Dialog } from '@/components/custom/Dialog';
 import { TooltipButton } from '@/components/custom/button';
 import { Button } from '@/components/ui/button';
-import { DialogClose, DialogFooter } from '@/components/ui/dialog';
 import {
   Form,
   FormControl,
@@ -131,42 +128,32 @@ export function DatabaseForm({
 }
 
 export function DatabaseDialog() {
-  const [open, setOpen] = useState(false);
-  const form = useForm<DialectConfig>();
   const appendDB = useDBListStore((state) => state.append);
   const updateDB = useDBListStore((state) => state.updateByConfig);
 
-  async function handleSubmit(values: DialectConfig) {
+  async function handleAddData() {
+    const file = await dialog.open({
+      multiple: false,
+      filters: [
+        { name: 'DuckDB', extensions: ['duckdb', 'db'] },
+      ],
+    });
+    if (!file) return;
+
+    const config = { path: file as string, dialect: 'duckdb' as const };
     const initData = {
       id: nanoid(),
-      dialect: values.dialect,
-      config: values,
-      displayName: (values as any).path ?? (values as any).host,
+      dialect: 'duckdb' as const,
+      config,
+      displayName: (file as string).split(/[\\/]/).pop() ?? file as string,
       data: {} as TreeNode,
       loading: true,
     };
     appendDB(initData);
-    setOpen(false);
-    updateDB(initData.id, values);
+    updateDB(initData.id, config);
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={setOpen}
-      title="New Connection"
-      className="min-w-[800px] min-h-[500px]"
-      trigger={<TooltipButton tooltip="Add data" icon={<IconDatabasePlus />} />}
-    >
-      <DatabaseForm form={form} handleSubmit={handleSubmit} />
-      <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="secondary">Cancel</Button>
-        </DialogClose>
-        <Button type="submit" onClick={form.handleSubmit(handleSubmit)}>
-          Ok
-        </Button>
-      </DialogFooter>
-    </Dialog>
+    <TooltipButton tooltip="Add duckdb" icon={<IconDatabasePlus />} onClick={handleAddData} />
   );
 }

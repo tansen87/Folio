@@ -34,6 +34,7 @@ type ExportFormValues = {
   filePath: string;
   format: 'csv' | 'parquet' | 'xlsx';
   separator: string;
+  sql: string;
 };
 
 export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
@@ -45,6 +46,7 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
       filePath: '',
       format: 'csv',
       separator: '|',
+      sql: '',
     },
   });
 
@@ -56,13 +58,15 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
       return false;
     }
 
+    const finalSql = values.sql.trim() || sql;
+
     const info = toast.loading('Exporting file...');
     try {
       const sep = values.separator === '\\t' ? '\t' : values.separator;
       await exportCsv({
         file: values.filePath,
         dbId,
-        sql,
+        sql: finalSql,
         format: values.format,
         separator: values.format === 'csv' ? sep : undefined,
         limit: 0,
@@ -73,7 +77,7 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
       return true;
     } catch (e) {
       toast.dismiss(info);
-      toast.error(`Failed to export file: ${e}`);
+      toast.error(`${e}`);
       return false;
     }
   }
@@ -102,6 +106,24 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                   <FormLabel className="w-20 mt-2">File Path</FormLabel>
                   <FormControl className="flex-grow">
                     <Input {...field} placeholder="e.g. /home/user/export.csv" className="w-full min-w-[400px]" />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="sql"
+              render={({ field }) => (
+                <FormItem className="flex items-start w-full">
+                  <FormLabel className="w-20 mt-2">SQL</FormLabel>
+                  <FormControl className="flex-grow">
+                    <textarea
+                      {...field}
+                      rows={4}
+                      placeholder={`Leave empty to use default query:\n${sql}`}
+                      className="w-full min-w-[400px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 font-mono resize-y"
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
