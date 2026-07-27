@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use crate::utils::detect_separator;
 
-const DEFAULT_CHUNK_SIZE: usize = 2_000_000;
+const READ_BUF_SIZE: usize = 64 * 1024 * 1024;
+const WRITE_BUF_SIZE: usize = 32 * 1024 * 1024;
+const DUCKDB_BUF_SIZE: usize = 128 * 1024 * 1024;
+const DUCKDB_SAMPLE_SIZE: usize = 10000;
 
 pub async fn csv2duckdb(
   path: String,
@@ -33,45 +36,22 @@ pub async fn csv2duckdb_with_options(
   let conn = duckdb::Connection::open(&db_path)
     .map_err(|e| format!("Failed to open duckdb connection: {e}"))?;
 
-  // For large files, always use direct import — DuckDB's parallel reader
-  // handles multi-GB files better than Rust-side splitting ever could.
-  // Only split when the caller explicitly requests a small chunk_size.
-  let file_size = std::fs::metadata(&path)
-    .map(|m| m.len())
-    .unwrap_or(0);
-
-  let should_split = match chunk_size {
-    Some(cs) if cs > 0 && file_size > 0 => {
-      // Skip splitting for files > 4GB — DuckDB's native parallel reader
-      // is faster than reading the file 3x in Rust.
-      if file_size > 8 * 1024 * 1024 * 1024 {
-        false
-      } else {
-        should_split_file(&path, cs)?
-      }
+  let cs = match chunk_size {
+    Some(c) if c > 0 => c,
+    _ => {
+      return import_direct(&conn, &path, &table_name, &sep_str, &quote, &all_varchar);
     }
-    _ => false,
   };
 
-  if !should_split {
-    return import_direct(&conn, &path, &table_name, &sep_str, &quote, &all_varchar);
-  }
-
-  let cs = chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
-  import_with_split(&conn, &path, &table_name, &sep_str, &quote, &all_varchar, cs)
-}
-
-fn should_split_file(path: &str, chunk_size: usize) -> Result<bool, String> {
-  let file = File::open(path).map_err(|e| format!("Failed to open CSV: {e}"))?;
-  let reader = BufReader::new(file);
-  let mut line_count = 0usize;
-  for _line in reader.lines() {
-    line_count += 1;
-    if line_count > chunk_size {
-      return Ok(true);
-    }
-  }
-  Ok(false)
+  import_with_split(
+    &conn,
+    &path,
+    &table_name,
+    &sep_str,
+    &quote,
+    &all_varchar,
+    cs,
+  )
 }
 
 fn import_direct(
@@ -83,23 +63,22 @@ fn import_direct(
   all_varchar: &str,
 ) -> Result<String, String> {
   let sql = format!(
-    "CREATE TABLE {table_name} AS 
+    "CREATE TABLE {table_name} AS
     SELECT * FROM read_csv(
       '{path}',
       delim='{sep_str}',
       quote='{quote}',
       all_varchar={all_varchar},
       parallel=true,
-      sample_size=1000,
-      buffer_size=33554432
+      sample_size={DUCKDB_SAMPLE_SIZE},
+      buffer_size={DUCKDB_BUF_SIZE}
     );"
   );
-  conn
-    .execute_batch(&sql)
-    .map_err(|e| format!("{e}"))?;
+  conn.execute_batch(&sql).map_err(|e| format!("{e}"))?;
   Ok("CSV imported successfully into DuckDB".to_string())
 }
 
+/// Single-pass split-and-import: reads the source CSV exactly once.
 fn import_with_split(
   conn: &duckdb::Connection,
   path: &str,
@@ -113,7 +92,7 @@ fn import_with_split(
   let file_stem = Path::new(path).file_stem().unwrap().to_str().unwrap();
 
   let file = File::open(path).map_err(|e| format!("Failed to open CSV: {e}"))?;
-  let mut reader = BufReader::new(file);
+  let mut reader = BufReader::with_capacity(READ_BUF_SIZE, file);
 
   let mut header = String::new();
   reader
@@ -137,8 +116,13 @@ fn import_with_split(
       .map_err(|e| format!("Failed to read CSV: {e}"))?;
     if bytes_read == 0 {
       if !chunk_lines.is_empty() {
-        let chunk_path = flush_chunk(parent, file_stem, chunk_files.len(), &header, &chunk_lines)?;
-        chunk_files.push(chunk_path);
+        chunk_files.push(flush_chunk(
+          parent,
+          file_stem,
+          chunk_files.len(),
+          &header,
+          &chunk_lines,
+        )?);
       }
       break;
     }
@@ -152,8 +136,13 @@ fn import_with_split(
       }
       line_count += 1;
       if line_count >= chunk_size {
-        let chunk_path = flush_chunk(parent, file_stem, chunk_files.len(), &header, &chunk_lines)?;
-        chunk_files.push(chunk_path);
+        chunk_files.push(flush_chunk(
+          parent,
+          file_stem,
+          chunk_files.len(),
+          &header,
+          &chunk_lines,
+        )?);
         chunk_lines.clear();
         line_count = 0;
       }
@@ -167,8 +156,13 @@ fn import_with_split(
     line_count += 1;
 
     if line_count >= chunk_size && !in_quoted_field {
-      let chunk_path = flush_chunk(parent, file_stem, chunk_files.len(), &header, &chunk_lines)?;
-      chunk_files.push(chunk_path);
+      chunk_files.push(flush_chunk(
+        parent,
+        file_stem,
+        chunk_files.len(),
+        &header,
+        &chunk_lines,
+      )?);
       chunk_lines.clear();
       line_count = 0;
     }
@@ -178,55 +172,82 @@ fn import_with_split(
     return Err("CSV file has no data rows".to_string());
   }
 
-  let temp_tables: Vec<String> = chunk_files
-    .iter()
-    .enumerate()
-    .map(|(i, _)| format!("_chunk_{table_name}_{i}"))
-    .collect();
+  // --- Fast path: single chunk — import directly, no temp tables ---
+  if chunk_files.len() == 1 {
+    let chunk_path_str = chunk_files[0].to_str().unwrap();
+    let sql = format!(
+      "CREATE TABLE {table_name} AS
+      SELECT * FROM read_csv(
+        '{chunk_path_str}',
+        delim='{sep_str}',
+        quote='{quote}',
+        all_varchar={all_varchar},
+        parallel=true,
+        sample_size={DUCKDB_SAMPLE_SIZE},
+        buffer_size={DUCKDB_BUF_SIZE}
+      );"
+    );
+    conn.execute_batch(&sql).map_err(|e| {
+      cleanup_files(&chunk_files);
+      format!("Failed to import chunk: {e}")
+    })?;
+    cleanup_files(&chunk_files);
+    return Ok("CSV imported successfully into DuckDB (single chunk)".to_string());
+  }
 
-  for (i, chunk_path) in chunk_files.iter().enumerate() {
+  // --- Multi-chunk: single transaction, create table from first, INSERT rest ---
+  conn.execute_batch("BEGIN TRANSACTION;").map_err(|e| {
+    cleanup_files(&chunk_files);
+    format!("Failed to begin transaction: {e}")
+  })?;
+
+  // Import first chunk directly as the final table
+  let first_chunk_str = chunk_files[0].to_str().unwrap();
+  let sql = format!(
+    "CREATE TABLE {table_name} AS
+    SELECT * FROM read_csv(
+      '{first_chunk_str}',
+      delim='{sep_str}',
+      quote='{quote}',
+      all_varchar={all_varchar},
+      parallel=true,
+      sample_size={DUCKDB_SAMPLE_SIZE},
+      buffer_size={DUCKDB_BUF_SIZE}
+    );"
+  );
+  conn.execute_batch(&sql).map_err(|e| {
+    let _ = conn.execute_batch("ROLLBACK;");
+    cleanup_files(&chunk_files);
+    format!("Failed to import first chunk: {e}")
+  })?;
+
+  // Import remaining chunks and INSERT directly into the final table
+  for (i, chunk_path) in chunk_files[1..].iter().enumerate() {
     let chunk_path_str = chunk_path.to_str().unwrap();
-    let temp = &temp_tables[i];
     let sql = format!(
-      "CREATE TEMPORARY TABLE {temp} AS SELECT * FROM read_csv('{chunk_path_str}', delim='{sep_str}', quote='{quote}', all_varchar={all_varchar}, parallel=true, sample_size=1000, buffer_size=2097152);"
-    );
-    conn
-      .execute_batch(&sql)
-      .map_err(|e| {
-        cleanup_files(&chunk_files);
-        format!("Failed to import chunk {i}: {e}")
-      })?;
-  }
-
-  if temp_tables.len() == 1 {
-    let sql = format!(
-      "CREATE TABLE {table_name} AS SELECT * FROM {};",
-      temp_tables[0]
+      "INSERT INTO {table_name}
+      SELECT * FROM read_csv(
+        '{chunk_path_str}',
+        delim='{sep_str}',
+        quote='{quote}',
+        all_varchar={all_varchar},
+        parallel=true,
+        sample_size={DUCKDB_SAMPLE_SIZE},
+        buffer_size={DUCKDB_BUF_SIZE}
+      );"
     );
     conn.execute_batch(&sql).map_err(|e| {
+      let _ = conn.execute_batch("ROLLBACK;");
       cleanup_files(&chunk_files);
-      format!("Failed to create table from chunk: {e}")
+      format!("Failed to import chunk {}: {e}", i + 1)
     })?;
-  } else {
-    // Create table from first chunk, then INSERT INTO for the rest.
-    // This avoids the overhead of building a giant UNION ALL statement.
-    let sql = format!(
-      "CREATE TABLE {table_name} AS SELECT * FROM {};",
-      temp_tables[0]
-    );
-    conn.execute_batch(&sql).map_err(|e| {
-      cleanup_files(&chunk_files);
-      format!("Failed to create table from first chunk: {e}")
-    })?;
-
-    for t in &temp_tables[1..] {
-      let sql = format!("INSERT INTO {table_name} SELECT * FROM {t};");
-      conn.execute_batch(&sql).map_err(|e| {
-        cleanup_files(&chunk_files);
-        format!("Failed to merge chunk: {e}")
-      })?;
-    }
   }
+
+  conn.execute_batch("COMMIT;").map_err(|e| {
+    let _ = conn.execute_batch("ROLLBACK;");
+    cleanup_files(&chunk_files);
+    format!("Failed to commit: {e}")
+  })?;
 
   cleanup_files(&chunk_files);
   Ok(format!(
@@ -243,11 +264,9 @@ fn flush_chunk(
   lines: &[String],
 ) -> Result<PathBuf, String> {
   let chunk_path = parent.join(format!("{file_stem}_chunk_{index}.csv"));
-  let file = File::create(&chunk_path)
-    .map_err(|e| format!("Failed to create chunk file: {e}"))?;
-  let mut writer = BufWriter::new(file);
-  writeln!(writer, "{header}")
-    .map_err(|e| format!("Failed to write chunk header: {e}"))?;
+  let file = File::create(&chunk_path).map_err(|e| format!("Failed to create chunk file: {e}"))?;
+  let mut writer = BufWriter::with_capacity(WRITE_BUF_SIZE, file);
+  writeln!(writer, "{header}").map_err(|e| format!("Failed to write chunk header: {e}"))?;
   for line in lines {
     writeln!(writer, "{line}").map_err(|e| format!("Failed to write chunk line: {e}"))?;
   }

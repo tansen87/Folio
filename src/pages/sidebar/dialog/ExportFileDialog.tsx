@@ -120,8 +120,8 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                   <FormControl className="flex-grow">
                     <textarea
                       {...field}
-                      rows={4}
-                      placeholder={`Leave empty to use default query:\n${sql}`}
+                      rows={8}
+                      placeholder={`${sql.replace("select * from (", "").replace(") ____ limit 500 offset 0", "")}`}
                       className="w-full min-w-[400px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 font-mono resize-y"
                     />
                   </FormControl>
