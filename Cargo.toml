@@ -12,10 +12,10 @@ strip = true      # Ensures debug symbols are removed.
 [workspace.dependencies]
 async-trait = "^0.1"
 anyhow = "^1"
-arrow = { version = "^56", features = ["prettyprint", "csv"] }
+arrow = { version = "^58", features = ["prettyprint", "csv"] }
 chrono = "^0.4"
 chrono-tz = "^0.8"
-duckdb = { version = "1.4.4", features = [
+duckdb = { version = "1.10505.0", features = [
     "extensions-full",
     "bundled",
 ] }
@@ -23,13 +23,13 @@ futures-util = "0.3"
 glob = "^0.3"
 itertools = "^0.14"
 log = "^0.4"
-parquet = "^56"
+parquet = "^58"
 regex = "^1"
 rust_decimal = "^1"
-rust_xlsxwriter = "^0.93"
+rust_xlsxwriter = "^0.96.0"
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
-sqlparser = { version = "^0.61", features = ["json_example"] }
+sqlparser = { version = "^0.62.0", features = ["json_example"] }
 sqlformat = "^0.5"
 time = "^0.3"
 tokio = { version = "^1.49", features = ["macros", "test-util"] }
