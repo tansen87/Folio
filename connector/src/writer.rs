@@ -13,7 +13,9 @@ use rust_xlsxwriter::Workbook;
 pub fn write_csv(file: &str, batch: &RecordBatch, separator: Option<&str>) -> Result<()> {
   let file = File::create(file)?;
   let delimiter = separator.unwrap_or("|").as_bytes()[0];
-  let builder = WriterBuilder::new().with_header(true).with_delimiter(delimiter);
+  let builder = WriterBuilder::new()
+    .with_header(true)
+    .with_delimiter(delimiter);
   let mut writer = builder.build(file);
   writer.write(batch)?;
   Ok(())
@@ -25,7 +27,7 @@ pub fn write_parquet(file: &str, batch: &RecordBatch) -> Result<()> {
     .set_compression(Compression::ZSTD(ZstdLevel::try_new(22)?))
     .build();
   let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props))?;
-  writer.write(batch).expect("Writing batch");
+  writer.write(batch)?;
   writer.close()?;
   Ok(())
 }
@@ -47,7 +49,7 @@ pub fn write_xlsx(file: &str, batch: &RecordBatch) -> Result<()> {
         let array = column_array
           .as_any()
           .downcast_ref::<BooleanArray>()
-          .unwrap();
+          .ok_or_else(|| anyhow!("expected BooleanArray"))?;
 
         worksheet.write_column(start_row, xlsx_col, array.iter())?;
       }
@@ -65,12 +67,17 @@ pub fn write_xlsx(file: &str, batch: &RecordBatch) -> Result<()> {
 
   workbook
     .save(file)
-    .map_err(|e| anyhow!("Failed to save XLSX file: {e}"))?;
+    .map_err(|e| anyhow!("{e}"))?;
 
   Ok(())
 }
 
-pub fn batch_write(file: &str, batch: &RecordBatch, format: &str, separator: Option<&str>) -> Result<()> {
+pub fn batch_write(
+  file: &str,
+  batch: &RecordBatch,
+  format: &str,
+  separator: Option<&str>,
+) -> Result<()> {
   if format == "csv" {
     write_csv(file, batch, separator)?;
   } else if format == "parquet" {

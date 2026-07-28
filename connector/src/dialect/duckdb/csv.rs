@@ -174,7 +174,9 @@ fn import_with_split(
 
   // --- Fast path: single chunk — import directly, no temp tables ---
   if chunk_files.len() == 1 {
-    let chunk_path_str = chunk_files[0].to_str().unwrap();
+    let chunk_path_str = chunk_files[0]
+      .to_str()
+      .ok_or_else(|| "invalid chunk path: non-UTF-8".to_string())?;
     let sql = format!(
       "CREATE TABLE {table_name} AS
       SELECT * FROM read_csv(
@@ -202,7 +204,9 @@ fn import_with_split(
   })?;
 
   // Import first chunk directly as the final table
-  let first_chunk_str = chunk_files[0].to_str().unwrap();
+  let first_chunk_str = chunk_files[0]
+    .to_str()
+    .ok_or_else(|| "invalid chunk path: non-UTF-8".to_string())?;
   let sql = format!(
     "CREATE TABLE {table_name} AS
     SELECT * FROM read_csv(
@@ -223,7 +227,9 @@ fn import_with_split(
 
   // Import remaining chunks and INSERT directly into the final table
   for (i, chunk_path) in chunk_files[1..].iter().enumerate() {
-    let chunk_path_str = chunk_path.to_str().unwrap();
+    let chunk_path_str = chunk_path
+      .to_str()
+      .ok_or_else(|| "invalid chunk path: non-UTF-8".to_string())?;
     let sql = format!(
       "INSERT INTO {table_name}
       SELECT * FROM read_csv(

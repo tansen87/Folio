@@ -26,15 +26,10 @@ async fn get_dialect(
   DialectPayload { dialect, path, cwd }: DialectPayload,
 ) -> Option<Box<dyn Connection>> {
   match dialect.as_str() {
-    "folder" => Some(Box::new(FolderConnection {
-      path: path.unwrap(),
-      cwd,
-    })),
-    "file" => Some(Box::new(FileConnection {
-      path: path.unwrap(),
-    })),
+    "folder" => Some(Box::new(FolderConnection { path: path?, cwd })),
+    "file" => Some(Box::new(FileConnection { path: path? })),
     "duckdb" => Some(Box::new(DuckDbConnection {
-      path: path.unwrap(),
+      path: path.unwrap_or(":memory:".to_string()),
       cwd,
     })),
     _ => None,
@@ -57,7 +52,10 @@ pub async fn query(
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
   let start = Instant::now();
   let res = d.query(&sql, limit, offset).await;
-  Ok(ArrowResponse::from_raw_data(res, Some(start.elapsed().as_millis())))
+  Ok(ArrowResponse::from_raw_data(
+    res,
+    Some(start.elapsed().as_millis()),
+  ))
 }
 
 #[tauri::command]
@@ -72,7 +70,10 @@ pub async fn paging_query(
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
   let start = Instant::now();
   let res = d.paging_query(&sql, Some(limit), Some(offset)).await;
-  Ok(ArrowResponse::from_raw_data(res, Some(start.elapsed().as_millis())))
+  Ok(ArrowResponse::from_raw_data(
+    res,
+    Some(start.elapsed().as_millis()),
+  ))
 }
 
 #[tauri::command]
@@ -97,7 +98,10 @@ pub async fn query_table(
       &orderBy.unwrap_or_default(),
     )
     .await;
-  Ok(ArrowResponse::from_raw_data(res, Some(start.elapsed().as_millis())))
+  Ok(ArrowResponse::from_raw_data(
+    res,
+    Some(start.elapsed().as_millis()),
+  ))
 }
 
 #[tauri::command]
@@ -125,12 +129,11 @@ pub async fn export(
   let d = get_dialect(dialect.clone())
     .await
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
-  let format = format.unwrap_or_else(|| {
-    file.split('.').next_back().unwrap_or("csv").to_string()
-  });
+  let format = format.unwrap_or_else(|| file.split('.').next_back().unwrap_or("csv").to_string());
 
   // strip wrapper: select * from (...) ____ limit 500 offset 0
-  let re = Regex::new(r"select \* from \((.*?)\) ____ limit 500 offset 0").unwrap();
+  let re = Regex::new(r"select \* from \((.*?)\) ____ limit 500 offset 0")
+    .map_err(|e| format!("{e}"))?;
   let clean_sql = re.replace(&sql, |caps: &regex::Captures| caps[1].to_string());
 
   d.export(&clean_sql, &file, &format, separator.as_deref())
@@ -140,13 +143,15 @@ pub async fn export(
 
 #[tauri::command]
 pub async fn opened_files(state: State<'_, OpenedFiles>) -> Result<Vec<String>, String> {
-  Ok(state
-    .0
-    .lock()
-    .unwrap()
-    .as_ref()
-    .cloned()
-    .unwrap_or_default())
+  Ok(
+    state
+      .0
+      .lock()
+      .map_err(|e| format!("{e}"))?
+      .as_ref()
+      .cloned()
+      .unwrap_or_default(),
+  )
 }
 
 #[tauri::command]
@@ -162,7 +167,10 @@ pub async fn show_schema(schema: &str, dialect: DialectPayload) -> Result<ArrowR
   let d = get_dialect(dialect.clone())
     .await
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
-  Ok(ArrowResponse::from_raw_data(d.show_schema(schema).await, None))
+  Ok(ArrowResponse::from_raw_data(
+    d.show_schema(schema).await,
+    None,
+  ))
 }
 
 #[tauri::command]
@@ -174,7 +182,10 @@ pub async fn show_column(
   let d = get_dialect(dialect.clone())
     .await
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
-  Ok(ArrowResponse::from_raw_data(d.show_column(schema, table).await, None))
+  Ok(ArrowResponse::from_raw_data(
+    d.show_column(schema, table).await,
+    None,
+  ))
 }
 
 #[tauri::command]
@@ -191,7 +202,11 @@ pub async fn drop_table(
 
 #[tauri::command]
 pub async fn format_sql(sql: &str) -> Result<String, String> {
-  Ok(sqlformat::format(sql, &QueryParams::default(), &FormatOptions::default()))
+  Ok(sqlformat::format(
+    sql,
+    &QueryParams::default(),
+    &FormatOptions::default(),
+  ))
 }
 
 #[tauri::command]
@@ -203,7 +218,10 @@ pub async fn find(
   let d = get_dialect(dialect.clone())
     .await
     .ok_or_else(|| dialect_err(&dialect.dialect))?;
-  Ok(ArrowResponse::from_raw_data(d.find(value, path).await, None))
+  Ok(ArrowResponse::from_raw_data(
+    d.find(value, path).await,
+    None,
+  ))
 }
 
 #[tauri::command]

@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use arrow::array::RecordBatch;
+use arrow::datatypes::SchemaRef;
 use arrow::ipc::writer::StreamWriter;
 use arrow::json::ReaderBuilder;
-use arrow::datatypes::SchemaRef;
 use chrono::NaiveDate;
 use serde::Serialize;
 
@@ -14,7 +14,7 @@ pub fn get_file_name<P: AsRef<Path>>(path: P) -> String {
   path
     .as_ref()
     .file_name()
-    .unwrap()
+    .unwrap_or_default()
     .to_string_lossy()
     .to_string()
 }
@@ -82,7 +82,9 @@ pub fn date_to_days(t: &NaiveDate) -> i32 {
 pub fn json_to_arrow<S: Serialize>(rows: &[S], schema: SchemaRef) -> anyhow::Result<RecordBatch> {
   let mut decoder = ReaderBuilder::new(schema).build_decoder()?;
   decoder.serialize(rows)?;
-  let batch = decoder.flush()?.unwrap();
+  let batch = decoder
+    .flush()?
+    .ok_or_else(|| anyhow::anyhow!("no batch from decoder"))?;
   Ok(batch)
 }
 

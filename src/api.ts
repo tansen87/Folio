@@ -81,13 +81,11 @@ export type QueryTableParams = {
 };
 
 export async function query(params: QueryParams): Promise<ResultType> {
-  console.debug('query sql params:', params);
   const res = await invoke<ArrowResponse>('query', params);
   return convert(res);
 }
 
 export async function pagingQuery(params: QueryParams): Promise<ResultType> {
-  console.debug('query sql params:', params);
   const res = await invoke<ArrowResponse>('paging_query', params);
   return convert(res);
 }
@@ -95,7 +93,6 @@ export async function pagingQuery(params: QueryParams): Promise<ResultType> {
 export async function queryTable(
   params: QueryTableParams,
 ): Promise<ResultType> {
-  console.debug('query table params:', params);
   const res = await invoke<ArrowResponse>('query_table', params);
   return convert(res);
 }
@@ -109,7 +106,6 @@ export async function exportCsv(
   },
 ): Promise<ResultType | undefined> {
   const db = getDatabase(params.dbId ?? '');
-  console.debug('params:', params);
   await invoke<ArrowResponse>('export', {
     ...params,
     dialect: db?.config,

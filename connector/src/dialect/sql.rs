@@ -27,9 +27,10 @@ pub fn count_stmt(dialect: &str, stmt: &Statement) -> Option<String> {
         tmp.with = None;
 
         let count_sql = count_sql(&tmp.to_string());
-        let stmt: &mut Statement = &mut Parser::parse_sql(dialect, &count_sql).unwrap()[0];
+        let stmts = Parser::parse_sql(dialect, &count_sql).ok()?;
+        let stmt = stmts.into_iter().next()?;
 
-        if let Statement::Query(tmp) = stmt {
+        if let Statement::Query(mut tmp) = stmt {
           tmp.with = Some(with.clone());
           Some(tmp.to_string())
         } else {
@@ -70,10 +71,11 @@ pub fn limit_stmt(
         let tmp = tmp.as_mut();
         tmp.with = None;
 
-        let count_sql = limit_sql(&tmp.to_string(), limit, offset);
-        let stmt: &mut Statement = &mut Parser::parse_sql(dialect, &count_sql).unwrap()[0];
+        let limit_sql = limit_sql(&tmp.to_string(), limit, offset);
+        let stmts = Parser::parse_sql(dialect, &limit_sql).ok()?;
+        let stmt = stmts.into_iter().next()?;
 
-        if let Statement::Query(tmp) = stmt {
+        if let Statement::Query(mut tmp) = stmt {
           tmp.with = Some(with.clone());
           Some(tmp.to_string())
         } else {

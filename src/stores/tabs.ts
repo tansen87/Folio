@@ -4,7 +4,6 @@ import { atomWithStore } from 'jotai-zustand';
 import { atomFamily } from 'jotai/utils';
 import { isEmpty, shake } from 'radash';
 import { useMemo } from 'react';
-import { toast } from 'sonner';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
@@ -22,7 +21,6 @@ import { atomStore } from '@/stores';
 
 import { Direction, SchemaType } from './dataset';
 import { dbMapAtom, tablesAtom } from './dbList';
-import { settingAtom } from './setting';
 
 export type QueryParamType = {
   dbId: string;
@@ -126,7 +124,6 @@ type TabsAction = {
 };
 
 export const useTabsStore = create<TabsState & TabsAction>()(
-  // immer(
   persist(
     (set, _get) => ({
       ids: [],
@@ -212,7 +209,6 @@ export const useTabsStore = create<TabsState & TabsAction>()(
       storage: createJSONStorage(() => localStorage),
     },
   ),
-  // ),
 );
 
 export const tabsStoreAtom = atomWithStore(useTabsStore);
@@ -322,9 +318,6 @@ export async function execute(
     data = await query(param as QueryParams);
   }
 
-  if (data?.code == 401 && data?.message) {
-    toast.warning(data?.message);
-  }
   return data;
 }
 
@@ -339,9 +332,6 @@ export async function executeSQL(
   const func = ctx.hasLimit ? pagingQuery : query;
   const data = await func(param as QueryParams);
 
-  if (data?.code == 401 && data?.message) {
-    toast.warning(data?.message);
-  }
   return data;
 }
 
@@ -354,7 +344,6 @@ export async function exportData(
   { file }: ExportTarget,
   ctx: QueryParamType,
 ): Promise<ResultType | undefined> {
-  // TODO: export table
   const param = getParams(ctx) as QueryParams;
   if (param) {
     const data = await exportCsv({
@@ -362,9 +351,6 @@ export async function exportData(
       ...param,
     });
 
-    if (data?.code == 401 && data?.message) {
-      toast.warning(data?.message);
-    }
     return data;
   }
 }

@@ -27,7 +27,11 @@ impl Connection for FileConnection {
     Ok(TreeNode {
       path: self.path.clone(),
       name: get_file_name(&self.path),
-      node_type: path.extension().unwrap().to_string_lossy().to_string(),
+      node_type: path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string(),
       schema: None,
       children: None,
       size: None,

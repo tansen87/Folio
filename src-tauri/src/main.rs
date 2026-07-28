@@ -36,7 +36,7 @@ fn handle_menu(app: &mut tauri::App) -> tauri::Result<()> {
     if id == help.id() {
       println!(
         "`check` triggered, do something! is checked? {}",
-        help.is_checked().unwrap()
+        help.is_checked().unwrap_or(false)
       );
     } else if id == "toggle" {
       println!("toggle triggered!");
@@ -57,8 +57,6 @@ fn handle_open_files(app: &mut tauri::App) {
   // or arguments (`--`) if your app supports them.
   // files may also be passed as `file://path/to/file`
   for maybe_file in std::env::args().skip(1) {
-    log::info!("maybe_file: {:?}", maybe_file);
-
     // skip flags like -f or --flag
     if maybe_file.starts_with('-') {
       continue;
@@ -75,7 +73,6 @@ fn handle_open_files(app: &mut tauri::App) {
   }
 
   if !files.is_empty() {
-    log::info!("opened_paths: {:?}", files);
     handle_file_associations(app.handle().clone(), files);
   }
 }
@@ -86,8 +83,9 @@ fn handle_file_associations(app: AppHandle, files: Vec<PathBuf>) {
     .map(|f| f.to_string_lossy().to_string())
     .collect();
 
-  log::info!("opened_files: {:?}", files);
-  app.state::<OpenedFiles>().0.lock().unwrap().replace(files);
+  if let Ok(mut guard) = app.state::<OpenedFiles>().0.lock() {
+    guard.replace(files);
+  }
 }
 
 fn main() {
