@@ -2,11 +2,12 @@ import { Monaco, useMonaco } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import { nanoid } from 'nanoid';
 import { useCallback, useEffect, useRef } from 'react';
+
 import {
   registerUriBasedCompletionProvider,
   removeCompletionsForUri,
   setCompletionsForUri,
-} from './monacoConfig'; // Adjust path
+} from '@/components/editor/monacoConfig'; // Adjust path
 
 export const sqlWhereKeywords = [
   'AND',

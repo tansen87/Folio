@@ -6,6 +6,7 @@ import { Update } from '@tauri-apps/plugin-updater';
 import { atom, useAtom } from 'jotai';
 import { SettingsIcon } from 'lucide-react';
 import { nanoid } from 'nanoid';
+import { isEmpty } from 'radash';
 import { PropsWithChildren, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 
@@ -35,7 +36,6 @@ import {
   editorThemes,
   settingAtom,
 } from '@/stores/setting';
-import { isEmpty } from 'radash';
 
 const items = [
   {
@@ -189,8 +189,14 @@ function Profile() {
                   </SelectContent>
                 </Select>
                 <FormDescription>
-                  Reference: {' '}
-                  <a href="https://textmate-grammars-themes.netlify.app/" target="_blank">Shiki TextMate Grammar & Theme Playground</a>.
+                  Reference:{' '}
+                  <a
+                    href="https://textmate-grammars-themes.netlify.app/"
+                    target="_blank"
+                  >
+                    Shiki TextMate Grammar & Theme Playground
+                  </a>
+                  .
                 </FormDescription>
               </FormItem>
             )}

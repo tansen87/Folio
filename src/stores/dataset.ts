@@ -1,14 +1,13 @@
 import { createStore } from 'zustand';
 
 import { ResultType, TitleType } from '@/api';
-
-import { DataType } from '@apache-arrow/ts';
 import {
   QueryParamType,
   TabContextType,
   TableContextType,
   execute,
-} from './tabs';
+} from '@/stores/tabs';
+import { DataType } from '@apache-arrow/ts';
 
 export type SchemaType = {
   name: string;
@@ -163,7 +162,7 @@ export const createDatasetStore = (context: TabContextType) =>
         set({ ...data, loading: false });
         return data;
       } catch (e) {
-        /* empty */
+        console.error(e);
       } finally {
         set({ loading: false });
       }

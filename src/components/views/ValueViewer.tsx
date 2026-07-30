@@ -1,6 +1,5 @@
-import { DataFrame } from '@/utils/dataframe';
 import MonacoEditor from '@monaco-editor/react';
-
+import { TabsList } from '@radix-ui/react-tabs';
 import {
   LetterTextIcon,
   PanelBottomIcon,
@@ -8,22 +7,21 @@ import {
   XIcon,
 } from 'lucide-react';
 
-import { cn } from '@/lib/utils';
-
 import { TooltipButton } from '@/components/custom/button';
-import { Direction } from '@/stores/dataset';
-import { useEditorTheme } from '@/stores/setting';
-import { TabsList } from '@radix-ui/react-tabs';
-import ErrorBoundary from '../ErrorBoundary';
+import ErrorBoundary from '@/components/ErrorBoundary';
 import {
   Table,
   TableBody,
   TableCell,
   TableHeader,
   TableRow,
-} from '../ui/table';
-import { Tabs, TabsContent, TabsTrigger } from '../ui/tabs';
-import { SelectedCellType } from './TableView';
+} from '@/components/ui/table';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/ui/tabs';
+import { SelectedCellType } from '@/components/views/TableView';
+import { cn } from '@/lib/utils';
+import { Direction } from '@/stores/dataset';
+import { useEditorTheme } from '@/stores/setting';
+import { DataFrame } from '@/utils/dataframe';
 
 export function ValueViewer({
   selectedCell,

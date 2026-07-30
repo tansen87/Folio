@@ -1,5 +1,6 @@
 import { IconDatabasePlus } from '@tabler/icons-react';
 import * as dialog from '@tauri-apps/plugin-dialog';
+import { nanoid } from 'nanoid';
 import { UseFormReturn } from 'react-hook-form';
 
 import { TooltipButton } from '@/components/custom/button';
@@ -22,7 +23,6 @@ import {
 } from '@/components/ui/select';
 import { DialectConfig, useDBListStore } from '@/stores/dbList';
 import { TreeNode } from '@/types';
-import { nanoid } from 'nanoid';
 
 type DatabaseFormProps = {
   form: UseFormReturn<DialectConfig>;
@@ -69,8 +69,7 @@ export function DatabaseForm({
               </FormItem>
             )}
           />
-          {watchDialect == 'duckdb' ||
-          watchDialect == 'folder' ? (
+          {watchDialect == 'duckdb' || watchDialect == 'folder' ? (
             <>
               <FormField
                 control={form.control}
@@ -87,8 +86,7 @@ export function DatabaseForm({
                             e.preventDefault();
                             const file = await dialog.open({
                               multiple: false,
-                              directory:
-                                watchDialect == 'folder',
+                              directory: watchDialect == 'folder',
                             });
                             if (file) {
                               form.setValue('path', file);
@@ -134,9 +132,7 @@ export function DatabaseDialog() {
   async function handleAddData() {
     const file = await dialog.open({
       multiple: false,
-      filters: [
-        { name: 'DuckDB', extensions: ['duckdb', 'db'] },
-      ],
+      filters: [{ name: 'DuckDB', extensions: ['duckdb', 'db'] }],
     });
     if (!file) return;
 
@@ -145,7 +141,7 @@ export function DatabaseDialog() {
       id: nanoid(),
       dialect: 'duckdb' as const,
       config,
-      displayName: (file as string).split(/[\\/]/).pop() ?? file as string,
+      displayName: (file as string).split(/[\\/]/).pop() ?? (file as string),
       data: {} as TreeNode,
       loading: true,
     };
@@ -154,6 +150,10 @@ export function DatabaseDialog() {
   }
 
   return (
-    <TooltipButton tooltip="Add duckdb" icon={<IconDatabasePlus />} onClick={handleAddData} />
+    <TooltipButton
+      tooltip="Add duckdb"
+      icon={<IconDatabasePlus />}
+      onClick={handleAddData}
+    />
   );
 }

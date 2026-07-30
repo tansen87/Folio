@@ -1,7 +1,8 @@
+import { MoonIcon, SunIcon } from 'lucide-react';
+
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/theme-provider';
 import { isDarkTheme } from '@/utils';
-import { MoonIcon, SunIcon } from 'lucide-react';
 
 export default function ToggleColorMode() {
   const theme = useTheme();

@@ -30,7 +30,9 @@ export const Empty = ({
         </div>
         <div className="text-center space-y-2">
           <h3 className="text-lg font-medium">{title}</h3>
-          <p className="text-sm text-muted-foreground max-w-sm">{description}</p>
+          <p className="text-sm text-muted-foreground max-w-sm">
+            {description}
+          </p>
         </div>
         {action && <div className="mt-2">{action}</div>}
       </div>

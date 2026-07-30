@@ -1,5 +1,3 @@
-import { runsAtom } from '@/stores/app';
-import { QueryContextType } from '@/stores/tabs';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { useSetAtom } from 'jotai';
 import { PropsWithChildren } from 'react';
@@ -10,6 +8,8 @@ import {
   ContextMenuContent,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { runsAtom } from '@/stores/app';
+import { QueryContextType } from '@/stores/tabs';
 
 export function HistoryContextMenu({
   children,

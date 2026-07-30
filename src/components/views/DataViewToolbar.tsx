@@ -1,14 +1,7 @@
 import { IconDecimal } from '@tabler/icons-react';
-
-import {
-  CodeIcon,
-  CrossIcon,
-  EyeIcon,
-  RefreshCw,
-} from 'lucide-react';
+import { CodeIcon, CrossIcon, EyeIcon, RefreshCw } from 'lucide-react';
 
 import { Stack, ToolbarContainer } from '@/components/Toolbar';
-
 import { TransposeIcon } from '@/components/custom/Icons';
 import { TooltipButton } from '@/components/custom/button';
 import { Pagination } from '@/components/custom/pagination';
@@ -76,7 +69,6 @@ export function DataViewToolbar({
           onClick={setBeautify}
           tooltip="Float precision"
         />
-        {/*<Separator orientation="vertical" />*/}
 
         <TooltipButton
           icon={<RefreshCw />}
@@ -102,7 +94,6 @@ export function DataViewToolbar({
           tooltip="Transpose"
           active={transpose}
         />
-        {/* TODO */}
 
         <HoverCard>
           <HoverCardTrigger>

@@ -2,6 +2,7 @@ import { ListTable } from '@visactor/react-vtable';
 import { TYPES, themes } from '@visactor/vtable';
 import { assign } from 'radash';
 import { ComponentProps } from 'react';
+
 export type ITableThemeDefine = ComponentProps<typeof ListTable>['theme'];
 
 export const LIGHT_THEME: ITableThemeDefine = {

@@ -1,6 +1,7 @@
-import React, { ReactNode } from 'react';
 import { AlertTriangleIcon, RefreshCwIcon } from 'lucide-react';
-import { Button } from './ui/button';
+import React, { ReactNode } from 'react';
+
+import { Button } from '@/components/ui/button';
 
 type ErrorBoundaryProps = {
   fallback?: ReactNode;

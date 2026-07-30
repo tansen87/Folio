@@ -1,11 +1,37 @@
+import { DialogProps } from '@radix-ui/react-dialog';
+import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { useAtom, useSetAtom } from 'jotai';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Code2Icon,
+  SearchIcon,
+  TableIcon,
+  XIcon,
+} from 'lucide-react';
+import { shake } from 'radash';
+import {
+  JSX,
+  PropsWithChildren,
+  ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+} from 'react';
+import { useForm } from 'react-hook-form';
+import {
+  ScrollMenu,
+  VisibilityContext,
+  type publicApiType,
+} from 'react-horizontal-scrolling-menu';
+import 'react-horizontal-scrolling-menu/dist/styles.css';
+import { useShallow } from 'zustand/shallow';
+
 import { ContextMenuItem } from '@/components/custom/context-menu';
 import { Dialog } from '@/components/custom/Dialog';
 import { Tooltip } from '@/components/custom/tooltip';
 import { useDialog } from '@/components/custom/use-dialog';
-
 import ErrorBoundary from '@/components/ErrorBoundary';
-import { useShallow } from 'zustand/shallow';
-
 import { Button } from '@/components/ui/button';
 import {
   ContextMenu,
@@ -32,32 +58,6 @@ import {
   useTabsAtom,
   useTabsStore,
 } from '@/stores/tabs';
-import { DialogProps } from '@radix-ui/react-dialog';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { useAtom, useSetAtom } from 'jotai';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  Code2Icon,
-  SearchIcon,
-  TableIcon,
-  XIcon,
-} from 'lucide-react';
-import { shake } from 'radash';
-import {
-  PropsWithChildren,
-  ReactNode,
-  useContext,
-  useEffect,
-  useRef,
-} from 'react';
-import { useForm } from 'react-hook-form';
-import {
-  ScrollMenu,
-  VisibilityContext,
-  type publicApiType,
-} from 'react-horizontal-scrolling-menu';
-import 'react-horizontal-scrolling-menu/dist/styles.css';
 
 export interface PageTabsProps {
   items: { tab: TabContextType; children: ReactNode }[];

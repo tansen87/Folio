@@ -1,3 +1,5 @@
+import { DialogProps } from '@radix-ui/react-dialog';
+import React, { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 
 import Dialog from '@/components/custom/Dialog';
@@ -12,8 +14,6 @@ import {
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
 import { DBType, useDBListStore } from '@/stores/dbList';
-import { DialogProps } from '@radix-ui/react-dialog';
-import React, { useEffect } from 'react';
 
 // rename db
 export const RenameDialog = React.memo(function RenameDialog(

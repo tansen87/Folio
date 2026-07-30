@@ -1,9 +1,16 @@
 import { useAtomValue, useSetAtom } from 'jotai';
-import { Code2Icon, DatabaseIcon, SearchIcon, TableIcon, Trash2Icon } from 'lucide-react';
+import {
+  Code2Icon,
+  DatabaseIcon,
+  SearchIcon,
+  TableIcon,
+  Trash2Icon,
+} from 'lucide-react';
 import { nanoid } from 'nanoid';
 import React, { PropsWithChildren, ReactNode, useState } from 'react';
-import { Button } from '@/components/ui/button';
+
 import { SearchInput } from '@/components/custom/search';
+import { Button } from '@/components/ui/button';
 import { HistoryContextMenu } from '@/pages/sidebar/context-menu/HistoryContextMenu';
 import { docsAtom, favoriteAtom, runsAtom } from '@/stores/app';
 import { dbMapAtom } from '@/stores/dbList';
@@ -139,7 +146,7 @@ export function History() {
     }
     const searchLower = searchText.toLowerCase();
     return items.filter((item) =>
-      item.stmt?.toLowerCase().includes(searchLower)
+      item.stmt?.toLowerCase().includes(searchLower),
     );
   }, [items, searchText]);
 

@@ -1,2 +1,1 @@
-export { CanvasTable } from './CanvasTable';
-
+export { CanvasTable } from '@/components/tables/CanvasTable';

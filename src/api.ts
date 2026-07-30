@@ -1,12 +1,12 @@
 import { Table, tableFromIPC } from '@apache-arrow/ts';
 import { invoke } from '@tauri-apps/api/core';
+import { uniqBy } from 'es-toolkit';
 import { nanoid } from 'nanoid';
 
 import { ArrowResponse, SchemaType } from '@/stores/dataset';
 import { DBType, DialectConfig } from '@/stores/dbList';
 import { getDatabase } from '@/stores/tabs';
-import { uniqBy } from 'es-toolkit';
-import { TreeNode } from './types';
+import { TreeNode } from '@/types';
 
 export type TitleType = {
   name: string;

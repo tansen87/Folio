@@ -1,18 +1,18 @@
-import { CompleteMetaType } from '@/ast/analyze';
 import { Editor, OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
-
-import { useEditorTheme } from '@/stores/setting';
 import { forwardRef, useImperativeHandle, useState } from 'react';
-import { useRegister } from './useRegister';
+
+import { CompleteMetaType } from '@/ast/analyze';
+import { useRegister } from '@/components/editor/useRegister';
+import { useEditorTheme } from '@/stores/setting';
 
 interface SingleLineEditorProps {
   initialValue?: string;
   language?: string;
   className?: string;
   completeMeta?: CompleteMetaType;
-  onEnterDown?: (value: string) => void; // 当 Enter 被按下时触发 (可选)
-  onChange?: (value: string) => void; // 值变化时触发 (可选)
+  onEnterDown?: (value: string) => void;
+  onChange?: (value: string) => void;
 }
 
 type OnMountParams = Parameters<OnMount>;
@@ -72,21 +72,13 @@ const SingleLineMonacoEditor = forwardRef<EditorRef, SingleLineEditorProps>(
             }
           >('editor.contrib.suggestController');
 
-          // const visible = editor._contextKeyService.getContextKeyValue('suggestWidgetVisible');
-          // const visible = suggestController?.widget.value._ctxSuggestWidgetVisible.get('suggestWidgetVisible')
-
           if (suggestController?.model.state === 0) {
-            // 阻止默认行为 (插入新行)
             e.preventDefault();
             e.stopPropagation();
 
             props.onChange?.(editor.getValue());
             props.onEnterDown?.(editor.getValue());
           }
-
-          // 可选: 让编辑器失去焦点
-          // editor.trigger('keyboard', 'type', { text: '' }); // 触发一个空输入可能导致失去焦点，或者直接操作 DOM
-          // editor.getDomNode()?.blur();
         }
       });
     };

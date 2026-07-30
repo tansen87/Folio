@@ -1,3 +1,11 @@
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronsLeftIcon,
+  ChevronsRightIcon,
+} from 'lucide-react';
+import { useState } from 'react';
+
 import { Stack } from '@/components/Toolbar';
 import { TooltipButton } from '@/components/custom/button';
 import {
@@ -9,13 +17,6 @@ import {
   DropdownMenuContent,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  ChevronsLeftIcon,
-  ChevronsRightIcon,
-} from 'lucide-react';
-import { useState } from 'react';
 
 export interface DropdownProps {
   content: string;

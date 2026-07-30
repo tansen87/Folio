@@ -1,3 +1,4 @@
+import { ChevronDownIcon } from 'lucide-react';
 import { ComponentProps, PropsWithChildren } from 'react';
 
 import {
@@ -11,7 +12,6 @@ import {
   PaginationItem,
   PaginationLink,
 } from '@/components/ui/pagination';
-import { ChevronDownIcon } from 'lucide-react';
 
 export interface DropdownProps
   extends PropsWithChildren<ComponentProps<typeof UIDropdownMenu>> {

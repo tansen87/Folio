@@ -1,10 +1,14 @@
-import { toast } from '@/lib/toast';
 import { useAtomValue } from 'jotai';
 import { RefreshCw, Search } from 'lucide-react';
+import { isEmpty } from 'radash';
 import { Suspense, useEffect, useState } from 'react';
 
 import { find, showColumns, showSchema } from '@/api';
+import { SimpleTable } from '@/components/tables/CanvasTable';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Loading } from '@/components/views/TableView';
+import { toast } from '@/lib/toast';
 import { DialectConfig } from '@/stores/dbList';
 import {
   SchemaContextType,
@@ -13,11 +17,6 @@ import {
   activeTabAtom,
   getDatabase,
 } from '@/stores/tabs';
-import { isEmpty } from 'radash';
-
-import { SimpleTable } from '../tables/CanvasTable';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
 
 interface DataViewLayoutProps {
   data: unknown[];
@@ -48,8 +47,7 @@ function DataViewLayout({
     }
     const match = Object.entries(item ?? {}).filter(([key, val]) => {
       return (
-        key.toLocaleLowerCase().includes('name') &&
-        String(val).includes(search)
+        key.toLocaleLowerCase().includes('name') && String(val).includes(search)
       );
     });
     return match.length > 0;
@@ -114,11 +112,7 @@ export function DatabaseSchemaView({
   }, [currentTab, context.id, db?.config]);
 
   return (
-    <DataViewLayout
-      data={data}
-      loading={loading}
-      onRefresh={handleQuery}
-    />
+    <DataViewLayout data={data} loading={loading} onRefresh={handleQuery} />
   );
 }
 
@@ -150,11 +144,7 @@ export function ColumnSchemaView({ context }: { context: TableContextType }) {
   }, [currentTab, context.id, db?.config]);
 
   return (
-    <DataViewLayout
-      data={data}
-      loading={loading}
-      onRefresh={handleQuery}
-    />
+    <DataViewLayout data={data} loading={loading} onRefresh={handleQuery} />
   );
 }
 
@@ -187,10 +177,6 @@ export function SearchView({ context }: { context: SearchContextType }) {
   }, [currentTab, context.id, db?.config]);
 
   return (
-    <DataViewLayout
-      data={data}
-      loading={loading}
-      onRefresh={handleQuery}
-    />
+    <DataViewLayout data={data} loading={loading} onRefresh={handleQuery} />
   );
 }

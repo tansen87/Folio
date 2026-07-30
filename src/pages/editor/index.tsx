@@ -3,7 +3,13 @@ import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { focusAtom } from 'jotai-optics';
 import { nanoid } from 'nanoid';
 import { useRef, useState } from 'react';
+import { useHotkeys } from 'react-hotkeys-hook';
 
+import MonacoEditor, { EditorRef } from '@/components/editor/MonacoEditor';
+import VerticalContainer from '@/components/VerticalContainer';
+import { EditorToolbar } from '@/pages/editor/EditorToolbar';
+import { QueryTabs } from '@/pages/editor/QueryTabs';
+import { docsAtom, runsAtom } from '@/stores/app';
 import { DBType, schemaMapAtom } from '@/stores/dbList';
 import {
   EditorContextType,
@@ -14,13 +20,6 @@ import {
   subTabsAtomFamily,
   useTabsStore,
 } from '@/stores/tabs';
-
-import MonacoEditor, { EditorRef } from '@/components/editor/MonacoEditor';
-import VerticalContainer from '@/components/VerticalContainer';
-import { docsAtom, runsAtom } from '@/stores/app';
-import { useHotkeys } from 'react-hotkeys-hook';
-import { EditorToolbar } from './EditorToolbar';
-import { QueryTabs } from './QueryTabs';
 
 function createStore(item: Partial<QueryContextType>) {
   return {

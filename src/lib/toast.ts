@@ -1,6 +1,7 @@
 import { toast as sonnerToast } from 'sonner';
-import { addNotificationAtom } from '@/stores/notifications';
+
 import { atomStore } from '@/stores';
+import { addNotificationAtom } from '@/stores/notifications';
 
 const store = atomStore;
 

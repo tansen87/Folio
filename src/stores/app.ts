@@ -1,12 +1,12 @@
-import { TabContextType } from '@/stores/tabs';
-
-import { createSelectors } from '@/stores/utils';
 import { focusAtom } from 'jotai-optics';
 import { atomWithStore } from 'jotai-zustand';
 import { atomWithStorage } from 'jotai/utils';
 import { debounce } from 'radash';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+
+import { TabContextType } from '@/stores/tabs';
+import { createSelectors } from '@/stores/utils';
 
 type AppState = {
   size: number;

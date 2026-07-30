@@ -1,6 +1,7 @@
-import { themeAtom } from '@/stores/app';
 import { useAtom } from 'jotai';
 import { createContext, useContext, useEffect } from 'react';
+
+import { themeAtom } from '@/stores/app';
 
 type Theme = 'dark' | 'light' | 'system';
 

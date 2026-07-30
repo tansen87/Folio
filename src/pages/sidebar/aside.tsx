@@ -1,3 +1,5 @@
+import { atom } from 'jotai';
+import { useAtom } from 'jotai/react';
 import {
   DatabaseIcon,
   FolderHeart,
@@ -16,8 +18,6 @@ import {
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import AppSettingDialog from '@/pages/settings/AppSetting';
-import { atom } from 'jotai';
-import { useAtom } from 'jotai/react';
 
 export const activeSideAtom = atom<string | null>('database');
 

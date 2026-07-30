@@ -1,15 +1,14 @@
+import { TreeInstance } from '@headless-tree/core';
 import { invoke } from '@tauri-apps/api/core';
 import { nanoid } from 'nanoid';
 import { useEffect, useRef, useState } from 'react';
 
 import { getDB } from '@/api';
+import { SearchInput } from '@/components/custom/search';
+import { TreeView3 } from '@/components/custom/TreeView';
 import { SideToolbar } from '@/pages/sidebar/SideToolbar';
 import { useDBListStore } from '@/stores/dbList';
 import { TableContextType, useTabsStore } from '@/stores/tabs';
-
-import { SearchInput } from '@/components/custom/search';
-import { TreeView3 } from '@/components/custom/TreeView';
-import { TreeInstance } from '@headless-tree/core';
 
 function useInitOpenFiles() {
   const updateTab = useTabsStore((s) => s.update);
@@ -17,8 +16,7 @@ function useInitOpenFiles() {
 
   async function openFiles() {
     const files: string = await invoke('opened_files');
-    for (const file of files){
-
+    for (const file of files) {
       if (file?.endsWith('.parquet')) {
         const item: TableContextType = {
           id: nanoid(),

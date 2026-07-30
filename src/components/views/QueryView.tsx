@@ -2,19 +2,18 @@ import { PrimitiveAtom, useAtom, useAtomValue } from 'jotai';
 import { Suspense, useEffect, useState } from 'react';
 
 import { CanvasTable } from '@/components/tables/CanvasTable';
-import { Loading, SelectedCellType } from '@/components/views/TableView';
-import { atomStore } from '@/stores';
-import { precisionAtom } from '@/stores/setting';
-import { QueryContextType, executeSQL } from '@/stores/tabs';
-
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
+import { DataViewToolbar } from '@/components/views/DataViewToolbar';
+import { Loading, SelectedCellType } from '@/components/views/TableView';
+import { ValueViewer } from '@/components/views/ValueViewer';
 import { useFocusAtom } from '@/hooks';
-import { DataViewToolbar } from './DataViewToolbar';
-import { ValueViewer } from './ValueViewer';
+import { atomStore } from '@/stores';
+import { precisionAtom } from '@/stores/setting';
+import { QueryContextType, executeSQL } from '@/stores/tabs';
 
 type QueryContextAtom = PrimitiveAtom<QueryContextType>;
 

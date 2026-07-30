@@ -1,12 +1,13 @@
+import { XIcon } from 'lucide-react';
+import { useState } from 'react';
+import { useShallow } from 'zustand/shallow';
+
+import { SearchInput } from '@/components/custom/search';
 import { TabItemProps } from '@/components/PageTabs';
 import { Button } from '@/components/ui/button';
-import { SearchInput } from '@/components/custom/search';
 import { cn } from '@/lib/utils';
+import { Container } from '@/pages/sidebar/Favorite';
 import { useTabsStore } from '@/stores/tabs';
-import { XIcon } from 'lucide-react';
-import { useShallow } from 'zustand/shallow';
-import { useState } from 'react';
-import { Container } from './Favorite';
 
 export function Node({
   tab,
@@ -39,17 +40,16 @@ export function Node({
 }
 
 export function VerticalTabs() {
-  const { activateTab, removeTab, removeOtherTab, tabObj, ids, currentId } =
-    useTabsStore(
-      useShallow((s) => ({
-        activateTab: s.active,
-        removeTab: s.remove,
-        removeOtherTab: s.removeOther,
-        tabObj: s.tabs,
-        currentId: s.currentId,
-        ids: s.ids,
-      })),
-    );
+  const { activateTab, removeTab, tabObj, ids, currentId } = useTabsStore(
+    useShallow((s) => ({
+      activateTab: s.active,
+      removeTab: s.remove,
+      removeOtherTab: s.removeOther,
+      tabObj: s.tabs,
+      currentId: s.currentId,
+      ids: s.ids,
+    })),
+  );
   const [searchText, setSearchText] = useState('');
 
   const filteredIds = ids.filter((id) => {

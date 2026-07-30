@@ -1,3 +1,6 @@
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
+import { Position } from 'monaco-editor/esm/vs/editor/editor.api';
+
 import { Parser } from '@/ast';
 import {
   analyzeContext,
@@ -6,8 +9,6 @@ import {
   ContextType as SqlContextType,
 } from '@/ast/analyze';
 import { completionRegistry } from '@/components/editor/monacoConfig';
-import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
-import { Position } from 'monaco-editor/esm/vs/editor/editor.api';
 
 const parser = await Parser.load();
 

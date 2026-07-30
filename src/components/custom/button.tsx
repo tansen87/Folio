@@ -1,3 +1,6 @@
+import { TooltipContentProps } from '@radix-ui/react-tooltip';
+import React, { PropsWithChildren, ReactElement } from 'react';
+
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -6,10 +9,9 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { TooltipContentProps } from '@radix-ui/react-tooltip';
-import React, { PropsWithChildren, ReactElement } from 'react';
 
-interface IconButtonProps extends PropsWithChildren<React.ComponentProps<typeof Button>> {
+interface IconButtonProps
+  extends PropsWithChildren<React.ComponentProps<typeof Button>> {
   icon?: ReactElement;
   tooltip?: string;
   tooltipProps?: TooltipContentProps;

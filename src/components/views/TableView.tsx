@@ -1,27 +1,26 @@
 import { useAtomValue } from 'jotai';
 import { Loader2Icon } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
-import { toast } from '@/lib/toast';
-
-import { CanvasTable } from '@/components/tables';
-import { cn } from '@/lib/utils';
-import { precisionAtom } from '@/stores/setting';
-import { TabContextType, TableContextType, useTabsStore } from '@/stores/tabs';
 
 import SingleLineEditor from '@/components/editor/SingleLineEditor';
 import {
   sqlComparisonOperators,
   sqlWhereKeywords,
 } from '@/components/editor/useRegister';
+import { CanvasTable } from '@/components/tables';
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from '@/components/ui/resizable';
+import { DataViewToolbar } from '@/components/views/DataViewToolbar';
+import { ValueViewer } from '@/components/views/ValueViewer';
 import { usePageStore } from '@/hooks/context';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 import { schemaMapAtom } from '@/stores/dbList';
-import { DataViewToolbar } from './DataViewToolbar';
-import { ValueViewer } from './ValueViewer';
+import { precisionAtom } from '@/stores/setting';
+import { TabContextType, TableContextType, useTabsStore } from '@/stores/tabs';
 
 export const Loading = ({ className }: { className?: string }) => {
   return (

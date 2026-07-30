@@ -1,22 +1,20 @@
+import { TooltipContentProps } from '@radix-ui/react-tooltip';
+import { IconInfinity, IconInfinityOff } from '@tabler/icons-react';
+import { ListPlusIcon, PlayIcon } from 'lucide-react';
+
 import { TooltipButton } from '@/components/custom/button';
 import {
   DropdownMenu,
   DropdownMenuItem,
   DropdownMenuLabel,
 } from '@/components/custom/dropdown-menu';
-
 import { Stack, ToolbarBox, ToolbarContainer } from '@/components/Toolbar';
-
-import { ListPlusIcon, PlayIcon } from 'lucide-react';
-
 import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { DBType, useDBListStore } from '@/stores/dbList';
-import { TooltipContentProps } from '@radix-ui/react-tooltip';
-import { IconInfinity, IconInfinityOff } from '@tabler/icons-react';
 
 const tooltipProps = {
   side: 'bottom',

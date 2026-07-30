@@ -25,14 +25,17 @@ const computedImpl: ComputedImpl = (create, compute) => (set, get, api) => {
   type T = ReturnType<typeof create>;
   type S = ReturnType<typeof compute>;
   const setWithComputed: StoreApi<T>['setState'] = (update, replace) => {
-    set((state) => {
-      const updated =
-        typeof update === 'function'
-          ? (update as (state: T) => Partial<T> | T)(state)
-          : update;
-      const computedState = compute({ ...state, ...updated });
-      return { ...updated, ...computedState } as T & S;
-    }, replace as false | undefined);
+    set(
+      (state) => {
+        const updated =
+          typeof update === 'function'
+            ? (update as (state: T) => Partial<T> | T)(state)
+            : update;
+        const computedState = compute({ ...state, ...updated });
+        return { ...updated, ...computedState } as T & S;
+      },
+      replace as false | undefined,
+    );
   };
   api.setState = setWithComputed;
   const state = create(setWithComputed, get, api);

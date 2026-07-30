@@ -5,6 +5,8 @@ import {
 } from '@tabler/icons-react';
 import * as dialog from '@tauri-apps/plugin-dialog';
 import { useAtomValue } from 'jotai';
+import { ChevronsDownUpIcon, ChevronsUpDownIcon } from 'lucide-react';
+import { useShallow } from 'zustand/shallow';
 
 import { getDB } from '@/api';
 import { Stack, ToolbarContainer } from '@/components/Toolbar';
@@ -12,10 +14,8 @@ import { TooltipButton } from '@/components/custom/button';
 import { useDialog } from '@/components/custom/use-dialog';
 import { ConfigDialog } from '@/pages/sidebar/dialog/ConfigDialog';
 import { DatabaseDialog } from '@/pages/sidebar/dialog/DatabaseDialog';
-import { LoadCsvFileDialog } from '@/pages/sidebar/dialog/LoadCsvFileDialog';
+import { LoadCsvDialog } from '@/pages/sidebar/dialog/LoadCsvDialog';
 import { DialectType, selectedNodeAtom, useDBListStore } from '@/stores/dbList';
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from 'lucide-react';
-import { useShallow } from 'zustand/shallow';
 
 export function SideToolbar({
   onExpandAll,
@@ -25,7 +25,13 @@ export function SideToolbar({
   onCollapseAll: () => void;
 }) {
   const [dbList, dbMap, appendDB, updateDB, _removeDB] = useDBListStore(
-    useShallow((s) => [s.dbList, s.dbMap, s.append, s.updateByConfig, s.remove]),
+    useShallow((s) => [
+      s.dbList,
+      s.dbMap,
+      s.append,
+      s.updateByConfig,
+      s.remove,
+    ]),
   );
 
   async function handleGetDB(path: string, dialect: DialectType) {
@@ -81,7 +87,7 @@ export function SideToolbar({
           <TooltipButton tooltip="Add data folder" onClick={handleAppendFolder}>
             <IconFolderPlus />
           </TooltipButton>
-          <LoadCsvFileDialog />
+          <LoadCsvDialog />
           <DatabaseDialog />
           <TooltipButton
             tooltip="DB setting"

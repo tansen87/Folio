@@ -7,7 +7,9 @@ import {
   ListTableConstructorOptions,
   TYPES,
 } from '@visactor/vtable';
+import dayjs from 'dayjs';
 import { useAtomValue } from 'jotai';
+import type { ComponentProps } from 'react';
 import {
   CSSProperties,
   memo,
@@ -17,15 +19,12 @@ import {
   useState,
 } from 'react';
 
-import { OrderByType, SchemaType } from '@/stores/dataset';
-import dayjs from 'dayjs';
-import type { ComponentProps } from 'react';
-
+import { makeTableTheme } from '@/components/tables/theme';
 import { SelectedCellType } from '@/components/views/TableView';
 import { useTheme } from '@/hooks/theme-provider';
+import { OrderByType, SchemaType } from '@/stores/dataset';
 import { tableFontFamilyAtom } from '@/stores/setting';
 import { isDarkTheme, isNumberType, uniqueArray } from '@/utils';
-import { makeTableTheme } from './theme';
 
 export interface TableProps<T = unknown> {
   data: T[];

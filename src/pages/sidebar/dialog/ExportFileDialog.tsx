@@ -1,6 +1,8 @@
+import { DownloadIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
+import { exportCsv } from '@/api';
 import { Dialog } from '@/components/custom/Dialog';
 import { TooltipButton } from '@/components/custom/button';
 import { Button } from '@/components/ui/button';
@@ -22,8 +24,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { toast } from '@/lib/toast';
-import { DownloadIcon } from 'lucide-react';
-import { exportCsv } from '@/api';
 
 interface ExportFileDialogProps {
   dbId: string;
@@ -88,12 +88,7 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
       onOpenChange={setOpen}
       title="Export Data"
       className="min-w-[600px]"
-      trigger={
-        <TooltipButton
-          icon={<DownloadIcon />}
-          tooltip="Export"
-        />
-      }
+      trigger={<TooltipButton icon={<DownloadIcon />} tooltip="Export" />}
     >
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
@@ -105,7 +100,11 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                 <FormItem className="flex items-center w-full">
                   <FormLabel className="w-20 mt-2">File Path</FormLabel>
                   <FormControl className="flex-grow">
-                    <Input {...field} placeholder="e.g. /home/user/export.csv" className="w-full min-w-[400px]" />
+                    <Input
+                      {...field}
+                      placeholder="e.g. /home/user/export.csv"
+                      className="w-full min-w-[400px]"
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -121,7 +120,7 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                     <textarea
                       {...field}
                       rows={8}
-                      placeholder={`${sql.replace("select * from (", "").replace(") ____ limit 500 offset 0", "")}`}
+                      placeholder={`${sql.replace('select * from (', '').replace(') ____ limit 500 offset 0', '')}`}
                       className="w-full min-w-[400px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 font-mono resize-y"
                     />
                   </FormControl>
@@ -136,7 +135,10 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                 <FormItem className="flex items-center w-full">
                   <FormLabel className="w-20 mt-2">Format</FormLabel>
                   <FormControl className="flex-grow">
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <Select
+                      onValueChange={field.onChange}
+                      defaultValue={field.value}
+                    >
                       <SelectTrigger className="w-full">
                         <SelectValue placeholder="Select format" />
                       </SelectTrigger>
@@ -159,7 +161,10 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
                   <FormItem className="flex items-center w-full">
                     <FormLabel className="w-20 mt-2">Separator</FormLabel>
                     <FormControl className="flex-grow">
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                      <Select
+                        onValueChange={field.onChange}
+                        defaultValue={field.value}
+                      >
                         <SelectTrigger className="w-full">
                           <SelectValue placeholder="Select separator" />
                         </SelectTrigger>
@@ -181,7 +186,11 @@ export function ExportFileDialog({ dbId, sql }: ExportFileDialogProps) {
         </form>
       </Form>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setOpen(false)}
+        >
           Cancel
         </Button>
         <Button

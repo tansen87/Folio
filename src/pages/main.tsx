@@ -1,3 +1,5 @@
+import { useShallow } from 'zustand/shallow';
+
 import {
   DefaultTab,
   PageTabs,
@@ -8,21 +10,17 @@ import {
   DatabaseSchemaView,
   TableView,
 } from '@/components/views';
+import { SearchView } from '@/components/views/SchemaView';
+import { PageProvider } from '@/hooks/context';
+import MonacoEditor from '@/pages/editor/index';
 import {
   SchemaContextType,
   TabContextType,
   TableContextType,
   useTabsStore,
 } from '@/stores/tabs';
-import { useShallow } from 'zustand/shallow';
 
-import { SearchView } from '@/components/views/SchemaView';
-import { PageProvider } from '@/hooks/context';
-import MonacoEditor from './editor';
-
-function TabContent({ id, tab }: { id: string; tab: TabContextType }) {
-  // const tabAtom = useTabsAtom(tabObjAtom, id);
-  // const tab = useAtomValue(tabAtom);
+function TabContent({ tab }: { id: string; tab: TabContextType }) {
   if (tab.type === 'schema') {
     return (
       <PageProvider context={tab}>
@@ -61,14 +59,16 @@ function TabContent({ id, tab }: { id: string; tab: TabContextType }) {
 
 export function Main() {
   const { activateTab, removeTab, removeOtherTab, tabObj, ids, currentId } =
-    useTabsStore(useShallow((s) => ({
-      activateTab: s.active,
-      removeTab: s.remove,
-      removeOtherTab: s.removeOther,
-      tabObj: s.tabs,
-      currentId: s.currentId,
-      ids: s.ids,
-    })));
+    useTabsStore(
+      useShallow((s) => ({
+        activateTab: s.active,
+        removeTab: s.remove,
+        removeOtherTab: s.removeOther,
+        tabObj: s.tabs,
+        currentId: s.currentId,
+        ids: s.ids,
+      })),
+    );
 
   const items = ids.map((id) => {
     const tab = tabObj[id];

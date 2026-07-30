@@ -49,11 +49,6 @@ export function QueryTabs({
     }
   };
 
-  const handleRemoveOther = (key: string) => {
-    setTabs((prev) => prev.filter((item) => item.id == key));
-    setActiveKey(key);
-  };
-
   return (
     <PageTabs
       items={items}

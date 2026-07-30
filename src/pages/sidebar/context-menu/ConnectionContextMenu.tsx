@@ -1,6 +1,7 @@
 import { Code, RefreshCcw, Settings } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import React, { PropsWithChildren, useState } from 'react';
+import { useHotkeys } from 'react-hotkeys-hook';
 
 import { ContextMenuItem } from '@/components/custom/context-menu';
 import { useDialog } from '@/components/custom/use-dialog';
@@ -15,8 +16,6 @@ import { ConfigDialog } from '@/pages/sidebar/dialog/ConfigDialog';
 import { RenameDialog } from '@/pages/sidebar/dialog/RenameDialog';
 import { DBType, useDBListStore } from '@/stores/dbList';
 import { useTabsStore } from '@/stores/tabs';
-
-import { useHotkeys } from 'react-hotkeys-hook';
 
 export const ConnectionContextMenu = React.memo(function ConnectionContextMenu({
   children,

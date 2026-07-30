@@ -4,19 +4,17 @@ import { Provider, useAtomValue } from 'jotai';
 import { DevTools, DevToolsProps } from 'jotai-devtools';
 import { useEffect } from 'react';
 
+import { Toaster } from '@/components/ui/sonner';
+import Home from '@/Home';
+import { ThemeProvider } from '@/hooks/theme-provider';
+import { atomStore } from '@/stores';
 import {
   autoUpdateAtom,
   mainFontFamilyAtom,
   tableFontFamilyAtom,
   useSettingStore,
 } from '@/stores/setting';
-
-import { Toaster } from '@/components/ui/sonner';
-// import '@/sql/languageSetup';
-import { atomStore } from '@/stores';
 import css from 'jotai-devtools/styles.css?inline';
-import Home from './Home';
-import { ThemeProvider } from './hooks/theme-provider';
 
 const JotaiDevTools = (props: DevToolsProps) =>
   process.env.NODE_ENV !== 'production' ? (

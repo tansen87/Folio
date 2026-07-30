@@ -18,9 +18,8 @@ import {
   queryTable,
 } from '@/api';
 import { atomStore } from '@/stores';
-
-import { Direction, SchemaType } from './dataset';
-import { dbMapAtom, tablesAtom } from './dbList';
+import { Direction, SchemaType } from '@/stores/dataset';
+import { dbMapAtom, tablesAtom } from '@/stores/dbList';
 
 export type QueryParamType = {
   dbId: string;

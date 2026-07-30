@@ -71,6 +71,5 @@ export {
   Tabs as VTabs,
   TabsContent as VTabsContent,
   TabsList as VTabsList,
-  TabsTrigger as VTabsTrigger
+  TabsTrigger as VTabsTrigger,
 };
-

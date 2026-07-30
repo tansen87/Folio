@@ -1,7 +1,11 @@
+import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { RefreshCcw } from 'lucide-react';
+import { nanoid } from 'nanoid';
+import { PropsWithChildren } from 'react';
+
 import { dropTable } from '@/api';
 import { ContextMenuItem } from '@/components/custom/context-menu';
 import { useDialog } from '@/components/custom/use-dialog';
-
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,10 +28,6 @@ import { SearchDialog } from '@/pages/sidebar/dialog/SearchDialog';
 import { DBType, DialectConfig, useDBListStore } from '@/stores/dbList';
 import { TableContextType, useTabsStore } from '@/stores/tabs';
 import { NodeElementType } from '@/types';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { RefreshCcw } from 'lucide-react';
-import { nanoid } from 'nanoid';
-import { PropsWithChildren } from 'react';
 
 export function TableContextMenu({
   children,
@@ -49,7 +49,7 @@ export function TableContextMenu({
 
   const handleRefresh = async () => {
     if (db.config) {
-      updateDB(db.id, db.config)
+      updateDB(db.id, db.config);
     }
   };
 
@@ -119,7 +119,7 @@ export function TableContextMenu({
     updateTab!(item);
   };
 
-  const handleSearch = async (e: Event) => {
+  const handleSearch = async (_e: Event) => {
     searchDialog.trigger();
   };
 

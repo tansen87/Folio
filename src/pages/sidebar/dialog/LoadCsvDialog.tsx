@@ -1,9 +1,8 @@
 import { IconFileTypeCsv } from '@tabler/icons-react';
+import { invoke } from '@tauri-apps/api/core';
 import * as dialog from '@tauri-apps/plugin-dialog';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { invoke } from '@tauri-apps/api/core';
-import { toast } from '@/lib/toast';
 
 import { getDB } from '@/api';
 import { Dialog } from '@/components/custom/Dialog';
@@ -19,26 +18,45 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { DuckdbConfig, useDBListStore } from '@/stores/dbList';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { toast } from '@/lib/toast';
 
-export function LoadCsvFileDialog() {
+export function LoadCsvDialog() {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const appendDB = useDBListStore((state) => state.append);
 
   const form = useForm({
     defaultValues: {
-        path: '',
-        quote: '"',
-        tableName: 't1',
-        allVarchar: 'true',
-        chunkSize: '10000000',
+      path: '',
+      quote: '"',
+      tableName: 't1',
+      allVarchar: 'true',
+      chunkSize: '10000000',
     },
   });
 
-  async function onSubmit(values: { path: string; quote: string; tableName: string; allVarchar: string; chunkSize: string }) {
-    const { path, quote, tableName, allVarchar, chunkSize: chunkSizeStr } = values;
+  async function onSubmit(values: {
+    path: string;
+    quote: string;
+    tableName: string;
+    allVarchar: string;
+    chunkSize: string;
+  }) {
+    const {
+      path,
+      quote,
+      tableName,
+      allVarchar,
+      chunkSize: chunkSizeStr,
+    } = values;
 
     if (!path) {
       toast.error('"Csv path" cannot be empty');
@@ -50,8 +68,17 @@ export function LoadCsvFileDialog() {
     }
 
     try {
-      const chunkSize = chunkSizeStr ? parseInt(chunkSizeStr, 10) : undefined;
-      const result = await invoke("load_csv", { path, quote, tableName, allVarchar, chunkSize });
+      const chunkSize =
+        chunkSizeStr && Number.isFinite(Number(chunkSizeStr))
+          ? Number(chunkSizeStr)
+          : 10_000_000;
+      const result = await invoke('load_csv', {
+        path,
+        quote,
+        tableName,
+        allVarchar,
+        chunkSize,
+      });
 
       const duckdbConfig: DuckdbConfig = {
         path: path.replace(/\.[^/.]+$/, '.duckdb'),
@@ -142,7 +169,7 @@ export function LoadCsvFileDialog() {
                   <FormControl className="flex-grow">
                     <Select
                       onValueChange={field.onChange}
-                      defaultValue={field.value || "true"}
+                      defaultValue={field.value || 'true'}
                     >
                       <SelectTrigger className="w-full">
                         <SelectValue placeholder="Select a value" />
@@ -180,7 +207,11 @@ export function LoadCsvFileDialog() {
         </form>
       </Form>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setOpen(false)}
+        >
           Cancel
         </Button>
         <Button

@@ -1,3 +1,5 @@
+import { DialogProps } from '@radix-ui/react-dialog';
+import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { Dialog } from '@/components/custom/Dialog';
@@ -5,8 +7,6 @@ import { Button } from '@/components/ui/button';
 import { DialogClose, DialogFooter } from '@/components/ui/dialog';
 import { DatabaseForm } from '@/pages/sidebar/dialog/DatabaseDialog.tsx';
 import { DBType, DialectConfig, useDBListStore } from '@/stores/dbList';
-import { DialogProps } from '@radix-ui/react-dialog';
-import { useEffect } from 'react';
 
 export function ConfigDialog({
   ctx: db,

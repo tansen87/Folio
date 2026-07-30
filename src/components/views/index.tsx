@@ -1,3 +1,6 @@
-export { QueryView } from './QueryView';
-export { ColumnSchemaView, DatabaseSchemaView } from './SchemaView';
-export { TableView } from './TableView';
+export { QueryView } from '@/components/views/QueryView';
+export {
+  ColumnSchemaView,
+  DatabaseSchemaView,
+} from '@/components/views/SchemaView';
+export { TableView } from '@/components/views/TableView';

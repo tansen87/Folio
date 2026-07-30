@@ -1,35 +1,31 @@
-import { Hidden } from '@/components/custom/hidden';
-
-import { Content, Sidebar } from '@/components/Layout';
-import { useResize } from '@/hooks';
-import classes from '@/hooks/resize.module.css';
-import { Main } from '@/pages/main';
-import DBTree from '@/pages/sidebar';
-import { activeSideAtom, ASide } from '@/pages/sidebar/aside';
-import { Favorite, History } from '@/pages/sidebar/Favorite';
-import { sizeAtom } from '@/stores/app';
 import { useAtom, useAtomValue } from 'jotai';
-import {
-  BellIcon,
-  DatabaseIcon,
-  Trash2,
-} from 'lucide-react';
+import { BellIcon, DatabaseIcon, Trash2 } from 'lucide-react';
 import { RefObject } from 'react';
-import { cn } from './lib/utils';
-import { VerticalTabs } from './pages/sidebar/VerticalTabs';
+
+import { Hidden } from '@/components/custom/hidden';
+import { Content, Sidebar } from '@/components/Layout';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useResize } from '@/hooks';
+import classes from '@/hooks/resize.module.css';
+import { cn } from '@/lib/utils';
+import { Main } from '@/pages/main';
+import DBTree from '@/pages/sidebar';
+import { activeSideAtom, ASide } from '@/pages/sidebar/aside';
+import { Favorite, History } from '@/pages/sidebar/Favorite';
+import { atomStore } from '@/stores';
+import { sizeAtom } from '@/stores/app';
+import { dbListAtom } from '@/stores/dbList';
 import {
-  notificationsAtom,
   clearNotificationsAtom,
   Notification,
+  notificationsAtom,
 } from '@/stores/notifications';
-import { atomStore } from '@/stores';
-import { dbListAtom } from '@/stores/dbList';
+import { VerticalTabs } from './pages/sidebar/VerticalTabs';
 
 function Home() {
   const [size, setSize] = useAtom(sizeAtom);
@@ -106,7 +102,9 @@ export function StatusBar() {
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-1.5">
           <DatabaseIcon className="size-3" />
-          <span>{dbCount} database{dbCount !== 1 ? 's' : ''}</span>
+          <span>
+            {dbCount} database{dbCount !== 1 ? 's' : ''}
+          </span>
         </div>
       </div>
       <DropdownMenu>
@@ -118,7 +116,10 @@ export function StatusBar() {
             )}
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-80 max-h-96 overflow-y-auto">
+        <DropdownMenuContent
+          align="end"
+          className="w-80 max-h-96 overflow-y-auto"
+        >
           {notifications.length === 0 ? (
             <div className="px-3 py-2 text-sm text-muted-foreground">
               No notifications
@@ -143,12 +144,23 @@ export function StatusBar() {
                   className="flex flex-col items-start gap-0.5 px-3 py-2 cursor-default"
                 >
                   <div className="flex items-center gap-2 w-full">
-                    <span className={cn('size-2 rounded-full shrink-0', typeColor[n.type], n.type === 'success' && 'bg-green-500', n.type === 'error' && 'bg-red-500', n.type === 'info' && 'bg-blue-500', n.type === 'warning' && 'bg-yellow-500')} />
+                    <span
+                      className={cn(
+                        'size-2 rounded-full shrink-0',
+                        typeColor[n.type],
+                        n.type === 'success' && 'bg-green-500',
+                        n.type === 'error' && 'bg-red-500',
+                        n.type === 'info' && 'bg-blue-500',
+                        n.type === 'warning' && 'bg-yellow-500',
+                      )}
+                    />
                     <span className="text-xs text-muted-foreground ml-auto">
                       {formatTime(n.timestamp)}
                     </span>
                   </div>
-                  <span className="text-sm break-words w-full">{n.message}</span>
+                  <span className="text-sm break-words w-full">
+                    {n.message}
+                  </span>
                 </DropdownMenuItem>
               ))}
             </>

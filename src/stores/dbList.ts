@@ -6,11 +6,10 @@ import { create } from 'zustand';
 import { createComputed } from 'zustand-computed';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { TreeNode } from '@/types';
-
 import { getDB } from '@/api';
+import { indexDBStorage } from '@/stores/indexdb';
+import { TreeNode } from '@/types';
 import { atomStore } from '.';
-import { indexDBStorage } from './indexdb';
 
 export type NodeContextType = {
   id?: string;
@@ -20,10 +19,7 @@ export type NodeContextType = {
   extra?: unknown;
 };
 
-export type DialectType =
-  | 'folder'
-  | 'file'
-  | 'duckdb'
+export type DialectType = 'folder' | 'file' | 'duckdb';
 
 export type DuckdbConfig = {
   path: string;
@@ -42,10 +38,7 @@ export type FileConfig = {
   path: string;
 };
 
-export type DialectConfig =
-  | DuckdbConfig
-  | FolderConfig
-  | FileConfig
+export type DialectConfig = DuckdbConfig | FolderConfig | FileConfig;
 
 export type DBType = {
   id: string;

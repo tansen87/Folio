@@ -1,7 +1,7 @@
-// monacoConfig.js
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
+
 import { CompleteMetaType } from '@/ast/analyze';
 import { handleProvideCompletionItems } from '@/components/editor/completion';
-import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 
 // Central Registry: Map<modelUri: string, completionFunction | completionItems[]>
 // Using a function allows for more dynamic completions based on position/context
