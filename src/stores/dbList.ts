@@ -177,7 +177,7 @@ export const dbMapAtom = atom(
 );
 
 export const schemaMapAtom = atom(
-  (get) => new Map(get(dbListAtom).map((db) => [db.id, db.meta ?? []])),
+  (get) => new Map(get(dbListAtom).map((db) => [db.id, db.meta ?? {}])),
 );
 
 export const tablesAtom = atom(

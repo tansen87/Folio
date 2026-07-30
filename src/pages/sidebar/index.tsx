@@ -17,7 +17,6 @@ function useInitOpenFiles() {
 
   async function openFiles() {
     const files: string = await invoke('opened_files');
-    console.warn('opened_files', files);
     for (const file of files){
 
       if (file?.endsWith('.parquet')) {

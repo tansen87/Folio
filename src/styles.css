@@ -55,40 +55,35 @@ body .vtable__bubble-tooltip-element__content {
   background-color: var(--popover);
 }
 
-/* body {
-  scrollbar-color: #6b6b6b #2b2b2b;
-  &::-webkit-scrollbar,
-  & *::-webkit-scrollbar {
-    background-color: #f7f8fa;
-    width: 0.6em;
-  }
-  &::-webkit-scrollbar-thumb,
-  & *::-webkit-scrollbar-thumb {
-    border-radius: 0;
-    min-height: 12;
-    background-color: #d2d3d4;
-  }
-  &::-webkit-scrollbar-corner,
-  & *::-webkit-scrollbar-corner {
-    background-color: #f7f8fa;
-  }
+body,
+body * {
+  scrollbar-color: hsl(var(--muted)) transparent;
+  scrollbar-width: thin;
 }
 
-.dark body {
-  scrollbar-color: #6b6b6b #2b2b2b;
-  &::-webkit-scrollbar,
-  & *::-webkit-scrollbar {
-    background-color: #2b2d30;
-    width: 0.6em;
-  }
-  &::-webkit-scrollbar-thumb,
-  & *::-webkit-scrollbar-thumb {
-    border-radius: 0;
-    min-height: 12;
-    background-color: #4d4e51;
-  }
-  &::-webkit-scrollbar-corner,
-  & *::-webkit-scrollbar-corner {
-    background-color: #2b2b2b;
-  }
-} */
+body ::-webkit-scrollbar,
+body *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+body ::-webkit-scrollbar-track,
+body *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+body ::-webkit-scrollbar-thumb,
+body *::-webkit-scrollbar-thumb {
+  background-color: hsl(var(--muted));
+  border-radius: 4px;
+}
+
+body ::-webkit-scrollbar-thumb:hover,
+body *::-webkit-scrollbar-thumb:hover {
+  background-color: hsl(var(--muted-foreground) / 0.5);
+}
+
+body ::-webkit-scrollbar-corner,
+body *::-webkit-scrollbar-corner {
+  background: transparent;
+}

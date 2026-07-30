@@ -9,7 +9,11 @@ import { activeSideAtom, ASide } from '@/pages/sidebar/aside';
 import { Favorite, History } from '@/pages/sidebar/Favorite';
 import { sizeAtom } from '@/stores/app';
 import { useAtom, useAtomValue } from 'jotai';
-import { BellIcon, Trash2 } from 'lucide-react';
+import {
+  BellIcon,
+  DatabaseIcon,
+  Trash2,
+} from 'lucide-react';
 import { RefObject } from 'react';
 import { cn } from './lib/utils';
 import { VerticalTabs } from './pages/sidebar/VerticalTabs';
@@ -25,6 +29,7 @@ import {
   Notification,
 } from '@/stores/notifications';
 import { atomStore } from '@/stores';
+import { dbListAtom } from '@/stores/dbList';
 
 function Home() {
   const [size, setSize] = useAtom(sizeAtom);
@@ -92,10 +97,18 @@ function formatTime(ts: number) {
 
 export function StatusBar() {
   const notifications = useAtomValue(notificationsAtom);
+  const dbList = useAtomValue(dbListAtom);
+
+  const dbCount = dbList.length;
 
   return (
-    <footer className="w-full h-6 min-h-6 border-t flex flex-row justify-between items-center px-2">
-      <div></div>
+    <footer className="w-full h-6 min-h-6 border-t flex flex-row justify-between items-center px-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-4">
+        <div className="flex items-center gap-1.5">
+          <DatabaseIcon className="size-3" />
+          <span>{dbCount} database{dbCount !== 1 ? 's' : ''}</span>
+        </div>
+      </div>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button className="relative p-0.5 hover:bg-muted rounded">

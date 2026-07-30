@@ -18,7 +18,6 @@ import {
 } from 'react';
 
 import { OrderByType, SchemaType } from '@/stores/dataset';
-import { downloadCsv, exportVTableToCsv } from '@visactor/vtable-export';
 import dayjs from 'dayjs';
 import type { ComponentProps } from 'react';
 
@@ -72,16 +71,18 @@ const CanvasTable_ = memo(function CanvasTable({
       tableRef.current?.stateManager.hideMenu();
     };
 
-    document.addEventListener('click', handleBodyClick);
-    document.addEventListener('dblclick', handleBodyClick);
-    document.addEventListener('contextmenu', handleBodyClick);
-    // document.addEventListener('mousedown', handleBodyClick);
+    const handleClick = (e: Event) => handleBodyClick(e);
+    const handleDblClick = (e: Event) => handleBodyClick(e);
+    const handleContextMenu = (e: Event) => handleBodyClick(e);
+
+    document.addEventListener('click', handleClick);
+    document.addEventListener('dblclick', handleDblClick);
+    document.addEventListener('contextmenu', handleContextMenu);
 
     return () => {
-      document.removeEventListener('click', handleBodyClick);
-      document.removeEventListener('dblclick', handleBodyClick);
-      document.removeEventListener('contextmenu', handleBodyClick);
-      // document.removeEventListener('mousedown', handleBodyClick);
+      document.removeEventListener('click', handleClick);
+      document.removeEventListener('dblclick', handleDblClick);
+      document.removeEventListener('contextmenu', handleContextMenu);
     };
   }, []);
 
@@ -175,15 +176,6 @@ const CanvasTable_ = memo(function CanvasTable({
       } as ColumnDefine;
     });
   }, [leftPinnedCols, rightPinnedCols, _titles, titleMap, beautify, precision]);
-
-  const exportToCsv = (name: string) => {
-    // TODO: test
-    const table = tableRef.current;
-    if (table) {
-      const csv = exportVTableToCsv(table);
-      downloadCsv(csv, name);
-    }
-  };
 
   const handleMouseEnterCell: ComponentProps<
     typeof ListTable
@@ -443,7 +435,7 @@ export function SimpleTable({ data }: { data: unknown[] }) {
         pasteValueToCell: true,
       },
     }),
-    [data],
+    [data, theme],
   );
 
   return (

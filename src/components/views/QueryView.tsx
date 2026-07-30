@@ -5,7 +5,7 @@ import { CanvasTable } from '@/components/tables/CanvasTable';
 import { Loading, SelectedCellType } from '@/components/views/TableView';
 import { atomStore } from '@/stores';
 import { precisionAtom } from '@/stores/setting';
-import { QueryContextType, executeSQL, exportData } from '@/stores/tabs';
+import { QueryContextType, executeSQL } from '@/stores/tabs';
 
 import {
   ResizableHandle,
@@ -26,6 +26,7 @@ export function QueryView({ context }: { context: QueryContextAtom }) {
   const handleQuery = async (ctx?: QueryContextType) => {
     try {
       setLoading(true);
+      setError(null);
       if (!ctx) {
         ctx = atomStore.get(context);
       }
@@ -36,18 +37,9 @@ export function QueryView({ context }: { context: QueryContextAtom }) {
       }
     } catch (error) {
       console.error(error);
-      setError(error as string);
+      setError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleExport = async (file: string) => {
-    try {
-      const ctx = atomStore.get(context);
-      await exportData({ file }, ctx);
-    } catch (error) {
-      console.error(error);
     }
   };
 
