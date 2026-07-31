@@ -8,7 +8,7 @@ use arrow::json::ReaderBuilder;
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::types::{Table, TreeNode};
+use crate::types::{Metadata, Table, TreeNode};
 
 pub fn get_file_name<P: AsRef<Path>>(path: P) -> String {
   path
@@ -19,53 +19,96 @@ pub fn get_file_name<P: AsRef<Path>>(path: P) -> String {
     .to_string()
 }
 
-pub fn build_tree(tables: Vec<Table>) -> Vec<TreeNode> {
+pub fn build_tree(tables: Vec<Table>, columns: Vec<Metadata>) -> Vec<TreeNode> {
   let mut databases = vec![];
 
-  let mut tree: BTreeMap<String, Vec<TreeNode>> = BTreeMap::new();
+  // (db_name, table_name) -> Vec<(column_name, data_type)>
+  let mut column_map: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
+  for m in columns {
+    column_map
+      .entry((m.database.clone(), m.table.clone()))
+      .or_default()
+      .extend(m.columns);
+  }
+
+  // db_name -> schema_name -> Vec<TreeNode>
+  let mut tree: BTreeMap<String, BTreeMap<String, Vec<TreeNode>>> = BTreeMap::new();
 
   for t in tables {
-    let db = tree.entry(t.db_name.clone()).or_default();
+    let schemas = tree.entry(t.db_name.clone()).or_default();
+    let schema_name = t.schema.clone().unwrap_or_else(|| "main".to_string());
+    let nodes = schemas.entry(schema_name).or_default();
+
     let mut keys = vec![];
     if !t.db_name.is_empty() {
       keys.push(t.db_name.clone());
     }
-    if let Some(schema) = t.schema.clone() {
-      keys.push(schema);
+    if let Some(ref schema) = t.schema {
+      keys.push(schema.clone());
     }
     keys.push(t.table_name.clone());
     let path = keys.join(".");
-    db.push(TreeNode {
+
+    let cols = column_map
+      .get(&(t.db_name.clone(), t.table_name.clone()))
+      .map(|cols| {
+        cols
+          .iter()
+          .enumerate()
+          .map(|(_i, (name, dtype))| TreeNode {
+            name: name.clone(),
+            path: format!("{path}.{name}"),
+            node_type: "column".to_string(),
+            children: None,
+            schema: None,
+            size: None,
+            comment: Some(dtype.clone()),
+          })
+          .collect::<Vec<_>>()
+      })
+      .unwrap_or_default();
+
+    nodes.push(TreeNode {
       name: t.table_name,
       path,
       node_type: t.r#type,
       schema: t.schema,
-      children: None,
+      children: if cols.is_empty() { None } else { Some(cols) },
       size: t.size,
       comment: None,
     });
   }
-  for (key, nodes) in &tree {
-    let mut tables_children = vec![];
-    let mut views_children = vec![];
 
-    for node in nodes {
-      if node.node_type == "view" {
-        views_children.push(node.clone());
-      } else {
-        tables_children.push(node.clone());
+  for (db_name, schemas) in &tree {
+    let mut schema_children = vec![];
+
+    for (schema_name, nodes) in schemas {
+      let mut table_type_children = vec![];
+      for node in nodes {
+        table_type_children.push(node.clone());
       }
+
+      schema_children.push(TreeNode {
+        name: schema_name.to_string(),
+        path: format!("{db_name}.{schema_name}"),
+        node_type: "schema".to_string(),
+        children: if table_type_children.is_empty() {
+          None
+        } else {
+          Some(table_type_children)
+        },
+        size: None,
+        schema: Some(schema_name.clone()),
+        comment: None,
+      });
     }
 
     databases.push(TreeNode {
-      name: key.to_string(),
-      path: key.to_string(),
+      name: db_name.to_string(),
+      path: db_name.to_string(),
       node_type: "database".to_string(),
       schema: None,
-      children: Some(vec![
-        TreeNode::new_tables(key, Some(tables_children)),
-        TreeNode::new_views(key, Some(views_children)),
-      ]),
+      children: Some(schema_children),
       size: None,
       comment: None,
     });

@@ -15,4 +15,5 @@ export interface NodeElementType {
   type: string;
   loading?: boolean;
   children?: NodeElementType[];
+  comment?: string;
 }

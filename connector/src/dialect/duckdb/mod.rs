@@ -51,11 +51,15 @@ impl Connection for DuckDbConnection {
   }
 
   async fn show_column(&self, schema: Option<&str>, table: &str) -> Result<RawArrowData> {
-    let (db, tbl) = if schema.is_none() && table.contains('.') {
-      let parts: Vec<&str> = table.splitn(2, '.').collect();
-      (parts[0], parts[1])
+    let (db, tbl) = if let Some(s) = schema {
+      (s, table)
     } else {
-      ("", table)
+      let parts: Vec<&str> = table.split('.').collect();
+      match parts.len() {
+        1 => ("main", parts[0]),
+        2 => (parts[0], parts[1]),
+        _ => (parts[parts.len() - 2], parts[parts.len() - 1]),
+      }
     };
     let sql = format!(
       "select * from information_schema.columns where table_schema='{db}' and table_name='{tbl}'"
@@ -69,11 +73,15 @@ impl Connection for DuckDbConnection {
   }
 
   async fn drop_table(&self, schema: Option<&str>, table: &str) -> Result<String> {
-    let (db, tbl) = if schema.is_none() && table.contains('.') {
-      let parts: Vec<&str> = table.splitn(2, '.').collect();
-      (parts[0], parts[1])
+    let (db, tbl) = if let Some(s) = schema {
+      (s, table)
     } else {
-      ("", table)
+      let parts: Vec<&str> = table.split('.').collect();
+      match parts.len() {
+        1 => ("", parts[0]),
+        2 => (parts[0], parts[1]),
+        _ => (parts[0], parts[parts.len() - 1]),
+      }
     };
 
     let table_name = if db.is_empty() {

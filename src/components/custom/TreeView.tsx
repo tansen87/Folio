@@ -154,7 +154,11 @@ const Node = React.memo(
               {getTypeIcon(icon)}
             </div>
             <Tooltip title={path}>
-              <div className="truncate font-mono">{displayName ?? name}</div>
+              <div className="truncate font-mono">
+                {node?.data?.type === 'column'
+                  ? `${displayName ?? name} (${node?.data?.comment})`
+                  : displayName ?? name}
+              </div>
             </Tooltip>
           </div>
         </ContextNode>
@@ -335,8 +339,8 @@ export const TreeView3 = forwardRef(
         tableId: path as string,
       };
 
-      const noDataTypes = ['path', 'database', 'root'];
-      if (node && !noDataTypes.includes(node.type ?? '')) {
+    const noDataTypes = ['path', 'database', 'root', 'schema'];
+    if (node && !noDataTypes.includes(node.type ?? '')) {
         const item: TableContextType = {
           ...nodeContext,
           id: node.id,

@@ -106,12 +106,13 @@ impl DuckDbSyncConnection {
 
   pub fn get_db(&self) -> Result<TreeNode> {
     let tables = self.get_tables()?;
+    let columns = self.all_columns()?;
     Ok(TreeNode {
       name: get_file_name(&self.path),
       path: self.path.clone(),
       node_type: "root".to_string(),
       schema: None,
-      children: Some(build_tree(tables)),
+      children: Some(build_tree(tables, columns)),
       size: None,
       comment: None,
     })

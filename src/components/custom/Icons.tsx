@@ -1,5 +1,6 @@
 import {
   IconBorderOuter,
+  IconColumnInsertLeft,
   IconDatabase,
   IconFilePower,
   IconFileTypeCsv,
@@ -114,6 +115,9 @@ export const getTypeIcon = (type: string, expanded?: boolean) => {
   if (type == 'database') {
     return <DatabaseIcon />;
   }
+  if (type == 'schema') {
+    return <IconFolder />;
+  }
   if (type == 'table') {
     return <IconTable />;
   }
@@ -128,5 +132,8 @@ export const getTypeIcon = (type: string, expanded?: boolean) => {
   }
   if (type == 'parquet') {
     return <IconFilePower />;
+  }
+  if (type == 'column') {
+    return <IconColumnInsertLeft />;
   }
 };
