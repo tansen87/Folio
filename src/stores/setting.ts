@@ -15,6 +15,16 @@ export type CsvParam = {
   quote?: string;
 };
 
+export type AiProvider = 'glm' | 'qwen';
+
+export type AiConfig = {
+  provider: AiProvider;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  maxHistory: number;
+};
+
 export type SettingState = {
   precision: number;
   table_font_family: string;
@@ -28,6 +38,7 @@ export type SettingState = {
     dark: string;
     light: string;
   };
+  ai?: AiConfig;
 };
 
 export const defaultSettings = {
@@ -45,6 +56,13 @@ export const defaultSettings = {
   editor_theme: {
     light: 'vitesse-light',
     dark: 'vitesse-dark',
+  },
+  ai: {
+    provider: 'glm' as AiProvider,
+    apiKey: '',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    maxHistory: 10,
   },
 };
 
@@ -78,6 +96,38 @@ export const editorThemeAtom = selectAtom(settingAtom, (s) => ({
 }));
 
 export const autoUpdateAtom = selectAtom(settingAtom, (s) => s.auto_update);
+
+export const aiConfigAtom = selectAtom(settingAtom, (s) => ({
+  ...defaultSettings['ai'],
+  ...s.ai,
+}));
+
+export const aiProviders: Record<
+  AiProvider,
+  { name: string; baseUrl: string; models: string[] }
+> = {
+  glm: {
+    name: 'GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    models: ['glm-4.7-flash', 'glm-4-flash-250414', 'glm-4-flash'],
+  },
+  qwen: {
+    name: 'Qwen',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: [
+      'deepseek-v4-flash-0731',
+      'deepseek-v4-flash',
+      'deepseek-v4-pro',
+      'qwen-turbo',
+      'qwen-max',
+      'qwen3.7-plus',
+      'qwen3.6-plus',
+      'glm-5',
+      'glm-5.1',
+      'glm-5.2',
+    ],
+  },
+};
 
 export const useEditorTheme = () => {
   const theme = useTheme();

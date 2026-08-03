@@ -14,6 +14,7 @@ import { useResize } from '@/hooks';
 import classes from '@/hooks/resize.module.css';
 import { cn } from '@/lib/utils';
 import { Main } from '@/pages/main';
+import { AiPanel } from '@/pages/sidebar/AiPanel';
 import DBTree from '@/pages/sidebar';
 import { activeSideAtom, ASide } from '@/pages/sidebar/aside';
 import { Favorite, History } from '@/pages/sidebar/Favorite';
@@ -25,6 +26,7 @@ import {
   Notification,
   notificationsAtom,
 } from '@/stores/notifications';
+import { activeTabAtom, tabObjAtom } from '@/stores/tabs';
 import { VerticalTabs } from './pages/sidebar/VerticalTabs';
 
 function Home() {
@@ -37,6 +39,11 @@ function Home() {
     setSize,
   );
   const activeAside = useAtomValue(activeSideAtom);
+  const currentTabId = useAtomValue(activeTabAtom);
+  const tabs = useAtomValue(tabObjAtom);
+  const currentTab = currentTabId ? tabs[currentTabId] : null;
+  const activeDbId = currentTab && 'dbId' in currentTab ? currentTab.dbId : undefined;
+
   return (
     <div className="h-screen max-h-screen p-0 m-0 flex flex-col">
       <div className="h-full p-0 m-0 flex-1 relative overflow-hidden">
@@ -61,6 +68,9 @@ function Home() {
             </Hidden>
             <Hidden display={activeAside == 'tabs'}>
               <VerticalTabs />
+            </Hidden>
+            <Hidden display={activeAside == 'ai'}>
+              <AiPanel dbId={activeDbId} />
             </Hidden>
           </Sidebar>
           <div className={classes.controls}>

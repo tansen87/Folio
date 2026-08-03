@@ -8,6 +8,11 @@ body {
   font-family: var(--main-font-family);
 }
 
+.ai-panel,
+.ai-panel * {
+  user-select: text;
+}
+
 body .vtable__menu-element {
   background-color: var(--popover);
   border-width: 1px;

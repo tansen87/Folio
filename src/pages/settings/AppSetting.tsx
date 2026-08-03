@@ -4,7 +4,7 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import * as shell from '@tauri-apps/plugin-shell';
 import { Update } from '@tauri-apps/plugin-updater';
 import { atom, useAtom } from 'jotai';
-import { SettingsIcon } from 'lucide-react';
+import { Check, SettingsIcon } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import { isEmpty } from 'radash';
 import { PropsWithChildren, useEffect, useState } from 'react';
@@ -31,13 +31,20 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  AiConfig,
+  AiProvider,
   CsvParam,
   SettingState,
+  aiProviders,
   editorThemes,
   settingAtom,
 } from '@/stores/setting';
 
 const items = [
+  {
+    key: 'ai',
+    title: 'AI Settings',
+  },
   {
     key: 'profile',
     title: 'Appearance',
@@ -52,7 +59,16 @@ const items = [
   },
 ];
 
-export const navKeyAtom = atom('profile');
+export const navKeyAtom = atom('ai');
+
+const useSuccess = (duration = 3000) => {
+  const [success, setSuccess] = useState(false);
+  const trigger = () => {
+    setSuccess(true);
+    setTimeout(() => setSuccess(false), duration);
+  };
+  return { success, trigger };
+};
 
 export const Display = ({
   hidden,
@@ -78,6 +94,9 @@ export default function AppSettingDialog() {
           <SidebarNav items={items} activeKey={navKey} setKey={setNavKey} />
         </aside>
         <div className="flex-1 lg:max-w-2xl h-full">
+          <Display hidden={navKey == 'ai'}>
+            <AiSettings />
+          </Display>
           <Display hidden={navKey == 'profile'}>
             <Profile />
           </Display>
@@ -98,9 +117,11 @@ function Profile() {
   const form = useForm({
     defaultValues: settings,
   });
+  const { success, trigger } = useSuccess();
 
   const onSubmit = (data: SettingState) => {
     setSettings((s) => ({ ...s, ...data }));
+    trigger();
   };
 
   return (
@@ -146,7 +167,7 @@ function Profile() {
                   defaultValue={field.value}
                 >
                   <FormControl>
-                    <SelectTrigger>
+                    <SelectTrigger className='w-full'>
                       <SelectValue placeholder="Select editor theme" />
                     </SelectTrigger>
                   </FormControl>
@@ -174,7 +195,7 @@ function Profile() {
                   defaultValue={field.value}
                 >
                   <FormControl>
-                    <SelectTrigger>
+                    <SelectTrigger className='w-full'>
                       <SelectValue placeholder="Select editor theme" />
                     </SelectTrigger>
                   </FormControl>
@@ -218,7 +239,9 @@ function Profile() {
           <DialogClose asChild>
             <Button variant="secondary">Cancel</Button>
           </DialogClose>
-          <Button type="submit">Update</Button>
+          <Button type="submit">
+            {success ? <Check className="size-4" /> : 'Update'}
+          </Button>
         </DialogFooter>
       </form>
     </Form>
@@ -230,11 +253,13 @@ const UpdateForm = () => {
   const form = useForm({
     defaultValues: settings,
   });
+  const { success, trigger } = useSuccess();
 
   const [version, setVersion] = useState<string>();
   const [_tauriVersion, setTauriVersion] = useState<string>();
   const onSubmit = (data: SettingState) => {
     setSettings((s) => ({ ...s, ...data }));
+    trigger();
   };
   useEffect(() => {
     (async () => {
@@ -258,7 +283,6 @@ const UpdateForm = () => {
             <div className="flex flex-row items-center justify-between rounded-lg border p-3 shadow-sm">
               <div className="space-y-0.5">
                 <FormLabel>Current version: {version}</FormLabel>
-                {/* <FormDescription>Tauri: {tauriVersion}</FormDescription> */}
                 {update?.version && (
                   <FormDescription>
                     Discover new version: {update?.version}
@@ -300,7 +324,9 @@ const UpdateForm = () => {
             <DialogClose asChild>
               <Button variant="secondary">Cancel</Button>
             </DialogClose>
-            <Button type="submit">Update</Button>
+            <Button type="submit">
+              {success ? <Check className="size-4" /> : 'Update'}
+            </Button>
           </DialogFooter>
         </form>
       </Form>
@@ -313,9 +339,11 @@ const CSVForm = () => {
   const form = useForm({
     defaultValues: settings.csv,
   });
+  const { success, trigger } = useSuccess();
 
   const onSubmit = (data: CsvParam) => {
     setSettings((s) => ({ ...s, csv: data }));
+    trigger();
   };
 
   return (
@@ -394,11 +422,156 @@ const CSVForm = () => {
               <Button variant="secondary">Cancel</Button>
             </DialogClose>
             <Button className="mx-0" type="submit">
-              Update
+              {success ? <Check className="size-4" /> : 'Update'}
             </Button>
           </DialogFooter>
         </form>
       </Form>
     </>
+  );
+};
+
+const AiSettings = () => {
+  const [settings, setSettings] = useAtom(settingAtom);
+  const form = useForm({
+    defaultValues: settings.ai ?? {
+      provider: 'glm' as AiProvider,
+      apiKey: '',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      model: 'glm-4-flash',
+      maxHistory: 10,
+    },
+  });
+  const { success, trigger } = useSuccess();
+
+  const selectedProvider = form.watch('provider') as AiProvider;
+
+  const onSubmit = (data: AiConfig) => {
+    setSettings((s) => ({ ...s, ai: data }));
+    trigger();
+  };
+
+  return (
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(onSubmit)}
+        className="h-full flex flex-col"
+      >
+        <div className="flex-1 space-y-4">
+          <FormField
+            control={form.control}
+            name="provider"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Provider</FormLabel>
+                <Select
+                  onValueChange={(value) => {
+                    field.onChange(value);
+                    const provider = aiProviders[value as AiProvider];
+                    if (provider) {
+                      form.setValue('baseUrl', provider.baseUrl);
+                      form.setValue('model', provider.models[0]);
+                    }
+                  }}
+                  defaultValue={field.value}
+                >
+                  <FormControl>
+                    <SelectTrigger className='w-full'>
+                      <SelectValue placeholder="Select AI provider" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {Object.entries(aiProviders).map(([key, provider]) => (
+                      <SelectItem key={key} value={key}>
+                        {provider.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="model"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Model</FormLabel>
+                <Select
+                  onValueChange={field.onChange}
+                  defaultValue={field.value}
+                >
+                  <FormControl>
+                    <SelectTrigger className='w-full'>
+                      <SelectValue placeholder="Select model" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {aiProviders[selectedProvider]?.models.map((model) => (
+                      <SelectItem key={model} value={model}>
+                        {model}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="apiKey"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>API Key</FormLabel>
+                <FormControl>
+                  <Input type="password" placeholder="Enter your API key" {...field} />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="baseUrl"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Base URL</FormLabel>
+                <FormControl>
+                  <Input {...field} />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="maxHistory"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Max History Messages</FormLabel>
+                <FormControl>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={20}
+                    {...field}
+                    onChange={(e) => field.onChange(parseInt(e.target.value) || 0)}
+                  />
+                </FormControl>
+                <FormDescription>
+                  Maximum number of messages to keep in AI chat history (0-20)
+                </FormDescription>
+              </FormItem>
+            )}
+          />
+        </div>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="secondary">Cancel</Button>
+          </DialogClose>
+          <Button type="submit">
+            {success ? <Check className="size-4" /> : 'Update'}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Form>
   );
 };

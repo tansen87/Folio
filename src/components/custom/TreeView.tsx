@@ -233,7 +233,7 @@ export const TreeView = forwardRef(
 
     const customClickBehavior: FeatureImplementation = {
       itemInstance: {
-        getProps: ({ tree, item, prev }) => ({
+        getProps: ({ item, prev }) => ({
           ...prev?.(),
           onDoubleClick: (_e: MouseEvent) => {
             onDoubleClickNode(item);

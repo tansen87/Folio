@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 import { useAtom } from 'jotai/react';
 import {
+  Bot,
   DatabaseIcon,
   FolderHeart,
   HistoryIcon,
@@ -67,6 +68,7 @@ export function ASide() {
     <aside className="inset-y absolute left-0 z-20 flex h-full flex-col border-r w-9">
       <nav className="grid gap-0.5 p-0.5 [&>*]:place-self-center">
         <SideButton id="database" label="Database" icon={DatabaseIcon} />
+        <SideButton id="ai" label="AI Assistant" icon={Bot} />
         <SideButton id="favorite" label="Favorite" icon={FolderHeart} />
         <SideButton id="history" label="History" icon={HistoryIcon} />
         <SideButton id="tabs" label="Tabs" icon={LayoutPanelLeftIcon} />
