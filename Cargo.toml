@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "connector", "crates/duckling-gpui"]
+members = ["connector", "crates/duckling-gpui"]
 resolver = "2"
 
 [profile.release]

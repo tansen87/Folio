@@ -783,7 +783,7 @@ Theme::global_mut(cx).colors = ThemeColor {
 | --- | --- |
 | P5-1 三平台打包脚本 + 图标 | 4 |
 | P5-2 性能基线与优化（AC-2、AC-5） | 3 |
-| P5-3 删除 `src-tauri/` 与 `src/`，更新 README | 1 |
+| ~~P5-3 删除 `src-tauri/` 与 `src/`，更新 README~~ **已完成**：Tauri 侧与 WebView 前端已整体移除 | — |
 | P5-4 回归测试 + 内部试用 | 2 |
 
 **合计**：约 **88 人日**（P0 3 + P1 26 + P2 22 + P3 15 + P4 12 + P5 10）。
@@ -1119,7 +1119,7 @@ UI 层按变体渲染不同提示，替代现有 `code: 401` + `message` 的字�
 ### 11.3 工程
 
 - [ ] `cargo clippy --all-targets -- -D warnings` 通过
-- [ ] `cargo fmt --check` 通过（沿用 `src-tauri/rustfmt.toml`：2 空格缩进、100 列）
+- [ ] `cargo fmt --check` 通过（沿用根目录 `rustfmt.toml`：2 空格缩进、100 列）
 - [ ] `app-service` 有单元测试（不依赖 `gpui`）
 - [ ] 关键视图有 Kit 的 headless 快照测试
 - [ ] CI 覆盖三平台构建

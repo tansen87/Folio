@@ -4,26 +4,40 @@
 
 [English](./README.md) | 中文
 
-Duckling 是使用 Tauri 构建的轻量级桌面应用，用于快速浏览 `parquet`/`csv`文件数据和各种数据库数据，
+Duckling 是使用 Rust 编写、通过 `gpui-kit` 基于 [GPUI](https://github.com/zed-industries/zed) 在 GPU 上直接绘制的轻量级桌面应用，用于快速浏览 `parquet`/`csv` 文件数据和各种数据库数据，
 支持 [DuckDB](https://github.com/duckdb/duckdb)
 
 注意：本项目当前的目标不是构建一个全功能的数据库管理工具，只是为了方便的快速浏览各种类型的数据。
 
-## 安装
+## 仓库结构
 
-从releases页面下载最新的安装包，进行安装。
+| 路径 | 内容 |
+| --- | --- |
+| `connector/` | 数据层：DuckDB、CSV、Parquet、Excel 的读写 |
+| `crates/duckling-gpui/` | GPUI 桌面界面（当前为 P0 可行性验证骨架） |
+| `docs/` | 迁移方案与 P0 验证报告 |
+| `scripts/p0-verify.sh` | P0 一键验证脚本 |
 
-对于 Windows 平台依赖 Webview2，如果遇到网络问题无法安装，可以[离线下载](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section) 安装 Webview2。
+## 构建
 
-**注意**：软件安装路径要选择空白文件夹或者新建文件夹，不要选择非空文件夹，也不要将数据文件放到安装路径中，否则卸载时，如果选择了清空数据文件，整个文件夹会被删除，即使不是软件自己的文件。
+```bash
+cargo build -p duckling-gpui --profile spike
+```
+
+`spike` profile 让依赖保持全量优化、自身保持增量编译，避免 debug 构建下的性能假阴性。
 
 ## 使用
 
-打开数据文件夹、`*.duckdb` 文件或者数据库连接。
+直接运行二进制。P0 骨架用环境变量切换验证项：
 
-![screenshot-dark](./assets/screenshot-dark.png)
+```bash
+DUCKLING_P0=hello   # 空窗口（默认）
+DUCKLING_P0=table   # 10 万行虚拟表格
+DUCKLING_P0=ime     # 中文输入法
+DUCKLING_P0=duckdb  # DuckDB 异步查询
+```
 
-![screenshot](./assets/screenshot.png)
+验证结论见 [docs/p0-report.md](./docs/p0-report.md)，迁移方案见 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md)。
 
 ## Q&A
 
