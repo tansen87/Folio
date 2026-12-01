@@ -1,0 +1,12 @@
+[package]
+name = "duckling-gpui"
+version = "0.1.0"
+description = "DUCKLING (GPUI)"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=0.11.0", features = ["component", "assets"] }
+log = { workspace = true }
+env_logger = "0.11"
+duckdb = { workspace = true }
