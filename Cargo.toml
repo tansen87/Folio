@@ -1,5 +1,5 @@
 [workspace]
-members = ["connector", "crates/duckling-gpui"]
+members = ["connector", "crates/app-service", "crates/app-ui", "crates/duckling-gpui"]
 resolver = "2"
 
 [profile.release]
@@ -28,6 +28,9 @@ futures-util = "0.3"
 glob = "^0.3"
 itertools = "^0.14"
 log = "^0.4"
+pollster = "0.4"
+thiserror = "^2"
+dirs = "^6"
 parquet = "^58"
 regex = "^1"
 rust_decimal = "^1"

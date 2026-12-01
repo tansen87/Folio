@@ -259,6 +259,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "app-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow",
+ "connector",
+ "dirs 6.0.0",
+ "duckdb",
+ "log",
+ "pollster",
+ "regex",
+ "serde",
+ "serde_json",
+ "sqlformat",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+]
+
+[[package]]
+name = "app-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "app-service",
+ "arrow",
+ "chrono",
+ "chrono-tz",
+ "connector",
+ "gpui-kit",
+ "log",
+ "pollster",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ar_archive_writer"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1835,6 +1872,10 @@ dependencies = [
 name = "duckling-gpui"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "app-service",
+ "app-ui",
+ "arrow",
  "duckdb",
  "env_logger",
  "gpui-kit",
@@ -2603,6 +2644,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "ropey",
+ "rust_decimal",
  "schemars",
  "serde",
  "serde_json",

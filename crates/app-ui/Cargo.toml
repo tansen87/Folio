@@ -1,0 +1,19 @@
+[package]
+name = "app-ui"
+version = "0.1.0"
+description = "DUCKLING GPUI view layer"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=0.11.0", features = ["component", "assets", "decimal"] }
+app-service = { path = "../app-service" }
+connector = { path = "../../connector" }
+arrow = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+pollster = { workspace = true }

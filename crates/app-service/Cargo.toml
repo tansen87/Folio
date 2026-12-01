@@ -1,0 +1,27 @@
+[package]
+name = "app-service"
+version = "0.1.0"
+description = "DUCKLING service layer: commands promoted to plain methods (no IPC, no gpui)"
+edition = "2024"
+publish = false
+
+[dependencies]
+connector = { path = "../../connector" }
+arrow = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+regex = { workspace = true }
+sqlformat = { workspace = true }
+thiserror = { workspace = true }
+dirs = { workspace = true }
+pollster = { workspace = true }
+
+[dev-dependencies]
+duckdb = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tempfile = "3"
+[[example]]
+name = "mkdb"
+required-features = []

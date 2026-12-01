@@ -1,0 +1,135 @@
+//! 数据源描述与连接构造（迁移 `cmd.rs::get_dialect`）。
+
+use std::sync::Arc;
+
+use connector::dialect::Connection;
+use connector::dialect::duckdb::DuckDbConnection;
+use connector::dialect::file::FileConnection;
+use connector::dialect::folder::FolderConnection;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Result, ServiceError};
+
+/// 数据源标识。迁移前它是 Tauri 命令的入参，现在同时用于连接缓存键。
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DialectPayload {
+  pub dialect: String,
+  pub path: Option<String>,
+  pub cwd: Option<String>,
+}
+
+impl DialectPayload {
+  pub fn duckdb(path: impl Into<String>) -> Self {
+    Self {
+      dialect: "duckdb".into(),
+      path: Some(path.into()),
+      cwd: None,
+    }
+  }
+
+  pub fn folder(path: impl Into<String>) -> Self {
+    Self {
+      dialect: "folder".into(),
+      path: Some(path.into()),
+      cwd: None,
+    }
+  }
+
+  pub fn file(path: impl Into<String>) -> Self {
+    Self {
+      dialect: "file".into(),
+      path: Some(path.into()),
+      cwd: None,
+    }
+  }
+
+  pub fn with_cwd(mut self, cwd: impl Into<String>) -> Self {
+    self.cwd = Some(cwd.into());
+    self
+  }
+
+  /// 缓存键：同一条「方言 + 路径 + 工作目录」只建一次连接对象。
+  pub fn key(&self) -> String {
+    format!(
+      "{}|{}|{}",
+      self.dialect,
+      self.path.as_deref().unwrap_or(""),
+      self.cwd.as_deref().unwrap_or("")
+    )
+  }
+}
+
+/// 按 payload 构造连接。迁移前返回 `Option`，现在把「不支持」显式建模成错误。
+pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>> {
+  let conn: Arc<dyn Connection> = match payload.dialect.as_str() {
+    "folder" => Arc::new(FolderConnection {
+      path: require_path(payload)?,
+      cwd: payload.cwd.clone(),
+    }),
+    "file" => Arc::new(FileConnection {
+      path: require_path(payload)?,
+    }),
+    "duckdb" => Arc::new(DuckDbConnection {
+      path: payload.path.clone().unwrap_or_else(|| ":memory:".to_string()),
+      cwd: payload.cwd.clone(),
+    }),
+    other => return Err(ServiceError::UnsupportedDialect(other.to_string())),
+  };
+  Ok(conn)
+}
+
+fn require_path(payload: &DialectPayload) -> Result<String> {
+  payload.path.clone().ok_or_else(|| {
+    ServiceError::UnsupportedDialect(format!("{} 数据源缺少 path", payload.dialect))
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn rejects_unknown_dialect() {
+    let payload = DialectPayload {
+      dialect: "mysql".into(),
+      path: Some("/tmp/x".into()),
+      cwd: None,
+    };
+    match build_connection(&payload) {
+      Err(ServiceError::UnsupportedDialect(name)) => assert_eq!(name, "mysql"),
+      other => panic!("expected UnsupportedDialect, got {:?}", other.is_ok()),
+    }
+  }
+
+  #[test]
+  fn folder_requires_path() {
+    let payload = DialectPayload {
+      dialect: "folder".into(),
+      path: None,
+      cwd: None,
+    };
+    assert!(build_connection(&payload).is_err());
+  }
+
+  #[test]
+  fn duckdb_defaults_to_memory() {
+    let payload = DialectPayload {
+      dialect: "duckdb".into(),
+      path: None,
+      cwd: None,
+    };
+    assert!(build_connection(&payload).is_ok());
+  }
+
+  #[test]
+  fn cache_key_distinguishes_sources() {
+    assert_ne!(
+      DialectPayload::duckdb("a.duckdb").key(),
+      DialectPayload::duckdb("b.duckdb").key()
+    );
+    assert_eq!(
+      DialectPayload::folder("/data").key(),
+      DialectPayload::folder("/data").key()
+    );
+  }
+}
