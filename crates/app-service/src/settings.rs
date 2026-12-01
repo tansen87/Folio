@@ -23,24 +23,13 @@ pub enum ThemePreference {
   System,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CsvSettings {
   pub delimiter: Option<String>,
   pub quote: Option<String>,
   pub escape: Option<String>,
   pub new_line: Option<String>,
-}
-
-impl Default for CsvSettings {
-  fn default() -> Self {
-    Self {
-      delimiter: None,
-      quote: None,
-      escape: None,
-      new_line: None,
-    }
-  }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,7 +173,8 @@ impl SettingsService {
 
   /// 严格读：文件缺失即错误。单元测试与「导入配置」用这个。
   pub fn load_strict(&self) -> Result<AppSettings> {
-    let text = std::fs::read_to_string(&self.path).map_err(|e| ServiceError::io_at(&self.path, e))?;
+    let text =
+      std::fs::read_to_string(&self.path).map_err(|e| ServiceError::io_at(&self.path, e))?;
     let settings: AppSettings = serde_json::from_str(&text)?;
     Ok(settings)
   }
@@ -238,9 +228,11 @@ mod tests {
   #[test]
   fn round_trips_through_disk() {
     let svc = SettingsService::at(temp_path("roundtrip.json"));
-    let mut settings = AppSettings::default();
-    settings.precision = 2;
-    settings.theme = ThemePreference::Dark;
+    let settings = AppSettings {
+      precision: 2,
+      theme: ThemePreference::Dark,
+      ..AppSettings::default()
+    };
     svc.save(&settings).unwrap();
     assert_eq!(svc.load(), settings);
   }

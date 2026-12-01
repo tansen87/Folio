@@ -6,14 +6,26 @@
 //! - 这里可以独立写单元测试，不需要窗口、不需要事件循环。
 //!
 //! 与 Tauri 版的对应关系见 `docs/tauri-to-gpui-migration.md` §5.2。
+//!
+//! P2 补齐了写入侧的两个命令：`export`（CSV / Parquet / XLSX）与
+//! `load_csv`，以及 SQL 编辑器需要的补全素材 [`sql_completion`]。
 
 pub mod db_service;
 pub mod dialect;
 pub mod error;
+pub mod export;
 pub mod settings;
+pub mod sql_completion;
 pub mod sql_format;
 
-pub use db_service::{DbService, OpenedFiles, QueryResult};
+pub use db_service::{
+  CsvLoadReport, DbService, ExportSummary, LoadCsvOptions, OpenedFiles, QueryResult,
+};
 pub use dialect::DialectPayload;
 pub use error::{Result, ServiceError};
+pub use export::{ExportFormat, SEPARATORS, normalize_separator};
 pub use settings::{AppSettings, SettingsService};
+pub use sql_completion::{
+  Columns, CompletionContext, CompletionItem, CompletionKind, SchemaIndex, SqlCompletion,
+  SuggestRequest, schema_index,
+};

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::base::v_flex;
-use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -59,7 +59,11 @@ impl TableDelegate for BigTableDelegate {
       .resizable(true);
 
     // 数值列右对齐，与 DuckDB 的数值类型显示习惯一致。
-    if col_ix % 3 == 1 { col.text_right() } else { col }
+    if col_ix % 3 == 1 {
+      col.text_right()
+    } else {
+      col
+    }
   }
 
   fn render_td(
@@ -156,10 +160,15 @@ impl BigTable {
               bench.ticks += 1;
               let idle = std::env::var("DUCKLING_P0_IDLE").is_ok();
               if !idle {
-                let jump: usize = std::env::var("DUCKLING_P0_JUMP").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+                let jump: usize = std::env::var("DUCKLING_P0_JUMP")
+                  .ok()
+                  .and_then(|v| v.parse().ok())
+                  .unwrap_or(200);
                 bench.row = (bench.row + jump) % rows.saturating_sub(50);
                 let row = bench.row;
-                this.state.update(cx, |state, cx| state.scroll_to_row(row, cx));
+                this
+                  .state
+                  .update(cx, |state, cx| state.scroll_to_row(row, cx));
               } else {
                 cx.notify();
               }
@@ -219,7 +228,11 @@ fn report(bench: &Bench) {
 
   let mut c: Vec<f32> = bench.cpu[warm.min(bench.cpu.len())..].to_vec();
   c.sort_by(|a, b| a.partial_cmp(b).unwrap());
-  let cpu_p50 = if c.is_empty() { 0.0 } else { c[c.len() / 2] * 1000. };
+  let cpu_p50 = if c.is_empty() {
+    0.0
+  } else {
+    c[c.len() / 2] * 1000.
+  };
 
   log::info!(
     "P0-2 BENCH ticks={} frames={} coverage={:.0}% | cpu_build p50={:.3}ms | frame_dt mean={:.2}ms p50={:.2}ms ({:.0}fps) p95={:.2}ms worst={:.2}ms",
@@ -248,14 +261,20 @@ impl Render for BigTable {
       bench.last_frame = Some(now);
     }
 
-    let mode = if self.bench.is_some() { "BENCH" } else { "IDLE" };
+    let mode = if self.bench.is_some() {
+      "BENCH"
+    } else {
+      "IDLE"
+    };
     v_flex()
       .size_full()
       .child(
-        div().px_3().py_2().border_b_1().text_sm().child(format!(
-          "P0-2 DataTable · rows={} · {}",
-          self.rows, mode
-        )),
+        div()
+          .px_3()
+          .py_2()
+          .border_b_1()
+          .text_sm()
+          .child(format!("P0-2 DataTable · rows={} · {}", self.rows, mode)),
       )
       .child(div().flex_1().min_h_0().child(DataTable::new(&self.state)))
       // 记录「构建视图树」本身的 CPU 耗时（不含 GPUI 的布局/绘制/呈现）。

@@ -18,8 +18,8 @@
 //! 表格令牌在旧版里由 `makeTableTheme()` 用上述变量拼出，这里直接由
 //! background/border/muted 派生，保持与侧栏一致的明暗层次。
 
-use gpui_kit::component::theme::Theme;
 pub use app_service::settings::ThemePreference;
+use gpui_kit::component::theme::Theme;
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 // 注意：这里**不能**写 `use gpui_kit::*`。那个 glob 会把 Kit 的 `test` 宏一起
 // 引入并遮蔽标准库的 `#[test]`，导致测试模块编译期递归展开失败。
@@ -42,7 +42,7 @@ const fn hsla_pct(h: f32, s: f32, l: f32, a: f32) -> Hsla {
 
 /// 取旧版 `:root` 的色板。
 pub fn light_colors() -> gpui_kit::component::ThemeColor {
-  let mut c = (*gpui_kit::component::ThemeColor::light()).clone();
+  let mut c = *gpui_kit::component::ThemeColor::light();
 
   c.background = hsl(0., 0., 100.);
   c.foreground = hsl(240., 10., 3.9);
@@ -142,7 +142,7 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
 
 /// 取旧版 `.dark` 的色板。
 pub fn dark_colors() -> gpui_kit::component::ThemeColor {
-  let mut c = (*gpui_kit::component::ThemeColor::dark()).clone();
+  let mut c = *gpui_kit::component::ThemeColor::dark();
 
   // 旧版深色背景刻意不是纯黑：hsl(216 5% 18%)
   c.background = hsl(216., 5., 18.);

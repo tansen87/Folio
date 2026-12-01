@@ -92,7 +92,13 @@ impl Connection for FolderConnection {
     name.to_string()
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
+  async fn export(
+    &self,
+    sql: &str,
+    file: &str,
+    format: &str,
+    separator: Option<&str>,
+  ) -> Result<()> {
     let conn = self.connect()?;
 
     let _ = duckdb_sync::export(&conn, sql, file, format, separator)?;
@@ -241,25 +247,23 @@ pub fn directory_tree<P: AsRef<Path>>(path: P) -> Option<TreeNode> {
 
   let mut children = None;
 
-  if is_dir {
-    if let Ok(entries) = fs::read_dir(path) {
-      let mut child_nodes = Vec::new();
-      for entry in entries.flatten() {
-        let child_path = entry.path();
-        if let Some(child_node) = directory_tree(&child_path) {
-          child_nodes.push(child_node);
-        }
+  if is_dir && let Ok(entries) = fs::read_dir(path) {
+    let mut child_nodes = Vec::new();
+    for entry in entries.flatten() {
+      let child_path = entry.path();
+      if let Some(child_node) = directory_tree(&child_path) {
+        child_nodes.push(child_node);
       }
-
-      child_nodes.sort_by(|a, b| {
-        (a.node_type == "path")
-          .cmp(&(b.node_type == "path"))
-          .reverse()
-          .then(a.name.cmp(&b.name))
-      });
-
-      children = Some(child_nodes);
     }
+
+    child_nodes.sort_by(|a, b| {
+      (a.node_type == "path")
+        .cmp(&(b.node_type == "path"))
+        .reverse()
+        .then(a.name.cmp(&b.name))
+    });
+
+    children = Some(child_nodes);
   }
 
   Some(TreeNode {

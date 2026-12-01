@@ -70,7 +70,10 @@ pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>>
       path: require_path(payload)?,
     }),
     "duckdb" => Arc::new(DuckDbConnection {
-      path: payload.path.clone().unwrap_or_else(|| ":memory:".to_string()),
+      path: payload
+        .path
+        .clone()
+        .unwrap_or_else(|| ":memory:".to_string()),
       cwd: payload.cwd.clone(),
     }),
     other => return Err(ServiceError::UnsupportedDialect(other.to_string())),
@@ -79,9 +82,10 @@ pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>>
 }
 
 fn require_path(payload: &DialectPayload) -> Result<String> {
-  payload.path.clone().ok_or_else(|| {
-    ServiceError::UnsupportedDialect(format!("{} 数据源缺少 path", payload.dialect))
-  })
+  payload
+    .path
+    .clone()
+    .ok_or_else(|| ServiceError::UnsupportedDialect(format!("{} 数据源缺少 path", payload.dialect)))
 }
 
 #[cfg(test)]

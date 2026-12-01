@@ -54,8 +54,7 @@ pub fn build_tree(tables: Vec<Table>, columns: Vec<Metadata>) -> Vec<TreeNode> {
       .map(|cols| {
         cols
           .iter()
-          .enumerate()
-          .map(|(_i, (name, dtype))| TreeNode {
+          .map(|(name, dtype)| TreeNode {
             name: name.clone(),
             path: format!("{path}.{name}"),
             node_type: "column".to_string(),

@@ -98,7 +98,7 @@ fn import_with_split(
   reader
     .read_line(&mut header)
     .map_err(|e| format!("Failed to read header: {e}"))?;
-  let header = header.trim_end_matches(|c| c == '\n' || c == '\r');
+  let header = header.trim_end_matches(['\n', '\r']);
   if header.is_empty() {
     return Err("CSV file has no header".to_string());
   }
@@ -120,14 +120,14 @@ fn import_with_split(
           parent,
           file_stem,
           chunk_files.len(),
-          &header,
+          header,
           &chunk_lines,
         )?);
       }
       break;
     }
 
-    let trimmed = line_buf.trim_end_matches(|c| c == '\n' || c == '\r');
+    let trimmed = line_buf.trim_end_matches(['\n', '\r']);
 
     if in_quoted_field {
       chunk_lines.push(trimmed.to_string());
@@ -140,7 +140,7 @@ fn import_with_split(
           parent,
           file_stem,
           chunk_files.len(),
-          &header,
+          header,
           &chunk_lines,
         )?);
         chunk_lines.clear();
@@ -160,7 +160,7 @@ fn import_with_split(
         parent,
         file_stem,
         chunk_files.len(),
-        &header,
+        header,
         &chunk_lines,
       )?);
       chunk_lines.clear();

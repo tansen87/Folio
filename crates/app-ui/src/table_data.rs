@@ -9,10 +9,10 @@
 
 use std::sync::Arc;
 
+use app_service::QueryResult;
 use arrow::array::ArrayRef;
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::record_batch::RecordBatch;
-use app_service::QueryResult;
 
 /// 排序状态，对应旧版 `OrderByType { name, desc }`。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,12 +223,39 @@ impl Pagination {
   }
 }
 
+/// 数据来源。决定 `refresh()` 走哪条 service 方法。
+///
+/// 迁移前这是两个组件（`TableView` / `QueryView`）各自实现的一套分页与工具栏，
+/// 两者除了「参数怎么拼」之外完全一样。这里把差异收敛成一个枚举，表格、
+/// 工具栏、值查看器、导出按钮全部复用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuerySource {
+  /// 打开一张表：走 `query_table`，`where` / `order by` 由工具栏编辑。
+  Table {
+    /// 表名或表函数表达式（csv / parquet 会被改写成 `read_csv_auto(...)`）。
+    table: String,
+    schema: Option<String>,
+  },
+  /// 执行一段 SQL：走 `query` 或 `paging_query`。
+  Sql {
+    sql: String,
+    /// 旧版工具栏的 limit 开关：`false` 时不套 `limit/offset`，并因此
+    /// 拿不到总行数（`total` = 本页行数）。
+    has_limit: bool,
+  },
+}
+
+impl QuerySource {
+  pub fn is_query(&self) -> bool {
+    matches!(self, Self::Sql { .. })
+  }
+}
+
 /// 表格视图状态。
 #[derive(Debug, Clone)]
 pub struct TableViewState {
   pub db_id: String,
-  pub table: String,
-  pub schema: Option<String>,
+  pub source: QuerySource,
   pub display_name: String,
   pub pagination: Pagination,
   pub order_by: Option<OrderBy>,
@@ -243,11 +270,14 @@ pub struct TableViewState {
 }
 
 impl TableViewState {
-  pub fn new(db_id: &str, table: &str, schema: Option<&str>, display_name: &str) -> Self {
+  /// 表视图的状态。
+  pub fn new_table(db_id: &str, table: &str, schema: Option<&str>, display_name: &str) -> Self {
     Self {
       db_id: db_id.to_string(),
-      table: table.to_string(),
-      schema: schema.map(str::to_string),
+      source: QuerySource::Table {
+        table: table.to_string(),
+        schema: schema.map(str::to_string),
+      },
       display_name: display_name.to_string(),
       pagination: Pagination::default(),
       order_by: None,
@@ -261,12 +291,70 @@ impl TableViewState {
     }
   }
 
+  /// 查询视图的状态。
+  pub fn new_query(db_id: &str, sql: &str, has_limit: bool, display_name: &str) -> Self {
+    let mut state = Self::new_table(db_id, "", None, display_name);
+    state.source = QuerySource::Sql {
+      sql: sql.to_string(),
+      has_limit,
+    };
+    state
+  }
+
+  /// 旧名保留：P1 只有表视图。
+  pub fn new(db_id: &str, table: &str, schema: Option<&str>, display_name: &str) -> Self {
+    Self::new_table(db_id, table, schema, display_name)
+  }
+
+  /// 当前表（仅 `QuerySource::Table`）。
+  #[allow(clippy::misnamed_getters)]
+  pub fn table(&self) -> Option<&str> {
+    match &self.source {
+      QuerySource::Table { table, .. } => Some(table),
+      QuerySource::Sql { .. } => None,
+    }
+  }
+
+  pub fn schema(&self) -> Option<&str> {
+    match &self.source {
+      QuerySource::Table { schema, .. } => schema.as_deref(),
+      QuerySource::Sql { .. } => None,
+    }
+  }
+
+  /// 执行 SQL（仅 `QuerySource::Sql`）。
+  pub fn sql(&self) -> Option<&str> {
+    match &self.source {
+      QuerySource::Sql { sql, .. } => Some(sql),
+      QuerySource::Table { .. } => None,
+    }
+  }
+
+  pub fn has_limit(&self) -> bool {
+    match &self.source {
+      QuerySource::Sql { has_limit, .. } => *has_limit,
+      QuerySource::Table { .. } => true,
+    }
+  }
+
+  /// 更新查询语句（结果子标签重跑时用）。
+  pub fn set_sql(&mut self, sql: impl Into<String>) {
+    if let QuerySource::Sql {
+      sql: current,
+      has_limit,
+    } = &mut self.source
+    {
+      let _ = has_limit;
+      *current = sql.into();
+    }
+  }
+
   /// 传给 `DbService::query_table` 的表名。
   ///
   /// 旧版在 `getParams` 里做同样的改写：文件名要包成 `read_csv_auto(...)`
   /// 之类的表函数，否则 SQL 会把路径当成标识符。
   pub fn table_expression(&self) -> String {
-    let table = &self.table;
+    let table = self.table().unwrap_or_default();
     let lower = table.to_lowercase();
     if lower.ends_with(".csv") {
       format!("read_csv_auto('{table}', union_by_name=true)")
@@ -275,7 +363,7 @@ impl TableViewState {
     } else if lower.ends_with(".xlsx") {
       format!("read_xlsx('{table}', all_varchar=true)")
     } else {
-      table.clone()
+      table.to_string()
     }
   }
 
@@ -418,7 +506,10 @@ mod tests {
     let mut state = TableViewState::new("db", "/data/a.csv", None, "a.csv");
     assert!(state.table_expression().starts_with("read_csv_auto("));
 
-    state.table = "main.users".into();
+    state.source = QuerySource::Table {
+      table: "main.users".into(),
+      schema: None,
+    };
     assert_eq!(state.table_expression(), "main.users");
   }
 

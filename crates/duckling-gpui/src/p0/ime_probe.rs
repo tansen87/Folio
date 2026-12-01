@@ -7,9 +7,9 @@
 //! 与上屏结果，然后点击「记录结果」按钮把输入内容写入日志。
 
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
 pub struct ImeProbe {
@@ -24,9 +24,8 @@ pub struct ImeProbe {
 
 impl ImeProbe {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-    let single = cx.new(|cx| {
-      InputState::new(window, cx).placeholder("单行：用中文输入法输入，例如 数据库查询")
-    });
+    let single = cx
+      .new(|cx| InputState::new(window, cx).placeholder("单行：用中文输入法输入，例如 数据库查询"));
 
     let multi = cx.new(|cx| {
       TextareaState::new(window, cx).placeholder("多行：粘贴或输入一段 SQL，可含中文注释")

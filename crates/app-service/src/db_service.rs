@@ -20,10 +20,13 @@ use std::time::Instant;
 
 use arrow::record_batch::RecordBatch;
 use connector::dialect::Connection;
+use connector::dialect::duckdb::csv::csv2duckdb_with_options;
 use connector::types::{Metadata, RawArrowData, Title, TreeNode};
 
 use crate::dialect::{DialectPayload, build_connection};
 use crate::error::{Result, ServiceError};
+use crate::export::{ExportFormat, normalize_separator};
+use crate::sql_format::SqlFormatter;
 
 /// 一次查询的结果。替代 Tauri 侧的 `ArrowResponse`。
 #[derive(Debug, Clone)]
@@ -208,7 +211,8 @@ impl DbService {
     payload: &DialectPayload,
   ) -> Result<usize> {
     let conn = self.connection(payload)?;
-    conn.table_row_count(table, condition)
+    conn
+      .table_row_count(table, condition)
       .await
       .map_err(ServiceError::query)
   }
@@ -222,10 +226,7 @@ impl DbService {
   ) -> Result<QueryResult> {
     let conn = self.connection(payload)?;
     let started = Instant::now();
-    let raw = conn
-      .find(value, path)
-      .await
-      .map_err(ServiceError::query)?;
+    let raw = conn.find(value, path).await.map_err(ServiceError::query)?;
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
@@ -269,6 +270,171 @@ impl DbService {
     let conn = self.connection(payload)?;
     conn.all_columns().await.map_err(ServiceError::query)
   }
+
+  /// 迁移 `drop_table`。返回 DuckDB 的原始回执（当前实现是空串）。
+  pub async fn drop_table(
+    &self,
+    schema: Option<&str>,
+    table: &str,
+    payload: &DialectPayload,
+  ) -> Result<String> {
+    let conn = self.connection(payload)?;
+    conn
+      .drop_table(schema, table)
+      .await
+      .map_err(ServiceError::query)
+  }
+
+  // ------------------------------------------------------------ 写入 / 导出
+
+  /// 迁移 `export`（P2-4）。
+  ///
+  /// 与旧实现的两点差异：
+  ///
+  /// 1. 分页包装的剥离交给 [`crate::sql_format::SqlFormatter::strip_paging_wrapper`]，
+  ///    它带 `(?s)`，多行 SQL 也能剥掉；旧正则缺这个标志，遇到换行就静默导出
+  ///    「外层 select」而不是用户真正的语句。
+  /// 2. 格式与分隔符先校验再执行，避免 `file.split('.')` 猜错格式、或空分隔符
+  ///    让 `writer` 在 `as_bytes()[0]` 上 panic。
+  pub async fn export(
+    &self,
+    sql: &str,
+    file: &str,
+    format: Option<&str>,
+    separator: Option<&str>,
+    payload: &DialectPayload,
+  ) -> Result<ExportSummary> {
+    let format = ExportFormat::resolve(format, file)?;
+    let separator = normalize_separator(separator)?;
+    let conn = self.connection(payload)?;
+
+    let clean = SqlFormatter::strip_paging_wrapper(sql).into_owned();
+    let started = Instant::now();
+    conn
+      .export(&clean, file, format.as_str(), separator.as_deref())
+      .await
+      .map_err(|err| ServiceError::Export(err.to_string()))?;
+
+    Ok(ExportSummary {
+      path: file.to_string(),
+      format,
+      elapsed_ms: started.elapsed().as_millis(),
+      sql: clean,
+    })
+  }
+
+  /// 迁移 `load_csv`（P2-5）。
+  ///
+  /// 目标库与旧版一致，是 csv 同目录下的同名 `.duckdb`；`chunk_size` 为 `None`
+  /// 或 0 时走 DuckDB 的一次性 `read_csv`，否则按行数切块后分批导入。
+  ///
+  /// 旧实现把耗时格式化成字符串回传（`format!("{:.2}", ...)`），UI 只能整段
+  /// 打印。这里返回结构化结果，UI 可以自己决定怎么展示。
+  pub async fn load_csv(&self, options: LoadCsvOptions) -> Result<CsvLoadReport> {
+    let path = options.normalized_path()?;
+    let started = Instant::now();
+
+    let message = csv2duckdb_with_options(
+      path.to_string_lossy().to_string(),
+      options.quote.clone(),
+      options.table_name.clone(),
+      options.all_varchar.to_string(),
+      options.chunk_size(),
+    )
+    .await
+    .map_err(|err| ServiceError::Csv(err.to_string()))?;
+
+    Ok(CsvLoadReport {
+      csv_path: path.to_string_lossy().to_string(),
+      duckdb_path: options.duckdb_path(&path).to_string_lossy().to_string(),
+      table_name: options.table_name,
+      message,
+      elapsed_ms: started.elapsed().as_millis(),
+    })
+  }
+}
+
+/// 导出结果。`path` 是实际写入的文件，`sql` 是剥离分页包装后的语句。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSummary {
+  pub path: String,
+  pub format: ExportFormat,
+  pub sql: String,
+  pub elapsed_ms: u128,
+}
+
+/// CSV 导入参数（对应旧版 `LoadCsvDialog` 的五个字段）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadCsvOptions {
+  pub path: String,
+  /// 引号字符，旧版默认 `"`。
+  pub quote: String,
+  pub table_name: String,
+  /// `true` 时所有列都按 VARCHAR 读入，避免前几行猜错类型。
+  pub all_varchar: bool,
+  /// 每块行数；`None` / `Some(0)` 表示不切块。
+  pub chunk_size: Option<usize>,
+}
+
+impl LoadCsvOptions {
+  /// 旧版默认值：`quote = '"'`、`table = "t1"`、`all_varchar = true`、
+  /// `chunk = 10_000_000` 行。
+  pub fn new(path: impl Into<String>) -> Self {
+    Self {
+      path: path.into(),
+      quote: "\"".into(),
+      table_name: "t1".into(),
+      all_varchar: true,
+      chunk_size: Some(10_000_000),
+    }
+  }
+
+  /// 校验并规范化路径。
+  ///
+  /// 空路径与不存在的文件必须在这里挡住：`csv2duckdb` 内部对
+  /// `Path::parent()` 直接 `unwrap()`，空路径会让它在后台线程上 panic，
+  /// 而 panic 在 `background_executor` 里表现为任务丢失，UI 只会一直转圈。
+  pub fn normalized_path(&self) -> Result<std::path::PathBuf> {
+    let trimmed = self.path.trim();
+    if trimmed.is_empty() {
+      return Err(ServiceError::Csv("CSV 路径不能为空".into()));
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    if !path.is_file() {
+      return Err(ServiceError::Csv(format!("CSV 文件不存在: {trimmed}")));
+    }
+    if self.table_name.trim().is_empty() {
+      return Err(ServiceError::Csv("表名不能为空".into()));
+    }
+    if self.quote.chars().count() != 1 {
+      return Err(ServiceError::Csv(format!(
+        "引号必须是单个字符：{:?}",
+        self.quote
+      )));
+    }
+    Ok(path)
+  }
+
+  /// 目标 `.duckdb` 路径：与旧版一致，替换扩展名。
+  pub fn duckdb_path(&self, csv: &std::path::Path) -> std::path::PathBuf {
+    csv.with_extension("duckdb")
+  }
+
+  /// 传给 `csv2duckdb_with_options` 的切块大小。0 视作「不切块」。
+  pub fn chunk_size(&self) -> Option<usize> {
+    self.chunk_size.filter(|size| *size > 0)
+  }
+}
+
+/// CSV 导入结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CsvLoadReport {
+  pub csv_path: String,
+  pub duckdb_path: String,
+  pub table_name: String,
+  /// connector 返回的原始回执（「单块 / N 块」等）。
+  pub message: String,
+  pub elapsed_ms: u128,
 }
 
 #[cfg(test)]

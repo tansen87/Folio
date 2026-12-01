@@ -126,11 +126,7 @@ pub trait Connection: Sync + Send {
   }
 
   fn _table_query_sql(&self, table: &str, where_: &str, order_by: &str) -> String {
-    let table = table
-      .split(".")
-      .into_iter()
-      .map(|item| self.quote(item))
-      .join(".");
+    let table = table.split(".").map(|item| self.quote(item)).join(".");
     let mut sql = format!("select * from {table}");
     if !where_.trim().is_empty() {
       sql = format!("{sql} where {where_}");
@@ -141,9 +137,15 @@ pub trait Connection: Sync + Send {
     sql
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
+  async fn export(
+    &self,
+    sql: &str,
+    file: &str,
+    format: &str,
+    separator: Option<&str>,
+  ) -> Result<()> {
     let batch = self.query(sql, 0, 0).await?.batch;
-    batch_write(&file, &batch, format, separator)?;
+    batch_write(file, &batch, format, separator)?;
     Ok(())
   }
 

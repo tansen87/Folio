@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use duckdb::Connection as DuckConn;
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -133,7 +133,10 @@ impl DuckProbe {
           match result {
             Ok(n) => {
               this.last_rows = n;
-              log::info!("P0-4 OFFLOAD ok rows={n} elapsed={elapsed}ms heartbeat_delta={}", this.heartbeat_during_query.unwrap_or(0));
+              log::info!(
+                "P0-4 OFFLOAD ok rows={n} elapsed={elapsed}ms heartbeat_delta={}",
+                this.heartbeat_during_query.unwrap_or(0)
+              );
             }
             Err(e) => {
               this.last_error = Some(e.clone());
@@ -216,12 +219,7 @@ impl Render for DuckProbe {
           .gap_4()
           .items_center()
           .child(div().text_2xl().child(format!("♥ {}", self.heartbeat)))
-          .child(
-            div()
-              .text_sm()
-              .text_color(muted)
-              .child("心跳（16ms 自增）"),
-          ),
+          .child(div().text_sm().text_color(muted).child("心跳（16ms 自增）")),
       )
       .child(
         h_flex()
@@ -238,8 +236,7 @@ impl Render for DuckProbe {
               .on_click(cx.listener(|this, _, _, cx| this.run_inline(cx))),
           ),
       )
-      .child(
-        div().text_sm().child(format!(
+      .child(div().text_sm().child(format!(
           "状态：{}  耗时：{}  行数：{}",
           if self.running { "查询中…" } else { "空闲" },
           self
@@ -247,19 +244,19 @@ impl Render for DuckProbe {
             .map(|m| format!("{m} ms"))
             .unwrap_or_else(|| "—".into()),
           self.last_rows
-        )),
-      )
-      .child(
-        div().text_sm().child(format!(
+        )))
+      .child(div().text_sm().child(format!(
           "查询期间心跳增量：{}",
           self
             .heartbeat_during_query
             .map(|n| n.to_string())
             .unwrap_or_else(|| "—".into())
-        )),
-      )
+        )))
       .when_some(self.last_error.clone(), |_d, e| {
-        div().text_sm().text_color(cx.theme().danger).child(format!("错误：{e}"))
+        div()
+          .text_sm()
+          .text_color(cx.theme().danger)
+          .child(format!("错误：{e}"))
       })
   }
 }

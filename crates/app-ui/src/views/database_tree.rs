@@ -11,13 +11,13 @@
 
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{Tree, TreeEntry};
-use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
-use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
@@ -36,7 +36,17 @@ pub enum TreeRequest {
   CopyPath(String),
   /// 右键菜单的「打开」：只带 id，由外层在自己的模型里查节点。
   OpenPath(String),
+  /// 在某个数据源上新建查询标签。
+  NewQuery { db_id: String },
+  /// 导入 CSV（P2-5）：与数据源无关，由根视图弹对话框。
+  LoadCsv,
 }
+
+/// 交互出口。带上 `&mut Window`：打开节点要新建视图实体，而建实体需要窗口。
+pub type TreeSink = Rc<dyn Fn(TreeRequest, &mut Window, &mut App)>;
+
+/// 节点上「双击」回调。抽成别名是为了让 `render_entry` 的签名可读。
+pub type EntryClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// 树视图。
 pub struct DbTreeView {
@@ -47,8 +57,8 @@ pub struct DbTreeView {
   /// 当前展示的树（已应用搜索过滤）。
   tree: DbTree,
   db_id: Option<String>,
-  /// 交互出口。带上 `&mut Window`：打开节点要新建视图实体，而建实体需要窗口。
-  sink: Option<Rc<dyn Fn(TreeRequest, &mut Window, &mut App)>>,
+  /// 交互出口。
+  sink: Option<TreeSink>,
 }
 
 impl DbTreeView {
@@ -62,10 +72,7 @@ impl DbTreeView {
     // 搜索输入变化时重建树。防抖留到 P3：这里每次按键都重建，
     // 但重建只是内存里的结构过滤（不查库），代价可接受。
     cx.subscribe(&search, |this, _, event, cx| {
-      if matches!(
-        event,
-        gpui_kit::component::input::InputEvent::Change
-      ) {
+      if matches!(event, gpui_kit::component::input::InputEvent::Change) {
         this.apply_filter(cx);
       }
     })
@@ -83,7 +90,7 @@ impl DbTreeView {
     }
   }
 
-  pub fn set_sink(&mut self, sink: Rc<dyn Fn(TreeRequest, &mut Window, &mut App)>) {
+  pub fn set_sink(&mut self, sink: TreeSink) {
     self.sink = Some(sink);
   }
 
@@ -136,15 +143,29 @@ impl DbTreeView {
   pub fn expand_all(&mut self, cx: &mut Context<Self>) {
     let all = self.tree.all_ids();
     // `TreeState` 没有「按 id 展开」的批量接口，重建时带上展开标记即可。
-    let items: Vec<_> = self.tree.roots.iter().map(|n| to_tree_item(n, true)).collect();
+    let items: Vec<_> = self
+      .tree
+      .roots
+      .iter()
+      .map(|n| to_tree_item(n, true))
+      .collect();
     let _ = all;
-    self.tree_state.update(cx, |state, cx| state.set_items(items, cx));
+    self
+      .tree_state
+      .update(cx, |state, cx| state.set_items(items, cx));
     cx.notify();
   }
 
   pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
-    let items: Vec<_> = self.tree.roots.iter().map(|n| to_tree_item(n, false)).collect();
-    self.tree_state.update(cx, |state, cx| state.set_items(items, cx));
+    let items: Vec<_> = self
+      .tree
+      .roots
+      .iter()
+      .map(|n| to_tree_item(n, false))
+      .collect();
+    self
+      .tree_state
+      .update(cx, |state, cx| state.set_items(items, cx));
     cx.notify();
   }
 
@@ -152,13 +173,7 @@ impl DbTreeView {
   ///
   /// 刻意只借用 `&App`：调用点在 `Tree` 的渲染闭包里，那里已经持有
   /// `&mut App`，再传可变借用会与 `view.read(cx)` 冲突。
-  fn render_item(
-    &self,
-    node_id: &str,
-    entry: &TreeEntry,
-    selected: bool,
-    cx: &App,
-  ) -> ListItem {
+  fn render_item(&self, node_id: &str, entry: &TreeEntry, selected: bool, cx: &App) -> ListItem {
     let theme = cx.theme();
     let item = entry.item();
     let depth = entry.depth();
@@ -170,7 +185,7 @@ impl DbTreeView {
 
     // 双击打开：单机只选中（由 Kit 处理），双击才触发查询，
     // 与旧版 TreeView 的 `onDoubleClick` 一致。
-    let double_click: Option<Rc<dyn Fn(&mut Window, &mut App)>> = find_node(&self.tree, node_id)
+    let double_click: Option<EntryClickHandler> = find_node(&self.tree, node_id)
       .filter(|node| node.kind.is_openable())
       .map(|node| {
         let node = node.clone();
@@ -231,6 +246,7 @@ impl Render for DbTreeView {
     let tree_state = self.tree_state.clone();
     let view = cx.entity();
     let sink = self.sink.clone();
+    let db_id = self.db_id.clone().unwrap_or_default();
 
     gpui_kit::component::v_flex()
       .size_full()
@@ -267,13 +283,19 @@ impl Render for DbTreeView {
       )
       .child(
         div().flex_1().min_h_0().child(
-          Tree::new(&self.tree_state, move |_ix, entry, selected, _window, cx| {
-            view.read(cx).render_item(&entry.item().id, entry, selected, &*cx)
-          })
+          Tree::new(
+            &self.tree_state,
+            move |_ix, entry, selected, _window, cx| {
+              view
+                .read(cx)
+                .render_item(&entry.item().id, entry, selected, &*cx)
+            },
+          )
           .context_menu(move |_ix, entry, menu, _window, cx| {
             let path = entry.item().id.to_string();
             let openable = entry_icon_openable(&tree_state, &path, cx);
             let sink_for_menu = sink.clone();
+            let db_id_for_menu = db_id.clone();
 
             menu
               .item(PopupMenuItem::new("Copy Path").on_click({
@@ -293,6 +315,30 @@ impl Render for DbTreeView {
                   }
                 }))
               })
+              .separator()
+              .item(PopupMenuItem::new("新建查询").on_click({
+                let sink = sink_for_menu.clone();
+                let db_id = db_id_for_menu.clone();
+                move |_, window, cx: &mut App| {
+                  if let Some(sink) = &sink {
+                    sink(
+                      TreeRequest::NewQuery {
+                        db_id: db_id.clone(),
+                      },
+                      window,
+                      cx,
+                    );
+                  }
+                }
+              }))
+              .item(PopupMenuItem::new("导入 CSV").on_click({
+                let sink = sink_for_menu.clone();
+                move |_, window, cx: &mut App| {
+                  if let Some(sink) = &sink {
+                    sink(TreeRequest::LoadCsv, window, cx);
+                  }
+                }
+              }))
           })
           .size_full(),
         ),
@@ -304,7 +350,12 @@ fn to_tree_item(node: &DbNode, expand: bool) -> gpui_kit::component::tree::TreeI
   let label = node.name.clone();
   let mut item = gpui_kit::component::tree::TreeItem::new(node.id.clone(), label);
   if !node.children.is_empty() {
-    item = item.children(node.children.iter().map(|child| to_tree_item(child, expand)));
+    item = item.children(
+      node
+        .children
+        .iter()
+        .map(|child| to_tree_item(child, expand)),
+    );
     // 深度 0（database / schema）默认展开，列不展开。
     item = item.expanded(expand);
   }

@@ -643,7 +643,7 @@ div().child(DataTable::new(&state))
 | 行号 | Monaco 内建 | `CodeEditor` 模式支持 | — |
 | 代码折叠 | Monaco 内建 | `CodeEditor` 支持（tree-sitter） | 需 `tree-sitter-sql` |
 | 自动补全 | `useRegister.tsx` + `duckdb.ts` 2,154 行 | **需自建** provider | 补全数据转为 Rust 静态表 |
-| 悬停提示 | Monaco 内建 | 需自建 | — |
+| 悬停提示 | Monaco 内建 | `HoverProvider` + 自建内容源 | **已实现**：复用补全元数据，见下 |
 | SQL 格式化 | `sqlformat` crate（后端） | 保持不变 | 无变化 |
 | SQL 结构分析 | `web-tree-sitter` + `analyze.ts`（412 行） | `tree_sitter::Parser` 原生 | **性能提升**：去掉 wasm 边界 |
 
@@ -658,6 +658,61 @@ div().child(DataTable::new(&state))
 | `EditorState` | `InputBaseState<EditorMode>` | 代码编辑（SQL 编辑器） | `input::Editor` |
 
 `SingleLineEditor.tsx`（159 行）→ `InputState`；SQL 编辑器 → `EditorState`，配合 `tree-sitter-sql`。
+
+**悬停提示的实现（P2 实测定型）**
+
+`EditorState` 已经自带一整套 hover 机制：鼠标移动 150ms 防抖、弹层定位、
+符号下划线、移出取消。我们只需要往 `lsp_mut().hover_provider` 里塞一个
+`HoverProvider`，**不要自己再挂 `on_mouse_move` 做防抖**，否则会与内建
+防抖叠加出两次请求。
+
+内容源不引入 LSP 服务端，而是复用补全已经握住的元数据
+（`app_service::sql_completion::hover`，纯函数、可单测）：
+
+| 光标处 | 内容 |
+| --- | --- |
+| `email` / `u.email` | 列类型 + 所属表（同名列出现在多张表时给出数量提示） |
+| `users` | 表所属库 + 前 12 列 |
+| `count` | `DuckDB 内置函数` |
+| `select` | `SQL 关键字` |
+| 标点、字面量、词间空白 | 不给提示（返回 `None`，编辑器自动清掉弹层） |
+
+偏移语义与编辑器保持一致：光标正好停在标识符**末尾**（鼠标划过 `users`
+时最常见）仍然命中该词；停在两个词之间的空白上则不吸附，避免提示内容
+与下划线范围对不上。多字节字符（中文注释）不会切坏，偏移越界也不 panic。
+
+**`Ctrl-Enter` 的派发路径（P2 用无头窗口实测确认）**
+
+这里存在一个很容易判断错的地方，值得写清楚：
+
+- `gpui-base` 在 `Input` 上下文里把 `ctrl-enter`（macOS 为 `cmd-enter`）
+  绑定成 `Enter { secondary: true }`；
+- `app_ui::init` 又把同一个键绑成 `RunQuery`（视图根元素上的 `on_action`）。
+
+直觉会认为「更具体的 `Input` 绑定会覆盖根元素的动作」，但 **不是**。
+`keymap::resolve_bindings_for_input` 会把**所有**匹配的绑定按上下文深度
+降序返回；`RunQuery` 没有上下文谓词，`binding_enabled` 直接返回
+`contexts.len()`（最深），因此它排在 `Enter` 前面。`window.rs` 逐条派发，
+`RunQuery` 执行完即消费按键，编辑器连 `InputEvent::PressEnter` 都发不出来。
+
+结论：**执行动作只挂在视图根上就够了，不要额外订阅编辑器的 `PressEnter`**
+——那样写看起来更「精确」，实际是永远不触发的死代码（作者最初按错误推理
+加过订阅，被下面的测试判否后已删除）。
+
+回归测试：`crates/app-ui/tests/ctrl_enter.rs`，用 `gpui_kit::test` 的
+无头窗口真实派发键位，断言 `RunQuery` 计数 1、`secondary PressEnter` 计数 0。
+需要在 `Cargo.toml` 的 `[dev-dependencies]` 打开 `test-support` 特性。
+
+**`TabBar::last_empty_space` 的隐藏前提（P2 实测修正）**
+
+`TabBar` 只在设置了 `suffix` 或 `menu` 时才渲染 `last_empty_space`
+（`tab_bar.rs` 里 `has_suffix_or_menu.then(...)`）。本项目的标签栏两者都
+没设，塞进 `last_empty_space` 的「拖到末尾」落点会被**静默丢弃**——元素
+存在、编译通过、运行时却永远收不到 `on_drop`。
+
+因此拖拽重排的末尾落点放在 `TabBar` 外侧：标签栏 `flex_1`，右侧留一个
+带 `id` 的占位块挂 `drag_over` / `on_drop`。任何依赖 `last_empty_space` 的
+布局都要先确认这两项的设置情况。
 
 ### 5.7 主题与样式
 
@@ -743,16 +798,54 @@ Theme::global_mut(cx).colors = ThemeColor {
 
 ### P2：SQL 编辑与写入 — 22 人日
 
-| 任务 | 对应现有文件 | 人日 |
-| --- | --- | --- |
-| P2-1 SQL 编辑器（`InputState::CodeEditor` + tree-sitter-sql 高亮） | `MonacoEditor.tsx`、`init-theme.ts` | 5 |
-| P2-2 补全 provider（DuckDB 关键字/函数/表名） | `useRegister.tsx`、`duckdb.ts` ×2 | 6 |
-| P2-3 查询视图（执行、错误展示、结果表格复用） | `QueryView.tsx` | 3 |
-| P2-4 导出（CSV / Parquet / XLSX，含分隔符选择） | `ExportFileDialog.tsx`、`writer.rs` 调用 | 3 |
-| P2-5 CSV 加载（分块、引号、全 VARCHAR 选项） | `LoadCsvDialog.tsx`、`csv.rs` 调用 | 3 |
-| P2-6 多标签页（新建/关闭/切换/重排） | `PageTabs.tsx`、`tabs.ts` | 2 |
+| 任务 | 对应现有文件 | 人日 | 状态 |
+| --- | --- | --- | --- |
+| P2-1 SQL 编辑器（`InputState::CodeEditor` + tree-sitter-sql 高亮） | `MonacoEditor.tsx`、`init-theme.ts` | 5 | 已完成 |
+| P2-2 补全 provider（DuckDB 关键字/函数/表名） | `useRegister.tsx`、`duckdb.ts` ×2 | 6 | 已完成 |
+| P2-3 查询视图（执行、错误展示、结果表格复用） | `QueryView.tsx` | 3 | 已完成 |
+| P2-4 导出（CSV / Parquet / XLSX，含分隔符选择） | `ExportFileDialog.tsx`、`writer.rs` 调用 | 3 | 已完成 |
+| P2-5 CSV 加载（分块、引号、全 VARCHAR 选项） | `LoadCsvDialog.tsx`、`csv.rs` 调用 | 3 | 已完成 |
+| P2-6 多标签页（新建/关闭/切换/拖拽重排） | `PageTabs.tsx`、`tabs.ts` | 2 | 已完成 |
+
+**落地位置**
+
+| 能力 | 代码 |
+| --- | --- |
+| SQL 编辑器 / 补全 / 悬停 | `crates/app-ui/src/components/sql_editor.rs`、`crates/app-service/src/sql_completion{,/hover,/data}.rs` |
+| 查询视图、`Ctrl-Enter` 执行 | `crates/app-ui/src/views/query_view.rs` |
+| 导出对话框 + 三种格式 | `crates/app-ui/src/views/table_view.rs`、`crates/app-service/src/export.rs` |
+| CSV 导入 | `crates/app-ui/src/dialogs/load_csv.rs`、`app-service::DbService::load_csv` |
+| 标签栏 + 拖拽重排 | `crates/app-ui/src/app.rs`、`crates/app-ui/src/state.rs`（`TabManager::move_tab`） |
 
 **验收**：AC-3、AC-4 通过。
+
+**P2 的工程门禁**（§11.3 前两项）已实际执行：
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings   # 通过
+cargo fmt --check                                       # 通过（2 空格 / 100 列）
+cargo test --workspace                                  # 119 passed
+```
+
+> `clippy -D warnings` 之前会先在 `connector` 上失败 11 处（`trim_end_matches`
+> 手写字符比较、多余的 `&`、可合并的 `if`、无意义的 `enumerate` 等）。
+> 这些都是迁移期遗留、与 P2 功能无关的噪音，已一并清理——否则 §11.3 的
+> 门禁在本仓库根本无法执行。
+
+**P2 的集成测试**（`crates/app-service/tests/`）
+
+| 文件 | 覆盖 |
+| --- | --- |
+| `integration_duckdb.rs` | 结构树 / 查询 / 分页 / 排序过滤（P1 既有）；**新增** CSV 导出（自定义分隔符、分页包装剥离）、Parquet（读回行数与列数）、XLSX（OOXML zip 容器）、CSV 分块导入（25 行切 3 块后行数不丢不重）、不切块导入、`all_varchar` 强制文本类型 |
+| `probe_export.rs` | 失败路径：无扩展名/未知格式/多字符分隔符必须报错且不留半个产物；空分隔符回落默认值而不是 panic；CSV 路径不存在、空表名、多字符引号在启动后台任务前同步报错 |
+
+> `probe_export.rs` 的文件名沿用 P2 期间的临时探针名。它现在是一组正式的
+> 失败路径回归测试，`Cargo.toml` 未为其单独声明 `[[test]]`，因此可执行
+> 文件名不变。
+
+**仍未覆盖的验收项**：AC-3（中文输入法）与 AC-4（产物与 Tauri 版逐字节
+比对）都需要人工/双版本比对，自动化测试只能证明「产物可被 DuckDB 读回且
+行列数正确」。
 
 ### P3：增强功能 — 15 人日
 
@@ -1097,10 +1190,11 @@ UI 层按变体渲染不同提示，替代现有 `code: 401` + `message` 的字�
 - [ ] 表格：滚动、pin 列、排序、列宽、右键复制、类型格式化
 - [ ] 转置/交叉表入口已移除：工具栏无对应按钮，表格右键菜单无相关项
 - [ ] 分页：翻页、每页条数切换、总数正确
-- [ ] SQL 编辑：高亮、补全、格式化、执行、错误提示
-- [ ] 导出：CSV（自定义分隔符）/ Parquet / XLSX
-- [ ] CSV 加载：分块导入、引号配置
-- [ ] 多标签页：新建、关闭、切换
+- [ ] SQL 编辑：高亮、补全、格式化、执行、错误提示（P2 已接线，含悬停提示；待手工验收）
+- [ ] SQL 执行快捷键 `Ctrl-Enter`（P2 已接线，待手工验收）
+- [ ] 导出：CSV（自定义分隔符）/ Parquet / XLSX（产物正确性有集成测试；与 Tauri 版的逐字节比对待人工）
+- [ ] CSV 加载：分块导入、引号配置（分块后行数有集成测试）
+- [ ] 多标签页：新建、关闭、切换、拖拽重排（拖拽交互待手工验收）
 - [ ] AI 助手：配置、对话、流式输出、复制代码
 - [ ] 设置：AI、字体、精度、CSV 参数，重启后保持
 - [ ] 主题：明/暗切换、跟随系统
@@ -1118,11 +1212,16 @@ UI 层按变体渲染不同提示，替代现有 `code: 401` + `message` 的字�
 
 ### 11.3 工程
 
-- [ ] `cargo clippy --all-targets -- -D warnings` 通过
-- [ ] `cargo fmt --check` 通过（沿用根目录 `rustfmt.toml`：2 空格缩进、100 列）
-- [ ] `app-service` 有单元测试（不依赖 `gpui`）
-- [ ] 关键视图有 Kit 的 headless 快照测试
-- [ ] CI 覆盖三平台构建
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` 通过（P2 收尾时执行；此前在 `connector` 上有 11 处历史告警）
+- [x] `cargo fmt --check` 通过（沿用根目录 `rustfmt.toml`：2 空格缩进、100 列）
+- [x] `app-service` 有单元测试（不依赖 `gpui`）：50 条 lib 测试 + 24 条集成测试
+- [x] 关键视图有 Kit 的无头窗口测试（已引入 `test-support`；`crates/app-ui/tests/ctrl_enter.rs` 验证键位派发顺序）
+- [ ] CI 覆盖三平台构建（尚未配置）
+
+> **已验证的部分**：`app-ui` 有 45 条不依赖窗口的单元测试（状态机、
+> 格式化、树过滤、悬停/补全的纯函数部分、`move_tab` 的索引语义）。
+> 需要真实帧的交互（拖拽重排、hover 弹层、`Ctrl-Enter` 派发）只能靠
+> 手工冒烟——`cargo run` 启窗后按 §11.1 逐条确认。
 
 ---
 

@@ -16,8 +16,8 @@
 //! `Vec<Vec<String>>`。
 
 use arrow::array::{
-  Array, ArrayRef, Date32Array, Date64Array, Float32Array, Float64Array, TimestampMillisecondArray,
-  TimestampMicrosecondArray, TimestampNanosecondArray, TimestampSecondArray,
+  Array, ArrayRef, Date32Array, Date64Array, Float32Array, Float64Array, TimestampMicrosecondArray,
+  TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray,
 };
 use arrow::datatypes::{DataType, TimeUnit};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
@@ -214,7 +214,11 @@ fn format_temporal(array: &ArrayRef, row: usize, dtype: &DataType) -> Option<Str
 /// 复制用文本：空值输出空串（与旧版 `getCopyValue` 行为一致）。
 pub fn cell_copy_text(array: &ArrayRef, row: usize) -> String {
   let cell = format_cell(array, row, FormatConfig::default());
-  if cell.is_null { String::new() } else { cell.text }
+  if cell.is_null {
+    String::new()
+  } else {
+    cell.text
+  }
 }
 
 #[cfg(test)]
@@ -231,7 +235,10 @@ mod tests {
   fn null_cell_is_marked() {
     let arr: ArrayRef = Arc::new(StringArray::from(vec![Some("a"), None]));
     assert!(format_cell(&arr, 1, FormatConfig::default()).is_null);
-    assert_eq!(format_cell(&arr, 1, FormatConfig::default()).text, NULL_TEXT);
+    assert_eq!(
+      format_cell(&arr, 1, FormatConfig::default()).text,
+      NULL_TEXT
+    );
   }
 
   #[test]
@@ -244,11 +251,27 @@ mod tests {
   fn float_precision_applies_only_when_beautify() {
     let arr = float_array(&[Some(1.23456789)]);
     assert_eq!(
-      format_cell(&arr, 0, FormatConfig { precision: 2, beautify: true }).text,
+      format_cell(
+        &arr,
+        0,
+        FormatConfig {
+          precision: 2,
+          beautify: true
+        }
+      )
+      .text,
       "1.23"
     );
     assert_ne!(
-      format_cell(&arr, 0, FormatConfig { precision: 2, beautify: false }).text,
+      format_cell(
+        &arr,
+        0,
+        FormatConfig {
+          precision: 2,
+          beautify: false
+        }
+      )
+      .text,
       "1.23"
     );
   }
@@ -256,7 +279,10 @@ mod tests {
   #[test]
   fn date32_uses_date_template() {
     let arr: ArrayRef = Arc::new(Date32Array::from(vec![Some(19723)])); // 2024-01-01
-    assert_eq!(format_cell(&arr, 0, FormatConfig::default()).text, "2024-01-01");
+    assert_eq!(
+      format_cell(&arr, 0, FormatConfig::default()).text,
+      "2024-01-01"
+    );
   }
 
   #[test]

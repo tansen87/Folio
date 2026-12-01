@@ -20,7 +20,11 @@ impl Render for Hello {
       .justify_center()
       .gap_2()
       .child(Label::new("DUCKLING · P0-1"))
-      .child(div().text_sm().child("gpui-kit 0.11.0 基线可用，窗口创建成功"))
+      .child(
+        div()
+          .text_sm()
+          .child("gpui-kit 0.11.0 基线可用，窗口创建成功"),
+      )
   }
 }
 
@@ -91,7 +95,7 @@ fn main() {
             cx.new(|_| Shell::new(AnyView::from(view)))
           }
           Some("duckdb") => {
-            let view = cx.new(|cx| p0::duck_probe::DuckProbe::new(cx));
+            let view = cx.new(p0::duck_probe::DuckProbe::new);
             cx.new(|_| Shell::new(AnyView::from(view)))
           }
           Some("ime") => {

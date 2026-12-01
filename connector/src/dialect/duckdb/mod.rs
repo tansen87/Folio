@@ -110,7 +110,13 @@ impl Connection for DuckDbConnection {
     }
   }
 
-  async fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
+  async fn export(
+    &self,
+    sql: &str,
+    file: &str,
+    format: &str,
+    separator: Option<&str>,
+  ) -> Result<()> {
     self.connect()?.export(sql, file, format, separator)?;
     Ok(())
   }
@@ -129,10 +135,10 @@ impl Connection for DuckDbConnection {
       return true;
     }
 
-    if let Ok(res) = Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*\([^)]*\)$") {
-      if res.is_match(id) {
-        return true;
-      }
+    if let Ok(res) = Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*\([^)]*\)$")
+      && res.is_match(id)
+    {
+      return true;
     }
 
     let mut chars = id.chars();

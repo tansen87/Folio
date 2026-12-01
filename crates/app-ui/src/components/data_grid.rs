@@ -23,13 +23,11 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
-use gpui_kit::{
-  App, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px,
-};
+use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
 use crate::format::{FormatConfig, format_cell, is_numeric};
 use crate::table_data::{OrderBy, TableData};
-use crate::tree_data::{DbTree, DbNode};
+use crate::tree_data::{DbNode, DbTree};
 
 /// 表格发出的交互请求，由外层视图接收后触发重新查询 / 复制。
 ///
@@ -42,7 +40,11 @@ pub enum GridRequest {
   /// 需要按新的排序重新查询。
   SortChanged(Option<OrderBy>),
   /// 把选中的单元格复制到剪贴板。
-  CopySelection { rows: Vec<usize>, cols: Vec<usize>, as_csv: bool },
+  CopySelection {
+    rows: Vec<usize>,
+    cols: Vec<usize>,
+    as_csv: bool,
+  },
   /// 双击单元格：通知外层打开值查看器。
   OpenCell { row: usize, col: usize },
 }
@@ -58,8 +60,15 @@ pub struct DataGridDelegate {
   /// 选区（行号, 列号），从 `TableState` 同步过来，供右键菜单使用。
   selection: Option<(usize, usize)>,
   /// 请求出口；未设置时交互只改自身状态，不做任何外部动作。
-  sink: Option<Rc<dyn Fn(GridRequest, &mut App)>>,
+  sink: Option<GridSink>,
 }
+
+/// 表格把交互请求推给外层视图的回调。
+///
+/// 抽成别名有两个原因：`clippy::type_complexity` 会拒绝内联的
+/// `Option<Rc<dyn Fn(GridRequest, &mut App)>>`；更重要的是给这个
+/// 「实体类型擦除」的出口一个名字，读代码时不用每次解析签名。
+pub type GridSink = Rc<dyn Fn(GridRequest, &mut App)>;
 
 impl DataGridDelegate {
   pub fn new(data: Arc<TableData>, format: FormatConfig, order_by: Option<OrderBy>) -> Self {
@@ -74,7 +83,7 @@ impl DataGridDelegate {
     }
   }
 
-  pub fn set_sink(&mut self, sink: Rc<dyn Fn(GridRequest, &mut App)>) {
+  pub fn set_sink(&mut self, sink: GridSink) {
     self.sink = Some(sink);
   }
 
@@ -233,7 +242,10 @@ impl TableDelegate for DataGridDelegate {
     if cell.is_null {
       // 旧版把空值渲染成灰色 `<null>`，与真实字符串 "null" 区分开。
       let muted = cx.theme().muted_foreground;
-      return div().text_color(muted.opacity(0.7)).child(cell.text).into_any_element();
+      return div()
+        .text_color(muted.opacity(0.7))
+        .child(cell.text)
+        .into_any_element();
     }
 
     div().child(cell.text).into_any_element()
@@ -258,14 +270,12 @@ impl TableDelegate for DataGridDelegate {
     if is_header {
       let grid = cx.entity();
       return menu
-        .item(
-          PopupMenuItem::new("Copy Field Name").on_click({
-            let column = column.clone();
-            move |_, _, cx: &mut App| {
-              cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(column.clone()));
-            }
-          }),
-        )
+        .item(PopupMenuItem::new("Copy Field Name").on_click({
+          let column = column.clone();
+          move |_, _, cx: &mut App| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(column.clone()));
+          }
+        }))
         .separator()
         .item(PopupMenuItem::new("Pin to left").on_click({
           let grid = grid.clone();

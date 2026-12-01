@@ -148,8 +148,7 @@ impl DuckDbSyncConnection {
   }
 
   pub fn export(&self, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
-    let _ = export(&self.inner, sql, file, format, separator)?;
-    Ok(())
+    export(&self.inner, sql, file, format, separator)
   }
 }
 
@@ -180,7 +179,13 @@ pub fn query(conn: &duckdb::Connection, sql: &str) -> Result<RawArrowData> {
   })
 }
 
-pub fn export(conn: &duckdb::Connection, sql: &str, file: &str, format: &str, separator: Option<&str>) -> Result<()> {
+pub fn export(
+  conn: &duckdb::Connection,
+  sql: &str,
+  file: &str,
+  format: &str,
+  separator: Option<&str>,
+) -> Result<()> {
   let sql = if format == "xlsx" {
     format!("INSTALL excel; LOAD excel; COPY ({sql}) TO '{file}' (FORMAT xlsx, HEADER true)")
   } else if format == "csv" {

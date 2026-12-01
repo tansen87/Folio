@@ -18,6 +18,9 @@ pub enum ServiceError {
   #[error("导出失败: {0}")]
   Export(String),
 
+  #[error("CSV 导入失败: {0}")]
+  Csv(String),
+
   #[error("文件读写失败: {0}")]
   Io(#[from] std::io::Error),
 

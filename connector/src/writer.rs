@@ -65,9 +65,7 @@ pub fn write_xlsx(file: &str, batch: &RecordBatch) -> Result<()> {
     }
   }
 
-  workbook
-    .save(file)
-    .map_err(|e| anyhow!("{e}"))?;
+  workbook.save(file).map_err(|e| anyhow!("{e}"))?;
 
   Ok(())
 }
