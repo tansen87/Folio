@@ -15,6 +15,7 @@
 //! | 空值灰显 | `render_td` 里按 `is_null` 上色 |
 //! | **转置 / 交叉表** | **删除**，不实现、不留入口 |
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -23,11 +24,42 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
-use gpui_kit::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
+use gpui_kit::{
+  App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TextStyle,
+  Window, WindowTextSystem, div, px,
+};
 
 use crate::format::{FormatConfig, format_cell, is_numeric};
 use crate::table_data::{OrderBy, TableData};
 use crate::tree_data::{DbNode, DbTree};
+
+/// 量列宽时最多采样多少行。
+///
+/// 一页 500 行全部整形是浪费：列宽由「最长的那几个值」决定，64 行足以覆盖
+/// 时间戳、金额、编号这类定长内容，也远小于一屏能显示的行数。
+const WIDTH_SAMPLE_ROWS: usize = 64;
+
+/// 超过这个字节数的单元格直接按上限处理，不再整形（日志/JSON 列）。
+const WIDTH_SAMPLE_CHARS: usize = 96;
+
+/// 单元格左右内边距之和（`Size::Medium` = 8 + 8）。
+const CELL_PADDING: f32 = 16.;
+
+/// 表头排序箭头与文本之间的固定占位。
+const SORT_ICON: f32 = 18.;
+
+/// 单元格文本宽度之外还要留的横向空间。
+const CELL_CHROME: Pixels = px(CELL_PADDING + SORT_ICON);
+
+const MIN_COLUMN_WIDTH: Pixels = px(96.);
+
+/// 列宽上限。旧版 vtable 实测内容时也封顶 200 内容宽，这里取同一量级：
+/// 再宽的值应该交给 SQL 截断或导出，而不是把整张表撑成一条线。
+const MAX_COLUMN_WIDTH: Pixels = px(320.);
+
+/// 单元格字号。表格用 `Size::Medium` 的 `text_sm`（0.875 × 16rem）。
+/// 改表格尺寸（`TableState` 的 `Size`）时这里要跟着改，否则量出来的宽度会偏。
+const CELL_FONT_SIZE: Pixels = px(14.);
 
 /// 表格发出的交互请求，由外层视图接收后触发重新查询 / 复制。
 ///
@@ -45,8 +77,6 @@ pub enum GridRequest {
     cols: Vec<usize>,
     as_csv: bool,
   },
-  /// 双击单元格：通知外层打开值查看器。
-  OpenCell { row: usize, col: usize },
 }
 
 /// 表格委托。
@@ -59,6 +89,12 @@ pub struct DataGridDelegate {
   right_pinned: HashSet<String>,
   /// 选区（行号, 列号），从 `TableState` 同步过来，供右键菜单使用。
   selection: Option<(usize, usize)>,
+  /// 按内容量出来的列宽缓存（下标 = 列号）。
+  ///
+  /// `column()` 只有 `&self`，所以用 `RefCell`：每次换数据清空，每个列号只量一次。
+  /// 不量列的后果是「最右边的值被截断」——按类型猜的宽度对
+  /// `2004-01-23 06:39:30 +08:00` 这种值永远差几十像素。
+  widths: RefCell<Vec<Option<Pixels>>>,
   /// 请求出口；未设置时交互只改自身状态，不做任何外部动作。
   sink: Option<GridSink>,
 }
@@ -79,6 +115,7 @@ impl DataGridDelegate {
       left_pinned: HashSet::new(),
       right_pinned: HashSet::new(),
       selection: None,
+      widths: RefCell::new(Vec::new()),
       sink: None,
     }
   }
@@ -101,6 +138,8 @@ impl DataGridDelegate {
   pub fn set_data(&mut self, data: Arc<TableData>, format: FormatConfig) {
     self.data = data;
     self.format = format;
+    // 换数据必须重新量宽：同一列名在新结果里可能是完全不同的内容长度。
+    self.widths.borrow_mut().clear();
   }
 
   pub fn set_order_by(&mut self, order_by: Option<OrderBy>) {
@@ -109,6 +148,53 @@ impl DataGridDelegate {
 
   pub fn data(&self) -> &Arc<TableData> {
     &self.data
+  }
+
+  /// 列宽：按内容量，不是按类型猜。
+  ///
+  /// 旧版 vtable 会实测内容（上限 200px）；迁移时换成「按类型给个常数」，结果
+  /// `VARCHAR` 里的 `2004-01-23 06:39:30 +08:00` 被 170px 截掉尾巴，用户只能
+  /// 靠值查看器看全文。这里把实测补回来：表头 + 前 [`WIDTH_SAMPLE_ROWS`] 行取最大值。
+  fn column_width(&self, col_ix: usize, cx: &App) -> Pixels {
+    if let Some(width) = self.widths.borrow().get(col_ix).copied().flatten() {
+      return width;
+    }
+
+    let width = self.measure_column(col_ix, cx);
+    let mut widths = self.widths.borrow_mut();
+    if widths.len() <= col_ix {
+      widths.resize(col_ix + 1, None);
+    }
+    widths[col_ix] = Some(width);
+    width
+  }
+
+  fn measure_column(&self, col_ix: usize, cx: &App) -> Pixels {
+    let text_system = WindowTextSystem::new(cx.text_system().clone());
+    let mut widest = measure_text(
+      self.data.column_name(col_ix).unwrap_or_default(),
+      &text_system,
+    );
+
+    let Some(array) = self.data.column(col_ix) else {
+      return widest + CELL_CHROME;
+    };
+
+    for row in 0..self.data.row_count().min(WIDTH_SAMPLE_ROWS) {
+      let cell = format_cell(array, row, self.format);
+      // 超长文本（日志、JSON）不参与测量：它们一定顶到上限，逐字整形没有意义。
+      if cell.text.len() > WIDTH_SAMPLE_CHARS {
+        widest = MAX_COLUMN_WIDTH;
+        break;
+      }
+      widest = widest.max(measure_text(&cell.text, &text_system));
+      if widest >= MAX_COLUMN_WIDTH {
+        widest = MAX_COLUMN_WIDTH;
+        break;
+      }
+    }
+
+    (widest + CELL_CHROME).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
   }
 
   /// 切换某列的固定侧。同一列只允许固定在一侧。
@@ -173,7 +259,7 @@ impl TableDelegate for DataGridDelegate {
     let dtype = self.data.column_type(col_ix);
 
     let mut column = Column::new(name.to_string(), name.to_string())
-      .width(px(dtype.map(crate::format::default_width).unwrap_or(140.)))
+      .width(self.column_width(col_ix, cx))
       .resizable(true)
       .movable(true)
       .sortable();
@@ -387,4 +473,24 @@ fn collect_openable<'a>(node: &'a DbNode, out: &mut Vec<&'a DbNode>) {
   for child in &node.children {
     collect_openable(child, out);
   }
+}
+
+/// 用真实字体整形量出一行文本的宽度。
+///
+/// 不用「字数 × 平均字宽」估：中文、emoji、比例字体都会让估算偏小，
+/// 而偏小就是「最右边的值被截断」这个 bug 本身。`layout_line` 内部有
+/// 按文本缓存，同一页重复调用不贵。
+fn measure_text(text: &str, text_system: &WindowTextSystem) -> Pixels {
+  if text.is_empty() {
+    return px(0.);
+  }
+  let run = TextStyle::default().to_run(text.len());
+  text_system
+    .layout_line(
+      SharedString::from(text.to_string()),
+      CELL_FONT_SIZE,
+      &[run],
+      None,
+    )
+    .width
 }

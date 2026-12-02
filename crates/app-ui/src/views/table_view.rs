@@ -46,11 +46,6 @@ pub enum TableViewEvent {
 pub struct TableView {
   pub view: TableViewState,
   state: Entity<TableState<DataGridDelegate>>,
-  where_input: Entity<InputState>,
-  order_input: Entity<InputState>,
-  /// 值查看器里展示的单元格。
-  pub inspected: Option<(usize, usize)>,
-  pub show_value_viewer: bool,
   /// 上一次查询的耗时与 SQL，工具栏展示用。
   app: Entity<AppState>,
   query_seq: u64,
@@ -76,47 +71,9 @@ impl TableView {
         .sortable(true)
     });
 
-    let where_input = cx.new(|cx| {
-      InputState::new(window, cx)
-        .placeholder("where 条件，例如 status = 'ok'")
-        .clean_on_escape()
-    });
-
-    let order_input = cx.new(|cx| {
-      InputState::new(window, cx)
-        .placeholder("order by，例如 created_at desc")
-        .clean_on_escape()
-    });
-
-    // 输入框回车触发重新查询，与旧版 SingleLineEditor 的 onEnterDown 一致。
-    cx.subscribe(&where_input, |this, _, event, cx| {
-      if matches!(
-        event,
-        gpui_kit::component::input::InputEvent::PressEnter { .. }
-      ) {
-        this.refresh(cx);
-      }
-    })
-    .detach();
-
-    cx.subscribe(&order_input, |this, _, event, cx| {
-      if matches!(
-        event,
-        gpui_kit::component::input::InputEvent::PressEnter { .. }
-      ) {
-        this.view.order_by_sql = this.order_input.read(cx).value().to_string();
-        this.refresh(cx);
-      }
-    })
-    .detach();
-
     let this = Self {
       view,
       state,
-      where_input,
-      order_input,
-      inspected: None,
-      show_value_viewer: false,
       app,
       query_seq: 0,
     };
@@ -147,12 +104,10 @@ impl TableView {
   fn on_grid_request(&mut self, request: GridRequest, cx: &mut Context<Self>) {
     match request {
       GridRequest::SortChanged(order) => {
-        // 列头排序与手写 order by 冲突时，手写优先，这里同步清空手写值。
+        // 列头排序是唯一的排序入口（手写 order by 输入框已随工具栏精简移除），
+        // 排序要回数据库执行，所以这里只改状态并重新查询。
         if self.view.order_by != order {
           self.view.order_by = order;
-          self.view.order_by_sql.clear();
-          // 清空输入框需要 `&mut Window`，这里拿不到；改为下一次渲染时
-          // 比对 `order_by_sql` 与输入框内容并同步（见 `render_where_bar`）。
           self.refresh(cx);
         }
       }
@@ -174,11 +129,6 @@ impl TableView {
         };
 
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-      }
-      GridRequest::OpenCell { row, col } => {
-        self.inspected = Some((row, col));
-        self.show_value_viewer = true;
-        cx.notify();
       }
     }
   }
@@ -316,24 +266,14 @@ impl TableView {
       self.refresh(cx);
     }
   }
-
-  fn inspected_value(&self) -> Option<String> {
-    let (row, col) = self.inspected?;
-    let array = self.view.data.column(col)?;
-    let cell = crate::format::format_cell(array, row, self.view.format_config());
-    let name = self.view.data.column_name(col).unwrap_or_default();
-    Some(format!("{} [{}:{}]\n{}", name, row + 1, col + 1, cell.text))
-  }
 }
 
 impl gpui_kit::EventEmitter<TableViewEvent> for TableView {}
 
 impl Render for TableView {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    // 先把颜色取成值再渲染：`cx.theme()` 借用 `cx`，而下面的 `cx.listener`
+    // 先取成值再渲染：`cx.theme()` 借用 `cx`，而下面的 `cx.listener`
     // 需要可变借用，两者不能同时存在。
-    let border = cx.theme().border;
-    let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
     let total_pages = self.view.pagination.total_pages();
     let (start, end) = self.view.pagination.range();
@@ -342,41 +282,17 @@ impl Render for TableView {
       .size_full()
       .min_h_0()
       .child(self.render_toolbar(start, end, total_pages, cx))
-      .child(self.render_where_bar(cx))
       .child(
-        gpui_kit::component::h_flex()
+        // 这里必须是**默认交叉轴**的容器，不能用 `h_flex()`：后者会在交叉轴
+        // 居中子元素（见 gpui-base `styled.rs` 的注释），表格因此只拿到表头
+        // 高度，数据行一行都画不出来——这正是「查到 100 行但界面空白」的原因。
+        // `tests/query_grid_render.rs` 钉住了这个行为。
+        div()
           .flex_1()
           .min_h_0()
           .w_full()
-          .when(self.show_value_viewer, |this| {
-            this
-              .child(
-                div()
-                  .flex_1()
-                  .min_w_0()
-                  .min_h_0()
-                  .child(DataTable::new(&self.state)),
-              )
-              .child(
-                div()
-                  .w(px(300.))
-                  .h_full()
-                  .border_l_1()
-                  .border_color(border)
-                  .p_2()
-                  .text_sm()
-                  .child(self.render_value_viewer(muted)),
-              )
-          })
-          .when(!self.show_value_viewer, |this| {
-            this.child(
-              div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(DataTable::new(&self.state)),
-            )
-          }),
+          .h_full()
+          .child(DataTable::new(&self.state)),
       )
       .when_some(self.view.error.clone(), |this, err| {
         this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
@@ -396,8 +312,16 @@ impl TableView {
     let muted = cx.theme().muted_foreground;
     let page = self.view.pagination.page;
     let total = self.view.pagination.total;
+    let per_page = self.view.pagination.per_page;
     let elapsed = self.view.data.elapsed_ms;
     let loading = self.view.loading;
+
+    // 行数信息说人话：不做数学题的 `0–100 / 100` 看不出是「第几行」还是「几页」。
+    let range = if total == 0 {
+      "共 0 行".to_string()
+    } else {
+      format!("第 {}–{} 行 · 共 {total} 行", start + 1, end)
+    };
 
     gpui_kit::component::h_flex()
       .h(px(36.))
@@ -408,57 +332,51 @@ impl TableView {
       .items_center()
       .border_b_1()
       .border_color(border)
+      // 只有一页时不显示翻页器：两个永远点不动的箭头只是噪音。
+      .when(total_pages > 1, |this| {
+        this.child(
+          PaginationBar::new("table-pagination")
+            .current_page(page)
+            .total_pages(total_pages)
+            .compact()
+            .on_click(cx.listener(|this, page: &usize, _, cx| this.goto_page(*page, cx))),
+        )
+      })
+      .child(div().text_xs().text_color(muted).child(range))
       .child(
-        PaginationBar::new("table-pagination")
-          .current_page(page)
-          .total_pages(total_pages)
-          .compact()
-          .on_click(cx.listener(|this, page: &usize, _, cx| this.goto_page(*page, cx))),
-      )
-      .child(
-        div()
-          .text_xs()
-          .text_color(muted)
-          .child(format!("{start}–{end} / {total}")),
-      )
-      .child(
-        Button::new("per-page-100")
-          .small()
-          .ghost()
-          .label("100")
-          .on_click(cx.listener(|this, _, _, cx| this.set_per_page(100, cx))),
-      )
-      .child(
-        Button::new("per-page-500")
-          .small()
-          .ghost()
-          .label("500")
-          .on_click(cx.listener(|this, _, _, cx| this.set_per_page(500, cx))),
-      )
-      .child(
-        Button::new("per-page-1000")
-          .small()
-          .ghost()
-          .label("1000")
-          .on_click(cx.listener(|this, _, _, cx| this.set_per_page(1000, cx))),
+        gpui_kit::component::h_flex()
+          .gap_1()
+          .child(div().text_xs().text_color(muted).child("每页"))
+          .children([100usize, 500, 1000].map(|n| {
+            // 当前档位必须有选中态，否则三个按钮看起来一模一样。
+            let button = Button::new(SharedString::from(format!("per-page-{n}")))
+              .small()
+              .label(SharedString::from(n.to_string()))
+              .on_click(cx.listener(move |this, _, _, cx| this.set_per_page(n, cx)));
+            if per_page == n {
+              button.secondary()
+            } else {
+              button.ghost()
+            }
+          })),
       )
       .child(div().flex_1())
       .child(
         div()
           .text_xs()
           .text_color(muted)
-          .child(format!("耗时 {} ms", elapsed)),
+          .child(format!("耗时 {elapsed} ms")),
       )
       .child(
         Button::new("toggle-beautify")
           .small()
           .ghost()
-          .icon(Icon::new(if self.view.beautify {
-            IconName::Asterisk
+          .icon(Icon::new(IconName::Sigma))
+          .tooltip(if self.view.beautify {
+            "浮点精度：已按设置截断"
           } else {
-            IconName::Dash
-          }))
-          .tooltip("浮点精度")
+            "浮点精度：显示原始值"
+          })
           .on_click(cx.listener(|this, _, _, cx| {
             this.view.beautify = !this.view.beautify;
             let data = this.view.data.clone();
@@ -478,17 +396,6 @@ impl TableView {
           .tooltip("刷新")
           .disabled(loading)
           .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-      )
-      .child(
-        Button::new("toggle-value-viewer")
-          .small()
-          .ghost()
-          .icon(Icon::new(IconName::Eye))
-          .tooltip("单元格值查看器")
-          .on_click(cx.listener(|this, _, _, cx| {
-            this.show_value_viewer = !this.show_value_viewer;
-            cx.notify();
-          })),
       )
       // SQL：旧版是 hover card 里展示，这里改为按钮弹出只读编辑器，
       // 顺手解决了「SQL 太长时 hover card 被截断」的老问题。
@@ -771,37 +678,6 @@ impl TableView {
             ),
         )
     });
-  }
-
-  fn render_where_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-    let border = cx.theme().border;
-    let muted = cx.theme().muted_foreground;
-    gpui_kit::component::h_flex()
-      .h(px(32.))
-      .flex_shrink_0()
-      .w_full()
-      .gap_2()
-      .px_2()
-      .items_center()
-      .border_b_1()
-      .border_color(border)
-      .child(div().text_xs().text_color(muted).child("WHERE"))
-      .child(div().flex_1().child(Input::new(&self.where_input)))
-      .child(div().text_xs().text_color(muted).child("ORDER BY"))
-      .child(div().flex_1().child(Input::new(&self.order_input)))
-  }
-
-  fn render_value_viewer(&self, muted: gpui_kit::Hsla) -> impl IntoElement {
-    let content = self
-      .inspected_value()
-      .unwrap_or_else(|| "选中一个单元格查看完整值".to_string());
-
-    gpui_kit::component::v_flex()
-      .size_full()
-      .gap_1()
-      .child(div().text_xs().text_color(muted).child("Value"))
-      .child(div().text_sm().child(SharedString::from(content)))
-      .into_any_element()
   }
 }
 

@@ -303,12 +303,14 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "connector",
+ "duckdb",
  "gpui-kit",
  "log",
  "lsp-types",
  "pollster 0.4.0",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

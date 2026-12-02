@@ -35,7 +35,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-  Render, SharedString, Styled as _, Window, div, px,
+  Pixels, Render, SharedString, Styled as _, Window, div, px,
 };
 
 use crate::components::sql_editor::SqlEditor;
@@ -295,7 +295,6 @@ impl QueryView {
 
 impl Render for QueryView {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let border = cx.theme().border;
     let muted = cx.theme().muted_foreground;
     let danger = cx.theme().danger;
     let active = self.active_view();
@@ -327,46 +326,56 @@ impl Render for QueryView {
       }))
       .child(self.render_toolbar(cx))
       .child(
-        // 编辑器占固定比例；结果区占据剩余空间。旧版是 80/20 的可拖拽
-        // 分割（ResizablePanelGroup），这里用固定高度换实现成本——P2 的
-        // 验收项是「能编辑、能执行」，分割条属于 P3 打磨项。
-        div()
-          .h(px(240.))
-          .flex_shrink_0()
-          .w_full()
-          .px_2()
-          .py_1()
-          .child(self.editor.clone()),
-      )
-      .when_some(self.error.clone(), |this, err| {
-        this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
-      })
-      .child(
-        gpui_kit::component::v_flex()
-          .flex_1()
-          .min_h_0()
-          .w_full()
-          .border_t_1()
-          .border_color(border)
-          .child(self.render_result_tabs(&results, muted, cx))
+        // 上：SQL 编辑器，下：结果区，中间是可拖拽的分割条。
+        //
+        // 旧版是 80/20 的 `ResizablePanelGroup`；迁移时为了省事写成固定
+        // 240px，结果是「结果表永远只有半屏」。这里把分割条补回来：
+        // 编辑器初始 240px（与旧观感一致），拖动范围 96px 起，结果区
+        // 最少留 160px（约等于工具栏 + 表头 + 两行数据）。
+        div().flex_1().min_h_0().w_full().child(
+          gpui_kit::component::v_resizable(SharedString::from(format!(
+            "query-split-{}",
+            self.tab_id
+          )))
           .child(
-            div()
-              .flex_1()
-              .min_h_0()
-              .w_full()
-              .when_some(active, |this, view| this.child(view))
-              .when(results.is_empty(), |this| {
-                this.child(
-                  gpui_kit::component::v_flex()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .text_color(muted)
-                    .text_sm()
-                    .child("按 Ctrl-Enter 执行 SQL"),
-                )
-              }),
+            gpui_kit::component::resizable_panel()
+              .size(px(240.))
+              .size_range(px(96.)..Pixels::MAX)
+              .child(div().size_full().px_2().py_1().child(self.editor.clone())),
+          )
+          .child(
+            gpui_kit::component::resizable_panel()
+              .size_range(px(160.)..Pixels::MAX)
+              .child(
+                gpui_kit::component::v_flex()
+                  .size_full()
+                  .min_h_0()
+                  .w_full()
+                  .when_some(self.error.clone(), |this, err| {
+                    this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
+                  })
+                  .child(self.render_result_tabs(&results, muted, cx))
+                  .child(
+                    div()
+                      .flex_1()
+                      .min_h_0()
+                      .w_full()
+                      .when_some(active, |this, view| this.child(view))
+                      .when(results.is_empty(), |this| {
+                        this.child(
+                          gpui_kit::component::v_flex()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .text_color(muted)
+                            .text_sm()
+                            .child("按 Ctrl-Enter 执行 SQL"),
+                        )
+                      }),
+                  ),
+              ),
           ),
+        ),
       )
   }
 }

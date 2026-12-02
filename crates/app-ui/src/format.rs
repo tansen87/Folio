@@ -93,20 +93,6 @@ pub fn is_numeric(dtype: &DataType) -> bool {
   )
 }
 
-/// 按数据类型给出默认列宽。旧版 vtable 用固定 200px 上限自动测量，
-/// Kit 的表格不会自动测量内容，所以这里给一个按类型估算的初值。
-pub fn default_width(dtype: &DataType) -> f32 {
-  match dtype {
-    DataType::Boolean => 90.,
-    DataType::Date32 | DataType::Date64 => 120.,
-    DataType::Timestamp(_, _) => 180.,
-    DataType::Decimal128(_, _) | DataType::Decimal256(_, _) => 130.,
-    dt if is_numeric(dt) => 110.,
-    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => 170.,
-    _ => 140.,
-  }
-}
-
 /// 格式化 `array[row]`。
 ///
 /// 越界或格式化失败都退化成空串而不是 panic——表格渲染路径上 panic

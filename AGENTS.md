@@ -103,6 +103,19 @@ cx.spawn(async move |this, cx| {
 - **注释、文档、错误文案一律中文**。模块顶部写 `//!` 说明"为什么这么设计"，
   并标注对应迁移文档章节（`§8.1.1` 这种引用随处可见，请延续）。
 
+**3.7 `h_flex()` 会在交叉轴居中，不是 `flex_row()` 的简写**
+
+`gpui-base` 的 `h_flex()` 是「交叉轴居中」的行容器（`styled.rs` 开头的注释写明了，
+与 `v_flex()` 的拉伸不对称）。把一个需要撑满高度的子树（表格、编辑器、滚动区）
+直接放进 `h_flex()`，它只会有内容高度——`DataTable` 于是只画出表头，数据行一行都不显示，
+而工具栏、表头、行数统计全都正常，看上去像「查询没返回数据」。
+
+规则：需要横排又要撑满，用 `div().flex().flex_row()`；若坚持用 `h_flex()`，
+子元素必须自带 `h_full()`（`AppRoot` 的主内容区就是这么写的）。
+
+`tests/query_grid_render.rs` 在无头窗口里真的画一帧，断言 `table-inner` 远高于表头带，
+改布局前先跑它。
+
 ## 4. 命令
 
 ```bash
@@ -152,6 +165,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **渲染零拷贝**：`RecordBatch` 的列直接 `downcast_ref::<StringArray>()` 读，禁止先转
   `Vec<Vec<String>>`；单元格格式化（Decimal 补零、时间、浮点精度）只对可见行调用。
   默认每页 500 行。
+  唯一例外是**列宽测量**：`DataGridDelegate::measure_column` 会采样每列前 64 行，
+  用 `WindowTextSystem::layout_line` 量真实文本宽度（结果缓存在委托里，`set_data` 时清空）。
+  不要退回「按 Arrow 类型给常数」——`VARCHAR` 里的 `2004-01-23 06:39:30 +08:00`
+  会被 170px 截断，这正是「最右边的数据查看不全」的成因。`tests/query_grid_render.rs`
+  的两条用例分别钉住「量得准」与「横向滚得到」。
 - **错误分类在类型上**：`connector` 用 `anyhow`，跨层统一由 `ServiceError::query()` 收敛到
   `Query`；UI 按变体 `match` 渲染，**不要解析错误字符串**。
 - **快捷键**：action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`，`init()` 里 `cx.bind_keys`。

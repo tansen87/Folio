@@ -1,0 +1,301 @@
+//! 「查到了但一行都画不出来」的回归测试。
+//!
+//! 只断言数据链路不够：`view.data` 里已经有 100 行时，表格仍可能只画出一个
+//! 表头就结束——只要外层容器在交叉轴上居中它，`DataTable` 的高度就会退化成
+//! 表头带的高度。真实故障就是这么来的：`TableView` 用 `h_flex()` 包住表格，
+//! 而 gpui-base 的 `h_flex()` 是「交叉轴居中」的行容器（见 `styled.rs`），
+//! 表格被居中、高度只剩 34px，于是永远空白。
+//!
+//! 所以这里在**无头窗口**里真跑一帧，再从 `gpui_base::test_support::snapshots`
+//! 读表格自己注册的元素边界：
+//!
+//! 1. `table-inner` 必须远高于表头带（说明数据区拿到了剩余高度）；
+//! 2. 必须有单元格被排布出来（说明列宽、可见区都正常）。
+//!
+//! 数据用真实 DuckDB 文件 + 真实 `DbService`，列名带空格（`voucher number`）、
+//! 类型覆盖 int / varchar / date / double，对应反馈里那种记账凭证表。
+//!
+//! 第二条用例从**查询标签**这一层跑：`QueryView` 里编辑器与结果区是上下可拖拽
+//! 的分割（`v_resizable`），分割一旦塌成 0 高度，表格同样一行都画不出来。
+
+use std::sync::Arc;
+
+use app_service::dialect::DialectPayload;
+use app_ui::components::data_grid::DataGridDelegate;
+use app_ui::format::FormatConfig;
+use app_ui::state::AppState;
+use app_ui::table_data::TableData;
+use app_ui::table_data::TableViewState;
+use app_ui::views::query_view::QueryView;
+use app_ui::views::table_view::TableView;
+use gpui_kit::base::test_support;
+use gpui_kit::component::table::{DataTable, TableDelegate as _, TableState};
+use gpui_kit::{
+  AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Window,
+  div, px,
+};
+
+struct Harness {
+  view: Entity<TableView>,
+}
+
+impl Render for Harness {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    // 与 `AppRoot` 的内容区一样：给表格一个确定尺寸的父容器。
+    div().size_full().child(self.view.clone())
+  }
+}
+
+/// 查询标签的宿主：`QueryView` 自己管编辑器 / 结果区的分割。
+struct QueryHarness {
+  view: Entity<QueryView>,
+}
+
+impl Render for QueryHarness {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div().size_full().child(self.view.clone())
+  }
+}
+
+fn seed_db(dir: &tempfile::TempDir) -> DialectPayload {
+  let path = dir.path().join("ledger.duckdb");
+  {
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn
+      .execute_batch(
+        r#"
+        create table t1 (
+          year integer,
+          month integer,
+          "voucher number" varchar,
+          "voucher line" integer,
+          date date,
+          amount double,
+          created_time varchar
+        );
+        insert into t1
+        select 2026, ((i % 12) + 1), 'VN-' || i, (i % 5) + 1,
+               date '2026-01-01' + cast(i as integer), i * 1.5,
+               '2004-01-23 06:39:30 +08:00'
+        from range(1, 101) t(i);
+        "#,
+      )
+      .unwrap();
+  }
+  DialectPayload::duckdb(path.to_string_lossy().to_string())
+}
+
+#[gpui_kit::test]
+fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+
+  let (root, cx) = cx.add_window_view(move |window, cx| {
+    let app: Entity<AppState> = cx.new(AppState::new);
+    let db_id = app.update(cx, |state, cx| state.open_source(payload, cx));
+
+    let state = TableViewState::new_query(&db_id, "select * from t1", true, "结果");
+    let view = cx.new(|cx| TableView::new(app, state, window, cx));
+    view.update(cx, |view, cx| {
+      view.set_query("select * from t1 limit 100", true, cx);
+    });
+
+    Harness { view }
+  });
+
+  // 等后台查询回来，再画一帧。
+  cx.run_until_parked();
+  let (rows, inner_height, cell_heights) = cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+
+    let mut inner_height = px(0.);
+    let mut cell_heights = Vec::new();
+    for snapshot in test_support::snapshots(window) {
+      let name = format!("{:?}", snapshot.path().last());
+      if name.contains("table-inner") {
+        inner_height = snapshot.bounds().size.height;
+      } else if name.contains("table-cell-") {
+        cell_heights.push(snapshot.bounds().size.height);
+      }
+    }
+
+    let rows = root.read(cx).view.read(cx).view.data.row_count();
+    (rows, inner_height, cell_heights)
+  });
+
+  assert_eq!(rows, 100, "后台查询必须把 100 行放进 TableData");
+  assert!(
+    inner_height > px(200.),
+    "表格数据区必须拿到剩余高度（当前 {inner_height}，接近一个表头高度就说明\
+     外层容器在交叉轴居中了它）"
+  );
+  assert!(
+    cell_heights
+      .iter()
+      .filter(|height| **height > px(0.))
+      .count()
+      > 10,
+    "应当有多个单元格被排布出来，实际高度：{cell_heights:?}"
+  );
+}
+
+/// 查询标签里的上下分割：编辑器 240px + 结果区剩余。
+///
+/// 编辑器与结果区之间是可拖拽的分割条（`v_resizable`）。这里只钉住「默认
+/// 布局下结果区拿得到高度」——拖动本身由 `ResizablePanelGroup` 负责，
+/// 一旦分割塌陷（面板 `size_range` 写错、group 没拿到确定高度），
+/// `table-inner` 会退回表头带的高度，这条用例就会失败。
+#[gpui_kit::test]
+fn query_tab_split_leaves_room_for_the_grid(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+
+  let (_root, cx) = cx.add_window_view(move |window, cx| {
+    let app: Entity<AppState> = cx.new(AppState::new);
+    let db_id = app.update(cx, |state, cx| state.open_source(payload, cx));
+    let tab_id = app.update(cx, |state, _| {
+      state.tabs.open_query(&db_id, "select * from t1")
+    });
+
+    let view = cx.new(|cx| QueryView::new(app, tab_id, window, cx));
+    view.update(cx, |view, cx| view.run(false, window, cx));
+    QueryHarness { view }
+  });
+
+  cx.run_until_parked();
+  let inner_height = cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+    test_support::snapshots(window)
+      .into_iter()
+      .filter(|snapshot| {
+        let name = format!("{:?}", snapshot.path().last());
+        name.contains("table-inner")
+      })
+      .map(|snapshot| snapshot.bounds().size.height)
+      .next()
+      .unwrap_or(px(0.))
+  });
+
+  assert!(
+    inner_height > px(300.),
+    "查询标签里结果区必须留出足够高度（当前 {inner_height}）。\
+     1080 高的窗口扣掉工具栏 38、编辑器 240、结果标签 32 之后应远大于 300；\
+     接近 32 说明分割把结果区压成了表头高度"
+  );
+}
+
+/// 列宽必须按内容量出来，而不是按类型猜。
+///
+/// 用户反馈的原话是「最右边的数据会查看不全」：`created_time` 是 VARCHAR，
+/// 按类型给的 170px 装不下 `2004-01-23 06:39:30 +08:00`（约 190px），
+/// 于是单元格被截断，只能靠值查看器看全文——而值查看器已经删了。
+///
+/// 这里直接查一次真库，构造委托后读它算出来的列宽。
+#[gpui_kit::test]
+fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+  let result = pollster::block_on(app_service::DbService::new().query(
+    "select * from t1 limit 100".to_string(),
+    0,
+    0,
+    &payload,
+  ))
+  .unwrap();
+  let data = Arc::new(TableData::from_result(result));
+
+  let column_ix = data
+    .schema()
+    .fields()
+    .iter()
+    .position(|field| field.name() == "created_time")
+    .expect("seed 数据里必须有 created_time");
+
+  let (view, cx) = cx.add_window_view({
+    let data = data.clone();
+    move |window, cx| GridHarness {
+      state: cx.new(|cx| {
+        TableState::new(
+          DataGridDelegate::new(data, FormatConfig::default(), None),
+          window,
+          cx,
+        )
+      }),
+    }
+  });
+
+  let width = cx.update(|_, cx| {
+    let state = view.read(cx).state.clone();
+    state.read(cx).delegate().column(column_ix, cx).width
+  });
+
+  assert!(
+    width > px(200.),
+    "created_time 列宽只有 {width}（第 {column_ix} 列），装不下 \
+     `2004-01-23 06:39:30 +08:00`；说明列宽又退回了按类型猜的常数"
+  );
+}
+
+struct GridHarness {
+  state: Entity<TableState<DataGridDelegate>>,
+}
+
+impl Render for GridHarness {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div().size_full().child(DataTable::new(&self.state))
+  }
+}
+
+/// 表格比视口宽时，最右边的列必须能滚出来。
+///
+/// 上面那条用例把列宽量准了，但如果横向滚动坏了，列再准也看不到——
+/// 用户的原话是「最右边的数据会查看不全」，所以这条把「滚得到」也钉住：
+/// 滚到最后一列后，`visible_range().cols` 必须包含它。
+#[gpui_kit::test]
+fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+  let sql = format!(
+    "select {} from t1",
+    (0..40)
+      .map(|i| format!("created_time as c{i}"))
+      .collect::<Vec<_>>()
+      .join(", ")
+  );
+  let result =
+    pollster::block_on(app_service::DbService::new().query(sql, 0, 0, &payload)).unwrap();
+  let data = Arc::new(TableData::from_result(result));
+  let last = data.column_count().saturating_sub(1);
+
+  let (view, cx) = cx.add_window_view(move |window, cx| GridHarness {
+    state: cx.new(|cx| {
+      TableState::new(
+        DataGridDelegate::new(data, FormatConfig::default(), None),
+        window,
+        cx,
+      )
+    }),
+  });
+
+  let cols = cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+    let state = view.read(cx).state.clone();
+    state.update(cx, |state, cx| state.scroll_to_col(last, cx));
+    window.draw(cx).clear(cx);
+    state.read(cx).visible_range().cols().clone()
+  });
+
+  assert!(
+    cols.contains(&last),
+    "40 列 × 约 250px 一定超宽，滚到最后一列后可见列区间是 {cols:?}，\
+     说明横向滚动没有把最右边的数据带出来"
+  );
+}

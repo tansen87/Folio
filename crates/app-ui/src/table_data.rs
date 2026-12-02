@@ -258,8 +258,14 @@ pub struct TableViewState {
   pub source: QuerySource,
   pub display_name: String,
   pub pagination: Pagination,
+  /// 列头点击产生的排序（唯一会走到 SQL 的排序入口）。
   pub order_by: Option<OrderBy>,
+  /// `where` 子句内容。工具栏上的手写 WHERE 输入框已移除，这里恒为空；
+  /// 保留是因为 `query_table` 的调用契约需要它（也与会话恢复兼容）。
   pub where_sql: String,
+  /// 手写 `order by` 的原文，优先级高于 [`Self::order_by`]。
+  ///
+  /// 手写输入框同样已移除，保留给 `effective_order_by` 与后续可能的外部入口。
   pub order_by_sql: String,
   pub data: Arc<TableData>,
   pub loading: bool,
