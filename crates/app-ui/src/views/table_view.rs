@@ -571,7 +571,7 @@ impl TableView {
               gpui_kit::component::v_flex()
                 .gap_2()
                 .w_full()
-                .child(field_label("SQL（可选, 留空用当前结果）", muted))
+                .child(field_label("SQL(可选, 留空用当前结果)", muted))
                 .child(gpui_kit::component::input::Textarea::new(&s)),
             )
             .child(
@@ -589,7 +589,7 @@ impl TableView {
                   gpui_kit::component::v_flex()
                     .flex_1()
                     .gap_2()
-                    .child(field_label("分隔符（CSV）", muted))
+                    .child(field_label("分隔符(CSV)", muted))
                     .child(Select::new(&sep).w_full()),
                 ),
             )
@@ -666,7 +666,7 @@ impl TableView {
 
                       app.update(cx, |state, cx| match result {
                         Ok(summary) => state.set_status(
-                          format!("已导出 {}（{} ms）", summary.path, summary.elapsed_ms),
+                          format!("已导出 {}({} ms)", summary.path, summary.elapsed_ms),
                           cx,
                         ),
                         Err(err) => state.set_status(format!("导出失败: {err}"), cx),

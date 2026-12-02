@@ -25,9 +25,6 @@ use std::collections::BTreeMap;
 use crate::db_service::QueryResult;
 
 pub mod data;
-mod hover;
-
-pub use hover::{HoverInfo, HoverKind};
 
 /// Suggestion category, mirroring the old `ContextType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

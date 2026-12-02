@@ -221,7 +221,7 @@ impl Render for DuckProbe {
           .gap_4()
           .items_center()
           .child(div().text_2xl().child(format!("♥ {}", self.heartbeat)))
-          .child(div().text_sm().text_color(muted).child("心跳（16ms 自增）")),
+          .child(div().text_sm().text_color(muted).child("心跳(16ms 自增)")),
       )
       .child(
         h_flex()
@@ -229,12 +229,12 @@ impl Render for DuckProbe {
           .child(
             Button::new("offload")
               .primary()
-              .label("后台执行（推荐）")
+              .label("后台执行(推荐)")
               .on_click(cx.listener(|this, _, _, cx| this.run_offload(cx))),
           )
           .child(
             Button::new("inline")
-              .label("主线程直接执行（反例）")
+              .label("主线程直接执行(反例)")
               .on_click(cx.listener(|this, _, _, cx| this.run_inline(cx))),
           ),
       )

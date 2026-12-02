@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# P0 可行性验证一键复现脚本（Windows / Git Bash）
+# P0 可行性验证一键复现脚本(Windows / Git Bash)
 #
 # 用法: 
 #   bash scripts/p0-verify.sh            # 跑可自动化的 P0-2 / P0-4
 #   bash scripts/p0-verify.sh ime        # 打开 P0-3, 需人工观察
-#   bash scripts/p0-verify.sh all        # 全部（P0-3 仍需人工）
+#   bash scripts/p0-verify.sh all        # 全部(P0-3 仍需人工)
 #
 # 判定标准见 docs/p0-report.md.
 
@@ -35,7 +35,7 @@ p0_2() {
 }
 
 p0_3() {
-  echo "=== P0-3 中文输入法（需人工）==="
+  echo "=== P0-3 中文输入法(需人工)==="
   echo "在打开的窗口里用中文输入法打字, 然后看日志中的 COMMITTED 行."
   DUCKLING_P0=ime RUST_LOG=info "$BIN" 2>&1 | tee "$LOG_DIR/p0-3.log"
 }

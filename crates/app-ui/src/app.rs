@@ -611,7 +611,7 @@ impl AppRoot {
         }
         Err(err) => {
           log::warn!(
-            "打开数据源失败（{}）: {err}",
+            "打开数据源失败({}): {err}",
             payload_for_meta.path.as_deref().unwrap_or("-")
           );
           root.app.update(cx, |state, cx| {
@@ -639,7 +639,7 @@ impl AppRoot {
     // The old version opened an information_schema table view for schema nodes;
     // P1 queries tables under the tree by the `schema.` prefix directly, avoiding another command for a view.
     let (target, display) = match node.kind {
-      NodeKind::Schema => (format!("{}.*", node.id), format!("{} （结构）", node.name)),
+      NodeKind::Schema => (format!("{}.*", node.id), format!("{} (结构)", node.name)),
       _ => (node.id.clone(), node.name.clone()),
     };
 
@@ -886,7 +886,7 @@ impl Render for AppRoot {
                       .ghost()
                       .small()
                       .icon(Icon::new(IconName::SquareTerminal))
-                      .tooltip("新建查询（Ctrl-N）")
+                      .tooltip("新建查询(Ctrl-N)")
                       .on_click(
                         cx.listener(|this, _, window, cx| this.open_query_tab("", "", window, cx)),
                       ),
@@ -1031,7 +1031,7 @@ impl AppRoot {
             .ghost()
             .xsmall()
             .icon(Icon::new(IconName::X))
-            .tooltip("关闭（Ctrl-W）")
+            .tooltip("关闭(Ctrl-W)")
             .on_click(cx.listener({
               let id = tab.id.clone();
               move |this, _, _, cx| this.close_tab(&id, cx)

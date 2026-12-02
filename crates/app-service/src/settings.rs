@@ -320,7 +320,7 @@ impl SettingsService {
         AppSettings::default()
       }
       Err(err) => {
-        log::warn!("读取设置失败, 使用默认值（{}）: {err}", self.path.display());
+        log::warn!("读取设置失败, 使用默认值({}): {err}", self.path.display());
         AppSettings::default()
       }
     }

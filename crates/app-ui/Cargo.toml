@@ -26,7 +26,7 @@ pollster = { workspace = true }
 lsp-types = { version = "0.97", features = ["proposed"] }
 
 [dev-dependencies]
-# 查询结果可见性测试要用真实 DuckDB 文件（`tests/query_grid_render.rs`）: 
+# 查询结果可见性测试要用真实 DuckDB 文件(`tests/query_grid_render.rs`): 
 # 假数据测不出「查到了但画不出来」这一层.
 duckdb = { workspace = true }
 tempfile = "3"

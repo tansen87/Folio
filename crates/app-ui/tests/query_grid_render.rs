@@ -128,8 +128,8 @@ fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
   assert_eq!(rows, 100, "后台查询必须把 100 行放进 TableData");
   assert!(
     inner_height > px(200.),
-    "表格数据区必须拿到剩余高度（当前 {inner_height}, 接近一个表头高度就说明\
-     外层容器在交叉轴居中了它）"
+    "表格数据区必须拿到剩余高度(当前 {inner_height}, 接近一个表头高度就说明\
+     外层容器在交叉轴居中了它)"
   );
   assert!(
     cell_heights
@@ -182,7 +182,7 @@ fn query_tab_split_leaves_room_for_the_grid(cx: &mut gpui_kit::TestAppContext) {
 
   assert!(
     inner_height > px(300.),
-    "查询标签里结果区必须留出足够高度（当前 {inner_height}）.\
+    "查询标签里结果区必须留出足够高度(当前 {inner_height}).\
      1080 高的窗口扣掉工具栏 38、编辑器 240、结果标签 32 之后应远大于 300；\
      接近 32 说明分割把结果区压成了表头高度"
   );
@@ -237,7 +237,7 @@ fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext)
 
   assert!(
     width > px(200.),
-    "created_time 列宽只有 {width}（第 {column_ix} 列）, 装不下 \
+    "created_time 列宽只有 {width}(第 {column_ix} 列), 装不下 \
      `2004-01-23 06:39:30 +08:00`；说明列宽又退回了按类型猜的常数"
   );
 }

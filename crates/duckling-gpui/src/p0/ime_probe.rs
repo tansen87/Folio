@@ -79,7 +79,7 @@ impl Render for ImeProbe {
       .child(
         v_flex()
           .gap_2()
-          .child(div().text_xs().text_color(muted).child("多行 TextareaState（对应 SQL 编辑器的场景）"))
+          .child(div().text_xs().text_color(muted).child("多行 TextareaState(对应 SQL 编辑器的场景)"))
           .child(Textarea::new(&self.multi).h(px(120.))),
       )
       .child(

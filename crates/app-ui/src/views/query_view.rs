@@ -424,7 +424,7 @@ impl QueryView {
           .primary()
           .icon(Icon::new(IconName::Play))
           .label("运行")
-          .tooltip("运行（Ctrl-Enter）")
+          .tooltip("运行(Ctrl-Enter)")
           .disabled(self.running)
           .on_click(cx.listener(|this, _, window, cx| this.run(false, window, cx))),
       )

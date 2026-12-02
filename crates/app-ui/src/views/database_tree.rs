@@ -321,7 +321,7 @@ impl DbTreeView {
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::Plus))
-          .tooltip("打开文件（Ctrl-O）")
+          .tooltip("打开文件(Ctrl-O)")
           .on_click(cx.listener(move |_, _, window, cx| {
             emit(&sink, TreeRequest::OpenFile, window, cx);
           })),
@@ -586,7 +586,7 @@ impl DbTreeView {
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::X).xsmall())
-          .tooltip("关闭数据源（连同它的标签）")
+          .tooltip("关闭数据源(连同它的标签)")
           .opacity(if is_active { 1. } else { 0.35 })
           .on_click(move |_, window, cx: &mut App| {
             emit(

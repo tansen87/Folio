@@ -9,7 +9,6 @@
 //! | Syntax highlighting | `gpui-kit`'s `tree-sitter-sql` feature (`tree-sitter-sequel`) |
 //! | Line numbers / code folding | `EditorState::new` on by default; folding needs tree-sitter |
 //! | Auto-completion | [`SqlCompletionProvider`] → `app_service::sql_completion` |
-//! | Hover tips | [`SqlHoverProvider`] → `sql_completion::SqlCompletion::hover` |
 //! | SQL formatting | `SqlFormatter` (toolbar button, not part of the editor) |
 //! | SQL structure analysis | Completion uses lexical scanning (see `sql_completion` docs) |
 //!
@@ -25,10 +24,9 @@
 //! goes through `ShowCompletions` (a Kit binding scoped to
 //! `Input && mode == editor`, i.e. the element rendered by [`Editor`]). EOF is ignored.
 //!
-//! **Hover tips**: `EditorState` handles mouse-move debouncing and popup
-//! positioning itself; we only supply a [`HoverProvider`]. Content comes from
-//! the same completion source; the decision logic lives in
-//! `app_service::sql_completion::hover` (a pure function, unit-testable).
+//! **No hover tips**: the P2 hover provider was removed by request; the editor
+//! runs with `lsp_mut().hover_provider = None`, so moving the mouse over an
+//! identifier no longer pops a tooltip.
 
 use std::rc::Rc;
 
@@ -38,17 +36,15 @@ use app_service::sql_completion::{
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::language_config::LanguageConfig;
 use gpui_kit::component::input::{
-  Editor, EditorState, GutterStyle, HoverProvider, InputEvent, Rope, RopeExt as _,
-  set_language_config,
+  Editor, EditorState, GutterStyle, InputEvent, Rope, RopeExt as _, set_language_config,
 };
 use gpui_kit::{
   App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-  Styled as _, Subscription, Task, Window, div, px,
+  Styled as _, Subscription, Window, div, px,
 };
 use lsp_types::{
   CompletionContext as LspContext, CompletionItem, CompletionItemKind, CompletionResponse,
-  CompletionTextEdit, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range as LspRange,
-  TextEdit,
+  CompletionTextEdit, Position, Range as LspRange, TextEdit,
 };
 
 /// Source of completion data, read on every request so DB/table switches apply immediately.
@@ -89,10 +85,8 @@ impl SqlEditor {
     // `refresh`; runtime provider swaps only take effect on the next text change.
     let provider: Rc<dyn gpui_kit::component::input::CompletionProvider> =
       Rc::new(SqlCompletionProvider { meta: meta.clone() });
-    let hover: Rc<dyn HoverProvider> = Rc::new(SqlHoverProvider { meta: meta.clone() });
     state.update(cx, |state, cx| {
       state.lsp_mut().completion_provider = Some(provider);
-      state.lsp_mut().hover_provider = Some(hover);
       state.refresh(cx);
     });
 
@@ -278,44 +272,6 @@ fn word_before(sql: &str, offset: usize) -> String {
     .chars()
     .rev()
     .collect()
-}
-
-/// Hover provider (P2-6).
-///
-/// Decision logic and copy live in `app_service::sql_completion::hover`; here we
-/// only convert and wrap "byte offset → LSP position". The editor handles the
-/// 150ms debounce, mouse-move cancel and popup positioning for us.
-struct SqlHoverProvider {
-  meta: MetaSource,
-}
-
-impl HoverProvider for SqlHoverProvider {
-  fn hover(
-    &self,
-    text: &Rope,
-    offset: usize,
-    _window: &mut Window,
-    cx: &mut App,
-  ) -> Task<anyhow::Result<Option<Hover>>> {
-    let sql = text.to_string();
-    let meta = (self.meta)(cx);
-    let Some(info) = meta.hover(&sql, offset) else {
-      return Task::ready(Ok(None));
-    };
-
-    // Range is expressed as LSP line:column; the editor underlines the symbol from it.
-    let hover = Hover {
-      contents: HoverContents::Markup(MarkupContent {
-        kind: MarkupKind::Markdown,
-        value: info.markdown,
-      }),
-      range: Some(LspRange {
-        start: position_of(text, info.range.start),
-        end: position_of(text, info.range.end),
-      }),
-    };
-    Task::ready(Ok(Some(hover)))
-  }
 }
 
 /// Byte offset → LSP position. `RopeExt::offset_to_position` is a private trait
