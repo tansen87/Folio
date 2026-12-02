@@ -1,16 +1,26 @@
-//! Root view (P1-3 / P2-6): ASide + Sidebar + tab bar + Content + StatusBar.
+//! Root view (P1-3 / P2-6): TitleBar + Sidebar + tab bar + Content + StatusBar.
 //!
 //! Skeleton of `Home.tsx` + `Layout.tsx` + `sidebar/index.tsx` +
-//! `components/PageTabs.tsx` before the migration:
+//! `components/PageTabs.tsx` before the migration, plus the v3 shell redesign
+//! (`docs/design/0002_titlebar.html`):
 //!
 //! ```text
-//! ┌────┬───────────────────────┬───────────────────────────────┐
-//! │ 36 │ Sidebar (source tree) │ TabBar: table / query tabs    │
-//! │    │                       ├───────────────────────────────┤
-//! │    │                       │ Content (current tab view)    │
-//! └────┴───────────────────────┴───────────────────────────────┘
-//! │ StatusBar: source / rows / elapsed / theme                  │
+//! ┌──────────────────────────────────────────────────────────────┐
+//! │ TitleBar: Duckling · 打开 / 新建 / 导入 ····· theme          │
+//! ├──────────────┬───────────────────────────────────────────────┤
+//! │ Sidebar      │ TabBar: table / query tabs                    │
+//! │ (source tree)├───────────────────────────────────────────────┤
+//! │              │ Content (current tab view)                    │
+//! ├──────────────┴───────────────────────────────────────────────┤
+//! │ StatusBar: source / rows / elapsed                            │
+//! └──────────────────────────────────────────────────────────────┘
 //! ```
+//!
+//! **Global actions live in the title bar**: the old 36 px icon rail (open file /
+//! open folder / new query / import CSV) and the duplicate "open" button in the
+//! sidebar are gone; theme has one entry (title bar right) instead of two.
+//! `TitleBar` (gpui-kit) owns dragging, double-click maximize and the window
+//! buttons, so the window must be created with `TitleBar::window_options()`.
 //!
 //! **Tab content dispatch**: `tabs.tabs` is the single source of truth (order,
 //! active item, query text all live there); here we only maintain the
@@ -19,23 +29,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use app_service::dialect::DialectPayload;
 use app_service::settings::{SessionTab, SessionTabKind, ThemePreference};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-  PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-  Subscription, Window, div, px,
+  App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+  ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+  Styled as _, Subscription, Window, div, px,
 };
 
 use crate::dialogs::load_csv::{LoadCsvDialog, open_load_csv};
-use crate::state::{AppState, SchemaMap, TabKind};
+use crate::state::{AppState, Notice, NoticeLevel, SchemaMap};
 use crate::theme;
 use crate::tree_data::{DbNode, NodeKind};
 use crate::views::database_tree::{DbTreeView, TreeRequest};
@@ -113,6 +125,12 @@ pub struct AppRoot {
   /// Subscription that flushes the session on quit / close. Also must be held; drop cancels it.
   _quit_guard: Subscription,
   _window_guard: Subscription,
+  /// Notice ids currently shown as toasts at the bottom centre (oldest first, max 3).
+  toasts: Vec<u64>,
+  /// Highest notice id already turned into a toast.
+  seen_notice_id: u64,
+  /// Whether the notification centre panel is open.
+  notice_panel_open: bool,
 }
 
 impl AppRoot {
@@ -155,8 +173,30 @@ impl AppRoot {
 
     let load_csv = cx.new(|cx| LoadCsvDialog::new(window, cx));
 
-    // Repaint the status bar when AppState changes.
-    let status = cx.observe(&app, |_, _, cx| cx.notify());
+    // Repaint the status bar when AppState changes, and turn each new notice into a toast.
+    //
+    // The toast lives here rather than in `push_notification`: the app needs it at the bottom
+    // centre and, after it disappears, the entry must still be waiting in the bell panel.
+    let status = cx.observe(&app, |root, app, cx| {
+      let latest = app.read(cx).latest_notice_id();
+      if latest > root.seen_notice_id {
+        root.seen_notice_id = latest;
+        root.toasts.push(latest);
+        if root.toasts.len() > 3 {
+          root.toasts.remove(0);
+        }
+        let id = latest;
+        cx.spawn(async move |this, cx| {
+          cx.background_executor().timer(Duration::from_secs(5)).await;
+          let _ = this.update(cx, |root, cx| {
+            root.toasts.retain(|toast| *toast != id);
+            cx.notify();
+          });
+        })
+        .detach();
+      }
+      cx.notify();
+    });
 
     // Flush the session once before quit / close: tab SQL lives only in memory
     // while editing, so event-driven persistence misses the last edit.
@@ -183,6 +223,9 @@ impl AppRoot {
       _status: status,
       _quit_guard: quit_guard,
       _window_guard: window_guard,
+      toasts: Vec::new(),
+      seen_notice_id: 0,
+      notice_panel_open: false,
     };
 
     // Must come after both `views` / `tree` are in place: restore creates tab entities and loads the tree.
@@ -449,11 +492,18 @@ impl AppRoot {
     let this = cx.entity().downgrade();
     let dialog = self.load_csv.clone();
 
-    open_load_csv(dialog, service, window, cx, move |path, cx| {
-      if let Some(root) = this.upgrade() {
-        root.update(cx, |root, cx| root.open_duckdb(path, cx));
-      }
-    });
+    open_load_csv(
+      dialog,
+      self.app.clone(),
+      service,
+      window,
+      cx,
+      move |path, cx| {
+        if let Some(root) = this.upgrade() {
+          root.update(cx, |root, cx| root.open_duckdb(path, cx));
+        }
+      },
+    );
   }
 
   // ------------------------------------------------------------ open source
@@ -616,6 +666,8 @@ impl AppRoot {
           );
           root.app.update(cx, |state, cx| {
             state.set_status(format!("打开失败: {err}"), cx);
+            state.push_notice(NoticeLevel::Error, format!("打开数据源失败: {err}"));
+            cx.notify();
           });
         }
       });
@@ -799,7 +851,6 @@ impl AppRoot {
 
 impl Render for AppRoot {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let border = cx.theme().border;
     let muted = cx.theme().muted_foreground;
     let active = self.active_view(cx);
     let has_active = active.is_some();
@@ -814,9 +865,21 @@ impl Render for AppRoot {
       .map(|entry| entry.display_name.clone())
       .unwrap_or_else(|| "未打开数据源".into());
     let has_source = self.app.read(cx).db_list.active().is_some();
+    let unread = self.app.read(cx).unread_notices();
+    let notices = self.app.read(cx).notices.clone();
+    let toasts: Vec<Notice> = self
+      .toasts
+      .iter()
+      .filter_map(|id| notices.iter().find(|notice| notice.id == *id).cloned())
+      .collect();
+    let mut toast_views: Vec<gpui_kit::Div> = Vec::new();
+    for notice in &toasts {
+      toast_views.push(self.render_toast(notice, cx));
+    }
 
     gpui_kit::component::v_flex()
       .id("app-root")
+      .relative()
       .size_full()
       .min_h_0()
       // Global actions: Ctrl-N new query, Ctrl-W close current tab.
@@ -840,75 +903,12 @@ impl Render for AppRoot {
           }
         }),
       )
+      .child(self.render_title_bar(cx))
       .child(
         gpui_kit::component::h_flex()
           .flex_1()
           .min_h_0()
           .w_full()
-          // ASide: a 36px icon column, replacing the old sidebar's collapse button group.
-          .child(
-            // Use `justify_between` for two groups instead of a `flex_1` spacer:
-            // a spacer would push the bottom button out of view in a parent without a definite height.
-            gpui_kit::component::v_flex()
-              .w(px(36.))
-              .h_full()
-              .items_center()
-              .justify_between()
-              .py_2()
-              .border_r_1()
-              .border_color(border)
-              .child(
-                gpui_kit::component::v_flex()
-                  .items_center()
-                  .gap_1()
-                  .child(
-                    Button::new("open-file")
-                      .ghost()
-                      .small()
-                      .icon(Icon::new(IconName::FolderOpen))
-                      .tooltip("打开文件")
-                      .on_click(
-                        cx.listener(|this, _, window, cx| this.pick_source(false, window, cx)),
-                      ),
-                  )
-                  .child(
-                    Button::new("open-folder")
-                      .ghost()
-                      .small()
-                      .icon(Icon::new(IconName::Folder))
-                      .tooltip("打开文件夹")
-                      .on_click(
-                        cx.listener(|this, _, window, cx| this.pick_source(true, window, cx)),
-                      ),
-                  )
-                  .child(
-                    Button::new("new-query")
-                      .ghost()
-                      .small()
-                      .icon(Icon::new(IconName::SquareTerminal))
-                      .tooltip("新建查询(Ctrl-N)")
-                      .on_click(
-                        cx.listener(|this, _, window, cx| this.open_query_tab("", "", window, cx)),
-                      ),
-                  )
-                  .child(
-                    Button::new("load-csv")
-                      .ghost()
-                      .small()
-                      .icon(Icon::new(IconName::FileSpreadsheet))
-                      .tooltip("导入 CSV")
-                      .on_click(cx.listener(|this, _, window, cx| this.open_load_csv(window, cx))),
-                  ),
-              )
-              .child(
-                Button::new("theme")
-                  .ghost()
-                  .small()
-                  .icon(Icon::new(IconName::SunMoon))
-                  .tooltip("切换主题")
-                  .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
-              ),
-          )
           // Sidebar: one tree holds all sources (search, list header and empty state all live in the tree view).
           .child(
             div()
@@ -946,13 +946,331 @@ impl Render for AppRoot {
           .left(div().text_xs().child(" · "))
           .left(div().text_xs().child(SharedString::from(status)))
           .right(
-            Button::new("status-theme")
-              .ghost()
-              .xsmall()
-              .label(self.theme_label(cx))
-              .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
+            // Notification centre: a dot marks unread entries; the panel lists history.
+            div()
+              .relative()
+              .child(
+                Button::new("notifications")
+                  .ghost()
+                  .xsmall()
+                  .icon(Icon::new(IconName::Bell))
+                  .tooltip(if unread > 0 {
+                    format!("通知 · {unread} 条未读")
+                  } else {
+                    "通知".to_string()
+                  })
+                  .on_click(cx.listener(|this, _, _, cx| {
+                    this.notice_panel_open = !this.notice_panel_open;
+                    if this.notice_panel_open {
+                      this.app.update(cx, |state, cx| {
+                        state.mark_notices_read();
+                        cx.notify();
+                      });
+                    }
+                    cx.notify();
+                  })),
+              )
+              .when(unread > 0, |this| {
+                this.child(
+                  div()
+                    .absolute()
+                    .top(px(3.))
+                    .right(px(3.))
+                    .w(px(5.))
+                    .h(px(5.))
+                    .rounded_full()
+                    .bg(cx.theme().sidebar_primary),
+                )
+              }),
           ),
       )
+      // Toasts: bottom centre, above the status bar; each auto-dismisses after 5 s.
+      .when(!toast_views.is_empty(), |this| {
+        this.child(
+          gpui_kit::component::v_flex()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(30.))
+            .items_center()
+            .gap_2()
+            .children(toast_views),
+        )
+      })
+      .when(self.notice_panel_open, |this| {
+        this.child(self.render_notice_panel(cx))
+      })
+  }
+}
+
+impl AppRoot {
+  /// Custom title bar (design v3, `docs/design/0002_titlebar.html`).
+  ///
+  /// Kit's [`TitleBar`] already owns the caption: dragging, double-click maximize and the
+  /// minimize / maximize / close buttons (`WindowControlArea`), so we only fill its content
+  /// area with the global actions. Buttons call `window.prevent_default()`, which keeps a
+  /// press on them from turning into a window move.
+  fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    let (border, sidebar, dark) = {
+      let theme = cx.theme();
+      (theme.border, theme.sidebar, theme::is_dark(cx))
+    };
+
+    // Menu callbacks update the root later; keep handles instead of borrowing `self`.
+    let file_root = cx.entity();
+    let folder_root = cx.entity();
+
+    TitleBar::new()
+      .bg(sidebar)
+      .child(
+        gpui_kit::component::h_flex()
+          .items_center()
+          .gap_1()
+          // Wordmark only: no glyph before the name (design v3.1).
+          .child(
+            div()
+              .text_sm()
+              .font_weight(FontWeight::SEMIBOLD)
+              .child("Folio"),
+          )
+          .child(div().w(px(1.)).h(px(16.)).mx_2().bg(border))
+          .child(
+            Button::new("title-open")
+              .ghost()
+              .small()
+              .label("打开")
+              .dropdown_caret(true)
+              .dropdown_menu(move |menu, _, _| {
+                let file_root = file_root.clone();
+                let folder_root = folder_root.clone();
+                menu
+                  .item(
+                    PopupMenuItem::new("打开文件…").on_click(move |_, window, cx| {
+                      file_root.update(cx, |root, cx| root.pick_source(false, window, cx));
+                    }),
+                  )
+                  .item(
+                    PopupMenuItem::new("打开文件夹…").on_click(move |_, window, cx| {
+                      folder_root.update(cx, |root, cx| root.pick_source(true, window, cx));
+                    }),
+                  )
+              }),
+          )
+          .child(
+            Button::new("title-new")
+              .ghost()
+              .small()
+              .label("新建")
+              .tooltip("新建查询(Ctrl-N)")
+              .on_click(cx.listener(|this, _, window, cx| this.open_query_tab("", "", window, cx))),
+          )
+          .child(
+            Button::new("title-import")
+              .ghost()
+              .small()
+              .label("导入")
+              .tooltip("导入 CSV")
+              .on_click(cx.listener(|this, _, window, cx| this.open_load_csv(window, cx))),
+          ),
+      )
+      .child(
+        gpui_kit::component::h_flex().items_center().child(
+          // One theme entry: light shows a moon (switch to dark), dark shows a sun.
+          Button::new("title-theme")
+            .ghost()
+            .small()
+            .icon(Icon::new(if dark { IconName::Sun } else { IconName::Moon }))
+            .tooltip(self.theme_label(cx))
+            .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
+        ),
+      )
+  }
+}
+
+impl AppRoot {
+  /// Icon and colour for a notice level.
+  fn notice_visual(
+    &self,
+    level: NoticeLevel,
+    cx: &mut Context<Self>,
+  ) -> (IconName, gpui_kit::Hsla) {
+    let theme = cx.theme();
+    match level {
+      NoticeLevel::Info => (IconName::Info, theme.info),
+      NoticeLevel::Success => (IconName::CircleCheck, theme.success),
+      NoticeLevel::Warning => (IconName::TriangleAlert, theme.warning),
+      NoticeLevel::Error => (IconName::CircleAlert, theme.danger),
+    }
+  }
+
+  /// One toast at the bottom centre; auto-dismiss is scheduled by the state observer.
+  fn render_toast(&self, notice: &Notice, cx: &mut Context<Self>) -> gpui_kit::Div {
+    let (icon, color) = self.notice_visual(notice.level, cx);
+    let id = notice.id;
+
+    gpui_kit::component::h_flex()
+      .w(px(380.))
+      .px_3()
+      .py_2()
+      .gap_2()
+      .items_center()
+      .rounded(cx.theme().radius_lg)
+      .border_1()
+      .border_color(cx.theme().border)
+      .bg(cx.theme().popover)
+      .shadow_lg()
+      .child(Icon::new(icon).small().text_color(color))
+      .child(
+        div()
+          .flex_1()
+          .min_w_0()
+          .text_sm()
+          .child(notice.message.clone()),
+      )
+      .child(
+        Button::new(SharedString::from(format!("toast-close-{id}")))
+          .ghost()
+          .xsmall()
+          .icon(Icon::new(IconName::X))
+          .on_click(cx.listener(move |this, _, _, cx| {
+            this.toasts.retain(|toast| *toast != id);
+            cx.notify();
+          })),
+      )
+  }
+
+  /// Notification centre panel, anchored above the bell.
+  fn render_notice_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    let theme = cx.theme();
+    let (bg, border, muted, fg, radius) = (
+      theme.popover,
+      theme.border,
+      theme.muted_foreground,
+      theme.foreground,
+      theme.radius_lg,
+    );
+    let notices = self.app.read(cx).notices.clone();
+    let empty = notices.is_empty();
+
+    let mut rows = Vec::new();
+    for notice in notices.iter().take(20) {
+      let (icon, color) = self.notice_visual(notice.level, cx);
+      rows.push(
+        gpui_kit::component::h_flex()
+          .items_start()
+          .gap_2()
+          .px_3()
+          .py_2()
+          .border_b_1()
+          .border_color(border)
+          .child(Icon::new(icon).xsmall().text_color(color).mt(px(2.)))
+          .child(
+            gpui_kit::component::v_flex()
+              .flex_1()
+              .min_w_0()
+              .gap_1()
+              .child(div().text_sm().text_color(fg).child(notice.message.clone()))
+              .child(
+                div()
+                  .text_xs()
+                  .text_color(muted)
+                  .child(relative_time(notice.at)),
+              ),
+          ),
+      );
+    }
+
+    gpui_kit::component::v_flex()
+      .id("notice-panel")
+      .absolute()
+      .right(px(8.))
+      .bottom(px(30.))
+      .w(px(340.))
+      .max_h(px(380.))
+      .overflow_hidden()
+      .rounded(radius)
+      .border_1()
+      .border_color(border)
+      .bg(bg)
+      .shadow_lg()
+      .child(
+        gpui_kit::component::h_flex()
+          .items_center()
+          .justify_between()
+          .h(px(34.))
+          .px_3()
+          .border_b_1()
+          .border_color(border)
+          .child(
+            div()
+              .text_sm()
+              .font_weight(FontWeight::SEMIBOLD)
+              .child("通知"),
+          )
+          .child(
+            gpui_kit::component::h_flex()
+              .items_center()
+              .gap_1()
+              .when(!empty, |this| {
+                this.child(
+                  Button::new("notice-clear")
+                    .ghost()
+                    .xsmall()
+                    .label("清空")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                      this.app.update(cx, |state, cx| {
+                        state.clear_notices();
+                        cx.notify();
+                      });
+                      cx.notify();
+                    })),
+                )
+              })
+              .child(
+                Button::new("notice-close")
+                  .ghost()
+                  .xsmall()
+                  .icon(Icon::new(IconName::X))
+                  .on_click(cx.listener(|this, _, _, cx| {
+                    this.notice_panel_open = false;
+                    cx.notify();
+                  })),
+              ),
+          ),
+      )
+      .when(empty, |this| {
+        this.child(
+          div()
+            .h(px(72.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .text_color(muted)
+            .child("暂无通知"),
+        )
+      })
+      .when(!empty, |this| {
+        this.child(
+          gpui_kit::component::v_flex()
+            .id("notice-list")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .children(rows),
+        )
+      })
+  }
+}
+
+/// Coarse relative time for notification rows ("刚刚" / "3 分钟前").
+fn relative_time(at: Instant) -> String {
+  let seconds = at.elapsed().as_secs();
+  match seconds {
+    0..=30 => "刚刚".into(),
+    31..=59 => "不到 1 分钟前".into(),
+    _ if seconds < 3_600 => format!("{} 分钟前", seconds / 60),
+    _ if seconds < 86_400 => format!("{} 小时前", seconds / 3_600),
+    _ => format!("{} 天前", seconds / 86_400),
   }
 }
 
@@ -978,15 +1296,11 @@ impl AppRoot {
       .unwrap_or(0);
 
     let items = tabs.iter().map(|tab| {
-      // Icon distinguishes table / query, matching the old `tabTypeIcon`.
-      let icon = match tab.kind {
-        TabKind::Query => IconName::SquareTerminal,
-        _ => IconName::Table2,
-      };
-
+      // Labels only: gpui-kit 0.11 renders an icon-only tab whenever `icon` is set, which
+      // silently drops the name ("查询 2" became an unlabeled box). The name carries more
+      // than the table / query glyph, so keep the text.
       let item = Tab::new()
         .label(SharedString::from(tab.display_name.clone()))
-        .icon(Icon::new(icon).xsmall())
         .small();
 
       let id = tab.id.clone();
@@ -1047,6 +1361,7 @@ impl AppRoot {
       .items_center()
       .border_b_1()
       .border_color(border)
+      .bg(cx.theme().tab_bar)
       .px_1()
       .child(
         // `TabBar` sets no width cap itself; give it `flex_1` to consume the space beyond
@@ -1075,13 +1390,13 @@ impl AppRoot {
       //
       // Deliberately **not** using `TabBar::last_empty_space`: it's only rendered when `suffix`
       // or `menu` exists (`has_suffix_or_menu`'s `then` in `tab_bar.rs`), and we set neither, so
-      // a drop target placed there would be silently dropped. A real spacer block outside the
-      // bar gives dragging somewhere to land and leaves visual whitespace at "the end".
+      // a drop target placed there would be silently dropped. A fixed-width tail gives dragging
+      // somewhere to land without stealing half of the row from the tab strip (two `flex_1`
+      // siblings split the width 50/50, which left the bar's background ending mid-window).
       .child(
         div()
           .id("tab-bar-tail")
-          .flex_1()
-          .min_w(px(24.))
+          .w(px(120.))
           .h_full()
           .drag_over::<TabDrag>(|style, _, _, cx| style.bg(cx.theme().drop_target))
           .on_drop(cx.listener(|this, drag: &TabDrag, _, cx| {

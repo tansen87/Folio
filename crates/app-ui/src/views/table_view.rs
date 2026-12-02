@@ -28,7 +28,7 @@ use gpui_kit::{
 };
 
 use crate::components::data_grid::{DataGridDelegate, GridRequest, PinSide};
-use crate::state::AppState;
+use crate::state::{AppState, NoticeLevel};
 use crate::table_data::{QuerySource, TableData, TableViewState};
 
 /// Events broadcast by the table view.
@@ -484,7 +484,6 @@ impl TableView {
     use app_service::{ExportFormat, SEPARATORS};
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::input::TextareaState;
-    use gpui_kit::component::notification::Notification;
     use gpui_kit::component::select::{SearchableVec, Select, SelectState};
     use std::cell::Cell;
 
@@ -625,7 +624,10 @@ impl TableView {
                     let app = app.clone();
                     let file = p.read(cx).value().to_string();
                     if file.trim().is_empty() {
-                      window.push_notification(Notification::error("文件路径不能为空"), cx);
+                      app.update(cx, |state, cx| {
+                        state.push_notice(NoticeLevel::Error, "文件路径不能为空");
+                        cx.notify();
+                      });
                       return;
                     }
                     let sql = match s.read(cx).value().to_string() {
@@ -633,7 +635,10 @@ impl TableView {
                       text => text,
                     };
                     if sql.trim().is_empty() {
-                      window.push_notification(Notification::error("没有可导出的 SQL"), cx);
+                      app.update(cx, |state, cx| {
+                        state.push_notice(NoticeLevel::Error, "没有可导出的 SQL");
+                        cx.notify();
+                      });
                       return;
                     }
                     let format = f.read(cx).selected_value().cloned();
@@ -643,7 +648,10 @@ impl TableView {
                       .map(|value: &String| value.split('\u{1}').next().unwrap_or("").to_string());
 
                     let Some(payload) = payload.clone() else {
-                      window.push_notification(Notification::error("没有可用的数据源"), cx);
+                      app.update(cx, |state, cx| {
+                        state.push_notice(NoticeLevel::Error, "没有可用的数据源");
+                        cx.notify();
+                      });
                       return;
                     };
 
@@ -669,7 +677,11 @@ impl TableView {
                           format!("已导出 {}({} ms)", summary.path, summary.elapsed_ms),
                           cx,
                         ),
-                        Err(err) => state.set_status(format!("导出失败: {err}"), cx),
+                        Err(err) => {
+                          state.set_status(format!("导出失败: {err}"), cx);
+                          state.push_notice(NoticeLevel::Error, format!("导出失败: {err}"));
+                          cx.notify();
+                        }
                       });
                     })
                     .detach();

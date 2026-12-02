@@ -255,6 +255,10 @@ pub fn install(cx: &mut App) {
     theme.colors = light;
     theme.radius = px(RADIUS);
     theme.radius_lg = px(RADIUS + 3.);
+    // Components read the color *tokens* (tab bar, buttons), which are derived from
+    // `colors` when the theme is built. Mutating `colors` alone leaves them holding the
+    // built-in palette, so the tab bar keeps its default grey.
+    theme.tokens = gpui_kit::component::theme::ThemeTokens::from(&theme.colors);
   });
 
   // The dark palette must go into `dark_theme` to take effect: `Theme::change(Dark)` reloads
@@ -331,15 +335,23 @@ fn colors_to_config(
   cfg
 }
 
-/// `Hsla` -> CSS `hsl(h s% l% / a)` string, for `ThemeConfig`.
+/// `Hsla` -> `#RRGGBB` / `#RRGGBBAA`, for `ThemeConfig`.
+///
+/// `try_parse_color` only accepts hex and named colours; `hsl(...)` strings are rejected and
+/// the field silently falls back to the default theme, so the dark palette must be hex here.
 fn css(color: Hsla) -> gpui_kit::SharedString {
-  let h = color.h * 360.;
-  let s = color.s * 100.;
-  let l = color.l * 100.;
-  if (color.a - 1.).abs() < f32::EPSILON {
-    format!("hsl({h:.2} {s:.2}% {l:.2}%)").into()
+  let rgba = color.to_rgb();
+  let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+  let (r, g, b, a) = (
+    channel(rgba.r),
+    channel(rgba.g),
+    channel(rgba.b),
+    channel(rgba.a),
+  );
+  if a == 255 {
+    format!("#{r:02X}{g:02X}{b:02X}").into()
   } else {
-    format!("hsl({h:.2} {s:.2}% {l:.2}% / {:.3})", color.a).into()
+    format!("#{r:02X}{g:02X}{b:02X}{a:02X}").into()
   }
 }
 
@@ -359,6 +371,21 @@ pub fn apply(
     ThemePreference::Dark => Theme::change(ThemeMode::Dark, window, cx),
     ThemePreference::System => Theme::sync_system_appearance(window, cx),
   }
+
+  // `Theme::change` loads the mode's `ThemeConfig`, which only carries the fields we put in
+  // `colors_to_config`. Re-apply the typed palette afterwards so every token (tab bar, table,
+  // buttons, scrollbars) comes from `light_colors()` / `dark_colors()`, not from Kit defaults.
+  let palette = if is_dark(cx) {
+    dark_colors()
+  } else {
+    light_colors()
+  };
+  Theme::update(cx, |theme| {
+    theme.colors = palette;
+    theme.radius = px(RADIUS);
+    theme.radius_lg = px(RADIUS + 3.);
+    theme.tokens = gpui_kit::component::theme::ThemeTokens::from(&theme.colors);
+  });
 }
 
 /// Whether the current theme is dark; used to pick colours for hand-drawn elements (e.g. null cells).
@@ -403,8 +430,11 @@ mod tests {
 
   #[test]
   fn css_roundtrip_is_parseable() {
+    // `ThemeConfig` goes through `try_parse_color`, which only accepts hex / named colours;
+    // an `hsl(...)` string would be rejected and the field would fall back to Kit's default.
     let value = css(hsl(216., 5., 18.));
-    assert!(value.starts_with("hsl("));
-    assert!(value.contains('%'));
+    assert!(value.starts_with('#'));
+    assert!(value.len() == 7 || value.len() == 9);
+    assert!(gpui_kit::component::theme::try_parse_color(&value).is_ok());
   }
 }

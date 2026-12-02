@@ -39,7 +39,7 @@ use gpui_kit::{
 };
 
 use crate::components::sql_editor::SqlEditor;
-use crate::state::{AppState, QueryResultTab};
+use crate::state::{AppState, NoticeLevel, QueryResultTab};
 use crate::table_data::TableViewState;
 use crate::views::table_view::{TableView, TableViewEvent};
 
@@ -130,8 +130,7 @@ impl QueryView {
       return;
     }
     let Some(sql) = self.editor.read(cx).executable_sql(cx) else {
-      self.error = Some("没有可执行的 SQL".into());
-      cx.notify();
+      self.report_error("没有可执行的 SQL", cx);
       return;
     };
 
@@ -148,8 +147,7 @@ impl QueryView {
     // Here we only check the source is still in `db_list`: the result view performs the query
     // and resolves the same payload from `db_id` itself.
     if payload.is_none() {
-      self.error = Some("没有可用的数据源".into());
-      cx.notify();
+      self.report_error("没有可用的数据源", cx);
       return;
     }
 
@@ -172,8 +170,7 @@ impl QueryView {
       })
     };
     let Some(result_id) = target_result else {
-      self.error = Some("无法创建结果标签".into());
-      cx.notify();
+      self.report_error("无法创建结果标签", cx);
       return;
     };
 
@@ -195,8 +192,12 @@ impl QueryView {
         |this: &mut Self, _, event: &TableViewEvent, cx| match event {
           TableViewEvent::Loaded { error, .. } => {
             this.running = false;
-            this.error = error.clone();
-            cx.notify();
+            if let Some(error) = error.clone() {
+              this.report_error(error, cx);
+            } else {
+              this.error = None;
+              cx.notify();
+            }
           }
         },
       )
@@ -210,6 +211,18 @@ impl QueryView {
       return;
     };
     view.update(cx, |view, cx| view.set_query(&sql, self.has_limit, cx));
+  }
+
+  /// Show the error under the grid and record it in the notification centre.
+  fn report_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+    let message = message.into();
+    self.error = Some(message.clone());
+    let app = self.app.clone();
+    app.update(cx, |state, cx| {
+      state.push_notice(NoticeLevel::Error, message);
+      cx.notify();
+    });
+    cx.notify();
   }
 
   /// Format the editor content (the old toolbar "Format", via `sqlformat`).

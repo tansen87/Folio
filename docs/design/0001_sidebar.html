@@ -119,7 +119,7 @@
     min-width:52px;flex:none;letter-spacing:.01em}
   .node.lv3:hover .type{color:var(--ink-2)}
 
-  /* 内容区打开的那张表: 白色卡片；与「当前数据源」的铜色刻度区分开 */
+  /* 内容区打开的那张表: 白色卡片;与「当前数据源」的铜色刻度区分开 */
   .node.is-selected{background:var(--raised);border-color:#DFD6C4;
     box-shadow:0 1px 2px rgba(35,29,18,.05)}
   .node.is-selected .label{font-weight:600;color:var(--ink)}
@@ -348,14 +348,14 @@
       <thead><tr><th>问题</th><th>处理</th><th>类型</th></tr></thead>
       <tbody>
         <tr><td>数据源列表和树是两块, 同一个库出现两遍(列表一行 + 树根一行), 各占一份高度</td><td>合并成一棵树: 数据源就是根节点, 去掉重复的一层</td><td>结构</td></tr>
-        <tr><td>搜索只作用于当前库的表和列, 想找另一个文件里的表得先切换过去</td><td>搜索跨所有数据源；命中表时保留其所属文件, 命中文件名时整根保留</td><td>行为</td></tr>
+        <tr><td>搜索只作用于当前库的表和列, 想找另一个文件里的表得先切换过去</td><td>搜索跨所有数据源;命中表时保留其所属文件, 命中文件名时整根保留</td><td>行为</td></tr>
         <tr><td>每行都常驻 × 按钮, 视觉噪音盖过文件名</td><td>× 只在悬停或当前数据源的根行上出现</td><td>细节</td></tr>
-        <tr><td>「数据源 · 3」用圆点连接, 像注释；右侧一个裸加号</td><td>计数移到列表头("3 个数据源" / 搜索时"2 个匹配"), 加号是 24px 按钮</td><td>文案</td></tr>
+        <tr><td>「数据源 · 3」用圆点连接, 像注释;右侧一个裸加号</td><td>计数移到列表头("3 个数据源" / 搜索时"2 个匹配"), 加号是 24px 按钮</td><td>文案</td></tr>
         <tr><td>搜索与「展开 折叠」各占一整行, 吃掉 60px</td><td>搜索独占一行, 展开/折叠降到 26px 列表头的右侧</td><td>布局</td></tr>
         <tr><td>列前的星号无语义, 12 行星号抢注意力</td><td>去掉星号, 用 12px 缩进与层级图标表达深浅</td><td>图标</td></tr>
         <tr><td>VARCHAR 与列名同样黑度, 右边缘对不齐</td><td>类型固定 52px 宽、右对齐、降一档颜色</td><td>排版</td></tr>
-        <tr><td>选中项是整行灰, 和数据库根节点选中分不清</td><td>表选中＝白卡；当前数据源＝铜色刻度, 两种信号不再抢同一个位置</td><td>颜色</td></tr>
-        <tr><td>行高、内边距随手写(26/30 混用), 右边缘三条线</td><td>根 32、schema/表 28、列 24；右内边距统一 8</td><td>间距</td></tr>
+        <tr><td>选中项是整行灰, 和数据库根节点选中分不清</td><td>表选中＝白卡;当前数据源＝铜色刻度, 两种信号不再抢同一个位置</td><td>颜色</td></tr>
+        <tr><td>行高、内边距随手写(26/30 混用), 右边缘三条线</td><td>根 32、schema/表 28、列 24;右内边距统一 8</td><td>间距</td></tr>
       </tbody>
     </table>
   </div>
@@ -419,7 +419,7 @@
           </li>
         </ul>
       </div>
-      <p class="caption">搜索命中: 列表头变成匹配数, 命中处浅铜底；文件根保留, 其他文件自动收起</p>
+      <p class="caption">搜索命中: 列表头变成匹配数, 命中处浅铜底;文件根保留, 其他文件自动收起</p>
     </div>
 
     <div class="state-card">
@@ -499,7 +499,7 @@
         <div class="sw"><i style="background:#211F1A"></i><b>ink</b>211F1A</div>
         <div class="sw"><i style="background:#9A6B2F"></i><b>brass</b>9A6B2F</div>
       </div>
-      <p class="caption" style="margin-top:10px">铜色只出现在当前数据源的刻度与焦点环；表选中用白卡(#FFF + #DFD6C4 边框), 不再用灰底</p>
+      <p class="caption" style="margin-top:10px">铜色只出现在当前数据源的刻度与焦点环;表选中用白卡(#FFF + #DFD6C4 边框), 不再用灰底</p>
     </div>
     <div class="spec">
       <h3>字体与图标</h3>
@@ -517,7 +517,7 @@
   <footer>
     静态原型, 尺寸与色值可直接映射到 GPUI.注意这次是<b>结构改动</b>: 侧栏树要从「单库」变成「多源合并树」
     (<code>Vec&lt;(db_id, Arc&lt;DbTree&gt;)&gt;</code>, 根节点带自己的 <code>db_id</code>), 搜索过滤要同时匹配根名与子树.
-    当前 <code>DbTreeView</code> 只持有一个 <code>db_id</code> 和一棵 <code>DbTree</code>, 需要加一层多源模型；
+    当前 <code>DbTreeView</code> 只持有一个 <code>db_id</code> 和一棵 <code>DbTree</code>, 需要加一层多源模型;
     <code>state.rs</code> 里每个数据源已经缓存了 <code>Arc&lt;DbTree&gt;</code>, 可以直接拼.
   </footer>
 </main>

@@ -2040,6 +2040,7 @@ dependencies = [
  "env_logger",
  "gpui-kit",
  "log",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

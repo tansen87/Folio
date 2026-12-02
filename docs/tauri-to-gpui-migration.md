@@ -206,7 +206,7 @@ pub trait Connection: Sync + Send {
 ### 3.2 代价与风险(决策前必读)
 
 1. **UI 代码 100% 重写**: 15,215 行前端无法复用, 只能「看行为重写」, 不能「翻译代码」.
-2. **`gpui-kit` 处于 1.0 之前**: 本项目基线为 `0.11.0`(2026-11-23 发布).截至编写时该系列 16 个版本中有 6 个 breaking, `gpui-component` 34 个版本中有 10 个 breaking；0.6 → 0.7 曾更改窗口入口 API(`cx.open_window` → `gpui_kit::open_window` + 强约束 `Root`).**必须用 `=0.11.0` 精确锁定并在 `Cargo.lock` 中固化.**
+2. **`gpui-kit` 处于 1.0 之前**: 本项目基线为 `0.11.0`(2026-11-23 发布).截至编写时该系列 16 个版本中有 6 个 breaking, `gpui-component` 34 个版本中有 10 个 breaking;0.6 → 0.7 曾更改窗口入口 API(`cx.open_window` → `gpui_kit::open_window` + 强约束 `Root`).**必须用 `=0.11.0` 精确锁定并在 `Cargo.lock` 中固化.**
 3. **打包链路需自建**: Tauri 内置的 MSI/NSIS/DMG/AppImage 打包与签名、更新清单生成全部失效, 需改用 `cargo-bundle` / `cargo-wix` / 平台脚本自行实现.
 4. **编辑器能力需自建**: Monaco 的补全、悬停、诊断在 Kit 中为 `InputState::CodeEditor` + tree-sitter 高亮, **补全 provider 与 LSP 客户端需自行实现**(`src/languages/duckdb/duckdb.ts` 1,048 行 + `src/sql/duckdb/duckdb.ts` 1,007 行的补全数据需移植为 Rust 数据).
 5. **中文输入法(IME)风险为最高优先级**: GPUI 的 IME 支持在各平台成熟度不一, SQL 编辑器与搜索框是必经路径, **必须在 P0 阶段做最小验证, 验证不通过则整体重新评估**.
@@ -278,7 +278,7 @@ duckling2/
 │   │       ├── theme.rs          # 替代 globals.css 变量
 │   │       ├── actions.rs        # 全局 action 定义
 │   │       ├── keymap.rs
-│   │       ├── app.rs            # 根视图: ASide + Sidebar + Main + StatusBar
+│   │       ├── app.rs            # 根视图: TitleBar + Sidebar + Main + StatusBar
 │   │       ├── views/
 │   │       │   ├── database_tree.rs
 │   │       │   ├── table_view.rs
@@ -352,7 +352,7 @@ app-ui = { path = "../app-ui" }
 | 升级验证 | `cargo fmt` + `cargo clippy` + UI 快照测试(`test-support`)+ 手工冒烟 |
 | 上游跟踪 | 关注 [gpui-kit releases](https://github.com/longbridge/gpui-kit/releases), 其 `breaking` 标记需逐条比对 |
 
-**为什么必须锁死**: `gpui-kit` 自 2026-09-03 首发至 0.11.0 共 16 个版本, 其中 **6 个标记为 breaking**；`gpui-component` 34 个版本中 **10 个 breaking**.0.6 → 0.7 就曾把窗口入口从 `cx.open_window(...)` + 手动包 `Root` 改为 `gpui_kit::open_window(...)` 并强制挂载 Base `Root`.这类改动会直接打断编译, 必须由升级 PR 统一处理.
+**为什么必须锁死**: `gpui-kit` 自 2026-09-03 首发至 0.11.0 共 16 个版本, 其中 **6 个标记为 breaking**;`gpui-component` 34 个版本中 **10 个 breaking**.0.6 → 0.7 就曾把窗口入口从 `cx.open_window(...)` + 手动包 `Root` 改为 `gpui_kit::open_window(...)` 并强制挂载 Base `Root`.这类改动会直接打断编译, 必须由升级 PR 统一处理.
 
 #### 4.3.3 版本演进参考
 
@@ -390,7 +390,7 @@ gpui-kit = { version = "=0.11.0", features = [
 | `tauri::Builder::default()` | `gpui_kit::application().with_assets(assets::Assets).run(...)` | 必须先调用 `gpui_kit::init(cx)` 再开窗 |
 | `app.manage(State)` | `cx.new(...)` 创建 `Entity<T>`, 存入根视图字段或 `Global` | 无全局 DI 容器, 靠 `Entity` 句柄传递 |
 | `WindowBuilder`(`tauri.conf.json` 窗口配置) | `WindowOptions { title, window_bounds, .. }` | 默认尺寸 1000×800 需显式设置 |
-| `MenuBuilder` / `SubmenuBuilder` | `gpui-component::menu` + `AppMenuBar`, 或 `native_menu` | 自定义菜单用 `menu` 模块；系统菜单用 `native_menu` |
+| `MenuBuilder` / `SubmenuBuilder` | `gpui-component::menu` + `AppMenuBar`, 或 `native_menu` | 自定义菜单用 `menu` 模块;系统菜单用 `native_menu` |
 | `CheckMenuItem` | 菜单项携带 `checked` 状态, 操作后 `cx.notify()` | 状态驱动, 非控件自持 |
 | `app.on_menu_event` | `action` 体系 + `KeyBinding` | 从「事件 id 字符串匹配」改为「强类型 `Action`」 |
 | `tauri_plugin_clipboard_manager` | `cx.write_to_clipboard(ClipboardItem::new_string(...))` | GPUI 内建, 无需插件 |
@@ -657,7 +657,7 @@ div().child(DataTable::new(&state))
 | `TextareaState` | `InputBaseState<TextareaMode>` | 多行纯文本(CSV 参数、AI 提问) | `input::Textarea` |
 | `EditorState` | `InputBaseState<EditorMode>` | 代码编辑(SQL 编辑器) | `input::Editor` |
 
-`SingleLineEditor.tsx`(159 行)→ `InputState`；SQL 编辑器 → `EditorState`, 配合 `tree-sitter-sql`.
+`SingleLineEditor.tsx`(159 行)→ `InputState`;SQL 编辑器 → `EditorState`, 配合 `tree-sitter-sql`.
 
 **悬停提示(已移除)**
 
@@ -674,12 +674,12 @@ P2 曾按本文档实现过 `HoverProvider`(列类型、表列清单、函数、
 这里存在一个很容易判断错的地方, 值得写清楚: 
 
 - `gpui-base` 在 `Input` 上下文里把 `ctrl-enter`(macOS 为 `cmd-enter`)
-  绑定成 `Enter { secondary: true }`；
+  绑定成 `Enter { secondary: true }`;
 - `app_ui::init` 又把同一个键绑成 `RunQuery`(视图根元素上的 `on_action`).
 
 直觉会认为「更具体的 `Input` 绑定会覆盖根元素的动作」, 但 **不是**.
 `keymap::resolve_bindings_for_input` 会把**所有**匹配的绑定按上下文深度
-降序返回；`RunQuery` 没有上下文谓词, `binding_enabled` 直接返回
+降序返回;`RunQuery` 没有上下文谓词, `binding_enabled` 直接返回
 `contexts.len()`(最深), 因此它排在 `Enter` 前面.`window.rs` 逐条派发, 
 `RunQuery` 执行完即消费按键, 编辑器连 `InputEvent::PressEnter` 都发不出来.
 
@@ -704,7 +704,7 @@ P2 曾按本文档实现过 `HoverProvider`(列类型、表列清单、函数、
 
 ### 5.7 主题与样式
 
-**现状**: `src/app/globals.css`(213 行)以 CSS 变量定义设计令牌, Tailwind v4 `@theme` 映射为工具类；`src/styles.css`(94 行)补充滚动条与细节.
+**现状**: `src/app/globals.css`(213 行)以 CSS 变量定义设计令牌, Tailwind v4 `@theme` 映射为工具类;`src/styles.css`(94 行)补充滚动条与细节.
 
 **目标**: Kit 的 `Theme` + `ThemeColor`.映射关系: 
 
@@ -745,8 +745,8 @@ Theme::global_mut(cx).colors = ThemeColor {
 | Linux | `.deb` / `.AppImage` | `cargo-deb` / `appimagetool` |
 | 代码签名 | Tauri 内置 | 平台工具链(`signtool` / `codesign` / `notarytool`) |
 | 自动更新 | `tauri-plugin-updater` + `latest.json` + minisign | `gpui-updater-pre`, 或自建: HTTP 拉清单 → 校验签名 → 替换二进制 → 重启 |
-| 文件关联 | `bundle.fileAssociations` 自动注入 | Windows: 安装器写 `HKCU\Software\Classes\.duckdb`；macOS: `Info.plist` 的 `CFBundleDocumentTypes` |
-| 图标 | `src-tauri/icons/*` | `build.rs` 用 `winres` 生成 `.rc`；macOS 用 `iconutil` |
+| 文件关联 | `bundle.fileAssociations` 自动注入 | Windows: 安装器写 `HKCU\Software\Classes\.duckdb`;macOS: `Info.plist` 的 `CFBundleDocumentTypes` |
+| 图标 | `src-tauri/icons/*` | `build.rs` 用 `winres` 生成 `.rc`;macOS 用 `iconutil` |
 | 环境依赖 | 需 WebView2 | 无(DuckDB 需 VC++ 运行时, 与现状一致) |
 
 **注意**: 现有 `build.rs` 中 `cargo:rustc-link-search=./libduckdb`(非 bundled 构建)需一并迁移到新 crate 的 `build.rs`.
@@ -755,7 +755,7 @@ Theme::global_mut(cx).colors = ThemeColor {
 
 ## 6. 分阶段实施计划
 
-> 工时为人日粗估, 含自测, 不含评审与返工；1 人全职投入为基准.
+> 工时为人日粗估, 含自测, 不含评审与返工;1 人全职投入为基准.
 
 ### P0: 可行性验证(Spike)- 3 人日
 
@@ -778,11 +778,11 @@ Theme::global_mut(cx).colors = ThemeColor {
 | P1-2 `app-service::settings`: JSON 文件持久化 | `stores/indexdb.ts` + `setting.ts` | 2 |
 | P1-3 根视图布局: ASide + Sidebar + Content + StatusBar | `Home.tsx`、`Layout.tsx` | 3 |
 | P1-4 数据库树(含搜索、展开/折叠、右键菜单) | `TreeView.tsx`、`sidebar/index.tsx` | 5 |
-| P1-5 数据表格(`DataTable` + `TableDelegate`: 虚拟滚动、pin、排序、格式化、右键复制；**不含转置/交叉表**) | `CanvasTable.tsx` | 7 |
+| P1-5 数据表格(`DataTable` + `TableDelegate`: 虚拟滚动、pin、排序、格式化、右键复制;**不含转置/交叉表**) | `CanvasTable.tsx` | 7 |
 | P1-6 表格视图(分页、工具栏、单元格值查看器) | `TableView.tsx`、`DataViewToolbar.tsx`、`ValueViewer.tsx` | 3 |
 | P1-7 主题(明/暗 + 跟随系统) | `globals.css`、`theme-provider.tsx` | 2 |
 
-**验收**: AC-1、AC-6 通过；能用 GPUI 版打开 `.duckdb` 与文件夹并浏览数据.
+**验收**: AC-1、AC-6 通过;能用 GPUI 版打开 `.duckdb` 与文件夹并浏览数据.
 
 ### P2: SQL 编辑与写入 - 22 人日
 
@@ -824,8 +824,8 @@ cargo test --workspace                                  # 119 passed
 
 | 文件 | 覆盖 |
 | --- | --- |
-| `integration_duckdb.rs` | 结构树 / 查询 / 分页 / 排序过滤(P1 既有)；**新增** CSV 导出(自定义分隔符、分页包装剥离)、Parquet(读回行数与列数)、XLSX(OOXML zip 容器)、CSV 分块导入(25 行切 3 块后行数不丢不重)、不切块导入、`all_varchar` 强制文本类型 |
-| `probe_export.rs` | 失败路径: 无扩展名/未知格式/多字符分隔符必须报错且不留半个产物；空分隔符回落默认值而不是 panic；CSV 路径不存在、空表名、多字符引号在启动后台任务前同步报错 |
+| `integration_duckdb.rs` | 结构树 / 查询 / 分页 / 排序过滤(P1 既有);**新增** CSV 导出(自定义分隔符、分页包装剥离)、Parquet(读回行数与列数)、XLSX(OOXML zip 容器)、CSV 分块导入(25 行切 3 块后行数不丢不重)、不切块导入、`all_varchar` 强制文本类型 |
+| `probe_export.rs` | 失败路径: 无扩展名/未知格式/多字符分隔符必须报错且不留半个产物;空分隔符回落默认值而不是 panic;CSV 路径不存在、空表名、多字符引号在启动后台任务前同步报错 |
 
 > `probe_export.rs` 的文件名沿用 P2 期间的临时探针名.它现在是一组正式的
 > 失败路径回归测试, `Cargo.toml` 未为其单独声明 `[[test]]`, 因此可执行
@@ -1142,17 +1142,17 @@ UI 层按变体渲染不同提示, 替代现有 `code: 401` + `message` 的字�
 
 | ID | 风险 | 概率 | 影响 | 应对 |
 | --- | --- | --- | --- | --- |
-| R1 | 中文输入法在 GPUI 下不可用或候选框错位 | 中 | 致命 | P0-3 先验证；不通过则暂停 |
-| R2 | `gpui-kit` 次版本升级破坏 API | 高 | 中 | 锁定 `=0.11.0`；升级走独立 PR + 快照测试(0.11 自身即为 6 个 breaking 版本之一) |
+| R1 | 中文输入法在 GPUI 下不可用或候选框错位 | 中 | 致命 | P0-3 先验证;不通过则暂停 |
+| R2 | `gpui-kit` 次版本升级破坏 API | 高 | 中 | 锁定 `=0.11.0`;升级走独立 PR + 快照测试(0.11 自身即为 6 个 breaking 版本之一) |
 | ~~R3~~ | ~~表格转置/交叉表能力回退~~ | - | - | **已关闭**: 两项功能由产品决定删除, 不存在回退问题(§5.5) |
 | R4 | 打包/签名/更新链路工期超预期 | 中 | 中 | P5 前先做一次 Windows 打包预演 |
 | R5 | SQL 补全需从 2,154 行 TS 移植 | 高 | 中 | 先做关键字+函数级补全, 表名补全放 P3 |
-| R6 | 团队 GPUI 熟练度不足 | 中 | 中 | P0 阶段做内部技术分享；`Entity`/`Context` 模型重点讲 |
+| R6 | 团队 GPUI 熟练度不足 | 中 | 中 | P0 阶段做内部技术分享;`Entity`/`Context` 模型重点讲 |
 | R7 | Linux 字体与渲染差异 | 低 | 低 | 明确 Linux 为二级支持平台 |
 | R8 | 编译时间与二进制体积增加 | 中 | 低 | `profile.release` 已设 `lto`/`opt-level="s"`, 沿用 |
 | R9 | 双轨期同步成本 | 中 | 中 | Tauri 版进入维护模式, 只修 bug 不加功能 |
-| R10 | 中文输入法候选框不跟随光标 | 中 | 致命 | P0-3 待人工验证；不通过则按 D1 暂停 |
-| R11 | 本机帧调度退化导致性能无法判定 | 高 | 中 | 本机 `DwmGetCompositionTimingInfo` 失败(虚拟显示适配器)；需在干净物理机/macOS 复测 AC-2 |
+| R10 | 中文输入法候选框不跟随光标 | 中 | 致命 | P0-3 待人工验证;不通过则按 D1 暂停 |
+| R11 | 本机帧调度退化导致性能无法判定 | 高 | 中 | 本机 `DwmGetCompositionTimingInfo` 失败(虚拟显示适配器);需在干净物理机/macOS 复测 AC-2 |
 
 ---
 
@@ -1178,15 +1178,16 @@ UI 层按变体渲染不同提示, 替代现有 `code: 401` + `message` 的字�
 - [ ] 表格: 滚动、pin 列、排序、列宽、右键复制、类型格式化
 - [ ] 转置/交叉表入口已移除: 工具栏无对应按钮, 表格右键菜单无相关项
 - [ ] 分页: 翻页、每页条数切换、总数正确
-- [ ] SQL 编辑: 高亮、补全、格式化、执行、错误提示(P2 已接线；悬停提示已移除；待手工验收)
+- [ ] SQL 编辑: 高亮、补全、格式化、执行、错误提示(P2 已接线;悬停提示已移除;待手工验收)
 - [ ] SQL 执行快捷键 `Ctrl-Enter`(P2 已接线, 待手工验收)
-- [ ] 导出: CSV(自定义分隔符)/ Parquet / XLSX(产物正确性有集成测试；与 Tauri 版的逐字节比对待人工)
+- [ ] 导出: CSV(自定义分隔符)/ Parquet / XLSX(产物正确性有集成测试;与 Tauri 版的逐字节比对待人工)
 - [ ] CSV 加载: 分块导入、引号配置(分块后行数有集成测试)
 - [ ] 多标签页: 新建、关闭、切换、拖拽重排(拖拽交互待手工验收)
 - [ ] AI 助手: 配置、对话、流式输出、复制代码
 - [ ] 设置: AI、字体、精度、CSV 参数, 重启后保持
 - [ ] 主题: 明/暗切换、跟随系统
-- [ ] 通知: 历史列表、清空
+- [ ] 窗口: 自绘标题栏(P3 壳层, 见 `docs/design/0002_titlebar.html`)的拖拽、双击最大化、最小化/最大化/关闭正常, 四边无系统焦点蓝边且可拖边缩放
+- [ ] 通知: 打开 / 查询 / 导入 / 导出的错误进入底部 toast, 5 秒后收进状态栏铃铛;面板可清空
 - [ ] 双击文件启动并加载
 
 ### 11.2 非功能
@@ -1200,10 +1201,10 @@ UI 层按变体渲染不同提示, 替代现有 `code: 401` + `message` 的字�
 
 ### 11.3 工程
 
-- [x] `cargo clippy --workspace --all-targets -- -D warnings` 通过(P2 收尾时执行；此前在 `connector` 上有 11 处历史告警)
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` 通过(P2 收尾时执行;此前在 `connector` 上有 11 处历史告警)
 - [x] `cargo fmt --check` 通过(沿用根目录 `rustfmt.toml`: 2 空格缩进、100 列)
 - [x] `app-service` 有单元测试(不依赖 `gpui`): 50 条 lib 测试 + 24 条集成测试
-- [x] 关键视图有 Kit 的无头窗口测试(已引入 `test-support`；`crates/app-ui/tests/ctrl_enter.rs` 验证键位派发顺序)
+- [x] 关键视图有 Kit 的无头窗口测试(已引入 `test-support`;`crates/app-ui/tests/ctrl_enter.rs` 验证键位派发顺序)
 - [ ] CI 覆盖三平台构建(尚未配置)
 
 > **已验证的部分**: `app-ui` 有 45 条不依赖窗口的单元测试(状态机、

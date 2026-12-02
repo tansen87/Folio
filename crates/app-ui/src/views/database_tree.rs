@@ -284,7 +284,6 @@ impl DbTreeView {
   fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
     let field = theme.sidebar_accent;
-    let sink = self.sink.clone();
 
     gpui_kit::component::h_flex()
       .flex_none()
@@ -315,16 +314,6 @@ impl DbTreeView {
               .h(px(28.))
               .flex_1(),
           ),
-      )
-      .child(
-        Button::new("tree-open-file")
-          .ghost()
-          .xsmall()
-          .icon(Icon::new(IconName::Plus))
-          .tooltip("打开文件(Ctrl-O)")
-          .on_click(cx.listener(move |_, _, window, cx| {
-            emit(&sink, TreeRequest::OpenFile, window, cx);
-          })),
       )
   }
 

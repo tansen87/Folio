@@ -14,3 +14,13 @@ anyhow = { workspace = true }
 arrow = { workspace = true }
 app-service = { path = "../app-service" }
 app-ui = { path = "../app-ui" }
+
+# Windows only: strip the DWM accent border that Windows draws around the focused window,
+# which otherwise shows as a 1px blue line on the left / right / bottom of the custom shell.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }

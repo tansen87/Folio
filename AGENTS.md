@@ -3,14 +3,14 @@
 面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间: 2026-12-02 · 基线提交 `d206a88`(P2 收尾)+ 未提交的「会话恢复」「移除 SQL 悬停提示」改动 ·
+> 校准时间: 2026-12-02 · 基线提交 `d206a88`(P2 收尾)+ 未提交的「会话恢复」「移除 SQL 悬停提示」「标题栏 v3.1」改动 ·
 > `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`cargo test --workspace` 均已本地跑通
 > (`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这两行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
 
-DUCKLING 是一个**轻量本地数据浏览器**: 快速查看 DuckDB / parquet / csv / xlsx, 不做完整的数据库管理工具.
+Folio(界面显示名;工程与 crate 名仍是 `duckling`)是一个**轻量本地数据浏览器**: 快速查看 DuckDB / parquet / csv / xlsx, 不做完整的数据库管理工具.
 Rust + [GPUI](https://github.com/zed-industries/zed)(经 `gpui-kit` 封装)渲染, **没有任何 Web 前端**.
 
 当前处于 **Tauri → GPUI 迁移**的中段: P0(可行性)、P1(只读浏览)、P2(SQL 编辑 + 写入)已完成, 
@@ -39,9 +39,9 @@ README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代�
 
 `app-ui` 内部: `state.rs` 是状态中心(`AppState` / `DbList` / `TabManager`), `table_data.rs` 管
 `RecordBatch` 与分页簿记, `tree_data.rs` 是树的数据模型(可无窗口单测), 
-`components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件；
-`app.rs` 里侧栏 = 数据源列表(`render_source_list`)+ 结构树, 切换逻辑在
-`activate_source` / `close_source` / `show_tree_for`.
+`components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件;
+`app.rs` 里标题栏 = `render_title_bar`(打开 / 新建 / 导入 / 主题), 侧栏 = `DbTreeView` 的多源合并树, 
+切换逻辑在 `activate_source` / `close_source` / `open_node`.
 
 ## 3. 硬约束(违反即返工)
 
@@ -81,7 +81,7 @@ cx.spawn(async move |this, cx| {
 **3.3 不要让 panic 逃逸**
 
 在 `background_executor` 上 panic 表现为"任务静默消失", UI 只会一直转圈, 且没有堆栈到用户.
-新增代码不写 `unwrap()` / `expect()`(除测试), 错误用 `?` 或 `Result` 传播；
+新增代码不写 `unwrap()` / `expect()`(除测试), 错误用 `?` 或 `Result` 传播;
 历史提交 `fix: 替换所有可能panic的unwrap()调用` 就是为此.
 
 **3.4 外部输入先校验再进服务层**
@@ -100,7 +100,7 @@ cx.spawn(async move |this, cx| {
 
 - 2 空格缩进、100 列、Unix 换行(根 `rustfmt.toml`), `cargo fmt` 直接生效.
 - edition 2024, 代码里大量使用 let-chains(`if let Some(x) = a && let Some(y) = b`), 这是允许的.
-- **代码注释一律英文**(精简、保留 `§x.y` 引用和关键约束, 不加废话)；**字符串字面量
+- **代码注释一律英文**(精简、保留 `§x.y` 引用和关键约束, 不加废话);**字符串字面量
   仍用中文**--UI 文案、错误提示、断言消息不要翻译.模块顶部写 `//!` 说明"为什么这么设计", 
   并标注对应迁移文档章节(`§8.1.1` 这种引用随处可见, 请延续).
 
@@ -111,7 +111,7 @@ cx.spawn(async move |this, cx| {
 直接放进 `h_flex()`, 它只会有内容高度--`DataTable` 于是只画出表头, 数据行一行都不显示, 
 而工具栏、表头、行数统计全都正常, 看上去像「查询没返回数据」.
 
-规则: 需要横排又要撑满, 用 `div().flex().flex_row()`；若坚持用 `h_flex()`, 
+规则: 需要横排又要撑满, 用 `div().flex().flex_row()`;若坚持用 `h_flex()`, 
 子元素必须自带 `h_full()`(`AppRoot` 的主内容区就是这么写的).
 
 `tests/query_grid_render.rs` 在无头窗口里真的画一帧, 断言 `table-inner` 远高于表头带, 
@@ -155,16 +155,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 ## 5. 架构不变量
 
 - **状态只有一份**: `AppState` 是唯一 `Entity`, 各视图持句柄而非复制数据.改状态必须同时 `cx.notify()`.
-- **标签的唯一事实来源是 `TabManager`**: 顺序、激活项、查询文本都在 `tabs: Vec<Tab>` 里；
+- **标签的唯一事实来源是 `TabManager`**: 顺序、激活项、查询文本都在 `tabs: Vec<Tab>` 里;
   `AppRoot` 只维护 `tab_id → Entity` 的映射, 视图随标签关闭一起丢弃, 不需要额外清理路径.
-- **连接按 `DialectPayload::key()`(方言|路径|cwd)缓存**在 `DbService`, 缓存的**是连接对象而非句柄**；
+- **连接按 `DialectPayload::key()`(方言|路径|cwd)缓存**在 `DbService`, 缓存的**是连接对象而非句柄**;
   `:memory:` 因此同一 key 共享同一份内存库(这是行为修正, 文档 §8.1 要求与产品确认语义).
   关闭数据源本应调 `evict()`, 但 UI 侧目前**没有"关闭数据源"入口**(`db_list.remove` / `evict` 都没被调用).
   接线时要同时清 `DbService` 连接缓存与 `AppState.cache`.
 - **数据流**: UI → `DbService` 方法 → `Connection` trait → `RawArrowData` → `QueryResult`
   (`batch + total + sql + elapsed_ms`).`ArrowResponse` 已删除, 不要复活.
 - **渲染零拷贝**: `RecordBatch` 的列直接 `downcast_ref::<StringArray>()` 读, 禁止先转
-  `Vec<Vec<String>>`；单元格格式化(Decimal 补零、时间、浮点精度)只对可见行调用.
+  `Vec<Vec<String>>`;单元格格式化(Decimal 补零、时间、浮点精度)只对可见行调用.
   默认每页 500 行.
   唯一例外是**列宽测量**: `DataGridDelegate::measure_column` 会采样每列前 64 行, 
   用 `WindowTextSystem::layout_line` 量真实文本宽度(结果缓存在委托里, `set_data` 时清空).
@@ -172,34 +172,40 @@ cargo clippy --workspace --all-targets -- -D warnings
   会被 170px 截断, 这正是「最右边的数据查看不全」的成因.`tests/query_grid_render.rs`
   的两条用例分别钉住「量得准」与「横向滚得到」.
 - **错误分类在类型上**: `connector` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
-  `Query`；UI 按变体 `match` 渲染, **不要解析错误字符串**.
+  `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
 - **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.
   根元素上的无谓词绑定优先级高于 `Input` 内部的绑定--`Ctrl-Enter` 靠这一点抢在编辑器换行之前执行, 
   `tests/ctrl_enter.rs` 钉住了该顺序, 别把它挪进编辑器内部.
 - **会话只存配置, 不存结果**: `AppSettings.session`(`SessionState`)记数据源与标签, 
   标签用「数据源下标」而不是 `db_id`(后者是运行期编号, 重启会重排).写盘点是打开数据源、
-  开关/重排/切换标签、以及 `on_app_quit` / `on_window_closed` 的兜底；启动时
+  开关/重排/切换标签、以及 `on_app_quit` / `on_window_closed` 的兜底;启动时
   `AppRoot::restore_session` 先 `normalized()` 再 `retain_existing()`, 缺文件的条目静默剔除.
   恢复出来的非激活标签不立即查询, 交给 `pending_refresh` 在首次选中时补查.
 - **侧栏是一棵多源合并树(v2)**: 数据源列表已并入树, 每个文件的根节点就是切换入口.
   `DbTreeView` 持有 `Vec<SourceTree>`, 节点在 `TreeState` 里的 id 是 `db_id + \u{1f} + TreeNode.path`
-  (不同库可能有同名表, 直接用 path 会撞)；渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查.
+  (不同库可能有同名表, 直接用 path 会撞);渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查.
   点根 = `activate_source`(切当前源 + 展开), 双击表 = `open_node(db_id, node)`(先激活源再开标签), 
   点标签 = `select_tab` 里把 `db_list.active` 跟着改.**新增的切换入口必须维持这三条的一致性**.
 - **搜索与过滤是纯数据层**: `SourceTree::filtered` / `count_matches`(根名命中保留整棵, 否则留命中分支), 
   `DbTreeView::rebuild` 只负责摊平成 `TreeItem`.列表头的「N 个数据源 / N 个匹配」来自这两个数.
-- **单文件数据源没有子节点**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开；
+- **单文件数据源没有子节点**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开;
   不要为了「有子节点」再造一个同名节点.
 - **dash 层级在数据层拍平**: DuckDB 的 connector 返回 `root → database → schema`, 数据源根已经代表
   那个 database, `SourceTree::new` 会跳过这一层, 否则侧栏出现「G10.duckdb > G10」的重复.
 - **数据源 id 必须是自增计数器**(`DbList::new_id`): 支持关闭数据源后, `items.len() + 1`
   会产生重复 id, 标签与表缓存都会指错库.
+- **全局动作只有标题栏一份**: 打开 / 新建 / 导入 / 主题都在 `AppRoot::render_title_bar`
+  (Kit `TitleBar`); 窗口必须用 `TitleBar::window_options()` 创建, 侧栏及其它位置不要再加入口,
+  主题也只保留标题栏那一个开关.
+- **通知只存运行期**: 错误与结果统一 `state.push_notice(level, message)`, 进 `AppState.notices`
+  (新→旧, 最多 50 条); `AppRoot` 的状态观察者负责弹 5 秒底部 toast, 状态栏右侧铃铛打开历史面板.
+  不要再调 Kit 的 `window.push_notification`, 也不要把通知写进 session.
 
 ## 6. 常见改动配方
 
 | 想做什么 | 动哪里 | 注意 |
 | --- | --- | --- |
-| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO, 返回值别泄漏 `connector` 私有类型；错误走 `ServiceError` |
+| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO, 返回值别泄漏 `connector` 私有类型;错误走 `ServiceError` |
 | 加一种数据源方言 | `dialect.rs::build_connection` + `connector/src/dialect/<new>/` 实现 `Connection` | 缓存键已含 dialect, 无需改 `key()` |
 | 加视图/标签类型 | `state.rs` 的 `TabKind` + `TabManager` + `app.rs` 的 `TabView` 枚举与分派 | 三处必须同步, 否则标签打开后空白 |
 | 加对话框 | `app-ui/src/dialogs/`, 参考 `load_csv.rs`(持久 `Entity` + 校验 + 后台任务 + 成功后回调) | 关闭再打开要保留上次输入, 所以对话框实体挂在 `AppRoot` 上而不是临时 `cx.new` |
@@ -207,8 +213,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 改配色 | `app-ui/src/theme.rs`, 只改 `light_colors()` / `dark_colors()` | 色值必须逐条抄旧版 `globals.css`, 不做"凭感觉重设计" |
 | 改表结构索引/补全 | `app-service/src/sql_completion.rs`(纯函数, 先写测试) | `SchemaMap` 用 `BTreeMap` 是为补全顺序稳定, 别换成 `HashMap` |
 | 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4, 校验先于执行 |
-| 改「上次会话」 | `settings.rs::SessionState`(DTO + 归一化)· `state.rs::session_snapshot`(快照)· `app.rs::restore_session`(恢复) | 三处字段要一起加；下标语义见 §5 |
+| 改「上次会话」 | `settings.rs::SessionState`(DTO + 归一化)· `state.rs::session_snapshot`(快照)· `app.rs::restore_session`(恢复) | 三处字段要一起加;下标语义见 §5 |
 | 改侧栏树 / 多数据源 | `views/database_tree.rs`(面板、行、搜索、右键)· `tree_data.rs::SourceTree`(过滤与计数)· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀, 别退回裸 path |
+| 改标题栏 / 全局动作 | `app.rs::render_title_bar` + `duckling-gpui/src/main.rs` 的 `WindowOptions` | 窗口必须走 `TitleBar::window_options()`(透明标题栏 + `app_owns_titlebar_drag`), 否则系统标题栏与应用标题栏并存 |
 
 ## 7. 陷阱清单(都真实踩过)
 
@@ -222,9 +229,9 @@ cargo clippy --workspace --all-targets -- -D warnings
    改 `Cargo.toml` 特性时保留 `tree-sitter` + `tree-sitter-sql`.
 5. **标签拖拽的落点是"目标当前位置"**: `move_tab(id, to)` 语义是"把元素挪到这个下标", 
    目标在右侧时删除会使其前移一位.`state.rs` 的测试锁住该语义, 改之前先读它.
-6. **`TableData` 缓存 key 是 `db_id::target`**, 切标签不重查；而 DROP 表 / CSV 重新导入后**没有**
+6. **`TableData` 缓存 key 是 `db_id::target`**, 切标签不重查;而 DROP 表 / CSV 重新导入后**没有**
    自动失效逻辑.新增这类操作时必须同时清 `AppState.cache`, 否则用户看到的是旧数据.
-7. **分页包装要从导出 SQL 里剥掉**: `SqlFormatter::strip_paging_wrapper` 带 `(?s)`；
+7. **分页包装要从导出 SQL 里剥掉**: `SqlFormatter::strip_paging_wrapper` 带 `(?s)`;
    历史上用不带该标志的正则, 多行 SQL 会静默导出外层 select 而不是用户语句.
 8. **`QueryResult::total` 不等于 `batch.num_rows()`**: 分页时是满足条件的总行数, UI 分页依赖它.
 9. **无头窗口测试只能覆盖"派发顺序"这类东西**: 真实帧交互(拖拽重排等)仍需手工冒烟, 
@@ -232,6 +239,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 10. **`persist_session` 是按「当前界面快照」回写的**: 在 `db_list` 还空着的时候调用它, 
     会把刚修剪好的会话抹成空.启动恢复阶段修剪缺失文件后要直接 `settings_service.save(...)`, 
     不要走 `persist_session`.
+11. **改 `theme.colors` 不会自动更新 `theme.tokens`**: TabBar、按钮等组件读的是 token, 改完颜色必须
+    `theme.tokens = ThemeTokens::from(&theme.colors)`; 另外 `ThemeConfig` 的颜色只认十六进制/命名色, 
+    写成 `hsl(...)` 会被 `try_parse_color` 静默拒绝并回退到 Kit 默认主题(深色会变成近黑).
+12. **`gpui-kit` 0.11 的 `Tab` 有 `icon` 时只画图标**: `label` 会被丢掉, 标签变成无名方块;要文字就不要设 icon.
+13. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
+    `duckling-gpui` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
+    `WM_NCLBUTTONDOWN` 转给 `DefWindowProc`(GPUI 会吞掉), 否则窗口没法拖边缩放. `WS_THICKFRAME` 要保留.
 
 ## 8. 文档地图(按需读, 不要通读 1300 行)
 
@@ -239,10 +253,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 | --- | --- |
 | 理解分层与目录 | §4.1 分层、§4.2 目录规划、§4.3 依赖基线 |
 | 找某个 Tauri 命令现在叫什么 | §5.2 命令层映射、附录 A 对照速查 |
-| 状态管理怎么迁 | §5.3；实现见 `app-ui/src/state.rs` |
+| 状态管理怎么迁 | §5.3;实现见 `app-ui/src/state.rs` |
 | 表格性能/渲染 | §5.5、§8.3 |
-| SQL 编辑器(高亮/补全) | §5.6；实现见 `components/sql_editor.rs` |
-| 主题色值来源 | §5.7；实现见 `theme.rs` |
+| SQL 编辑器(高亮/补全) | §5.6;实现见 `components/sql_editor.rs` |
+| 主题色值来源 | §5.7;实现见 `theme.rs` |
 | 异步/阻塞/错误类型 | §8.1、§8.1.1、§8.2 |
 | 验收标准 | §11.1 功能、§11.2 非功能、§11.3 工程 |
 | 风险与回滚 | §9、§10 |
@@ -251,22 +265,24 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 **已完成**: P0 四项验证、P1(数据源树、表格、分页、排序、列宽、主题)、P2(SQL 编辑与执行、
 补全、格式化、导出 CSV/Parquet/XLSX、CSV 分块导入、多标签与拖拽重排)、
-会话恢复(重开上次的数据源与标签, SQL 文本一并带回；结果不恢复)、
-侧栏 v2(数据源并入树根: 多库结构同屏、搜索跨源、点根切换、X 关库连带标签、`+` 打开文件；
-暖纸色 + 铜色刻度的主题令牌).
+会话恢复(重开上次的数据源与标签, SQL 文本一并带回;结果不恢复)、
+侧栏 v2(数据源并入树根: 多库结构同屏、搜索跨源、点根切换、X 关库连带标签;
+暖纸色 + 铜色刻度的主题令牌)、
+标题栏 v3.1(自绘 `TitleBar`: 文字品牌 Folio(无图标)、打开 / 新建 / 导入在左、主题单入口在右,
+去掉 36 px 图标栏;去掉 Windows 焦点蓝边;状态栏右侧通知铃铛 + 5 秒底部 toast;
+原型见 `docs/design/0002_titlebar.html`).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 
 - `schema_view`(独立 Schema 视图, P3)
-- AI 助手面板(旧 Tauri 版有, GPUI 版未移植；`AppSettings.ai` 字段已保留)
-- 通知历史列表(当前只弹 toast, 历史是 P3)
+- AI 助手面板(旧 Tauri 版有, GPUI 版未移植;`AppSettings.ai` 字段已保留)
 - 值查看器 `value_viewer`
 - 文件关联 / 双击启动(P4, `DUCKLING_OPEN` 已铺好路)
 - 打包、签名、自动更新(P5)
 - **CI 未配置**: 三平台构建与 lint 全靠本地执行
 
-**已知脏点**: `README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`；
-`app-ui` 对 `connector` 有一处类型级依赖(见 3.1)；`connector` 曾有 11 处历史 clippy 告警, 
+**已知脏点**: `README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`;
+`app-ui` 对 `connector` 有一处类型级依赖(见 3.1);`connector` 曾有 11 处历史 clippy 告警, 
 已在 P2 收尾时清零--新增告警不要靠 `allow` 压掉, 修掉或用 `#[expect]` 并写明原因.
 `tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
 并用自己的 `Integer(i)` 当元素 id, `debug_selector` 不再注册, `drag_to("a-tab", …)` 定位不到.
@@ -275,12 +291,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 ## 10. 提交与自检
 
 提交信息用 Conventional Commits 前缀(`feat:` / `fix:` / `refactor:` / `chore:` / `style:`), 
-正文说清"为什么"；迁移相关提交标注阶段号(如 `(P2-6)`), 便于与文档章节对齐.
+正文说清"为什么";迁移相关提交标注阶段号(如 `(P2-6)`), 便于与文档章节对齐.
 
 交付前自检: 
 
 - [ ] `cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过
-- [ ] 改动的 crate 单测通过；改了 `app-service` 就至少跑 `cargo test -p app-service`
+- [ ] 改动的 crate 单测通过;改了 `app-service` 就至少跑 `cargo test -p app-service`
 - [ ] 没有新增 `unwrap()` / `expect()`
 - [ ] 没有在主线程 `.await` 数据库调用
 - [ ] 没有让 `app-ui` 直接调用 `connector` 逻辑, 或让 `app-service` 依赖 `gpui`

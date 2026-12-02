@@ -27,13 +27,14 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, Hsla, IntoElement, ParentElement as _, SharedString,
   Styled as _, Window, div, px,
 };
+
+use crate::state::{AppState, NoticeLevel};
 
 /// CSV import dialog state.
 ///
@@ -115,6 +116,7 @@ impl LoadCsvDialog {
 /// so the tree, column metadata and completion source share one load path.
 pub fn open_load_csv(
   state: Entity<LoadCsvDialog>,
+  app: Entity<AppState>,
   service: Arc<DbService>,
   window: &mut Window,
   cx: &mut App,
@@ -137,6 +139,7 @@ pub fn open_load_csv(
     let content_state = state.clone();
     let service_for_ok = service.clone();
     let done_for_ok = on_done.clone();
+    let app_for_ok = app.clone();
     let running = state.read(cx).running;
 
     dialog
@@ -234,10 +237,14 @@ pub fn open_load_csv(
                 let s = s.clone();
                 let service = service_for_ok.clone();
                 let done = done_for_ok.clone();
+                let app = app_for_ok.clone();
                 move |_, window, cx| {
                   let options = s.read(cx).options(cx);
                   if let Err(err) = options.normalized_path() {
-                    window.push_notification(Notification::error(err.to_string()), cx);
+                    app.update(cx, |state, cx| {
+                      state.push_notice(NoticeLevel::Error, err.to_string());
+                      cx.notify();
+                    });
                     return;
                   }
 
@@ -250,6 +257,7 @@ pub fn open_load_csv(
                   let service = service.clone();
                   let done = done.clone();
                   let s = s.clone();
+                  let app = app.clone();
                   cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                     let result = cx
                       .background_executor()
@@ -273,7 +281,14 @@ pub fn open_load_csv(
                         let path = report.duckdb_path.clone();
                         cx.update(|cx| done(&path, cx));
                       }
-                      Err(err) => log::error!("CSV 导入失败: {err}"),
+                      Err(err) => {
+                        log::error!("CSV 导入失败: {err}");
+                        let message = format!("CSV 导入失败: {err}");
+                        app.update(cx, |state, cx| {
+                          state.push_notice(NoticeLevel::Error, message);
+                          cx.notify();
+                        });
+                      }
                     }
                   })
                   .detach();

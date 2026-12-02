@@ -9,13 +9,14 @@
 //! | `stores/dbList.ts` | [`DbList`] |
 //! | `stores/tabs.ts` | [`TabManager`] |
 //! | `stores/setting.ts` | `app_service::settings::AppSettings` |
-//! | `stores/notifications.ts` | Kit's built-in notification list (history list in P3) |
+//! | `stores/notifications.ts` | [`AppState::notices`] + 状态栏铃铛（toast 5 秒后收起） |
 //!
 //! **Deliberately not done**: no fields for `transpose` / `cross` (§5.5 explicitly removes
 //! both features, so their state does not enter the new model).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Instant;
 
 use app_service::DbService;
 use app_service::dialect::DialectPayload;
@@ -379,6 +380,29 @@ impl TabManager {
   }
 }
 
+/// Severity of a notification; drives the icon and its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeLevel {
+  Info,
+  Success,
+  Warning,
+  Error,
+}
+
+/// One entry in the notification centre (title-bar bell).
+///
+/// Runtime only: the session stores configuration, not results, so notices are not persisted.
+#[derive(Debug, Clone)]
+pub struct Notice {
+  pub id: u64,
+  pub level: NoticeLevel,
+  pub message: String,
+  pub at: Instant,
+}
+
+/// Keep a bounded history; the panel shows the newest first.
+const MAX_NOTICES: usize = 50;
+
 /// Global app state. Views hold its `Entity` handle instead of copying it.
 pub struct AppState {
   pub db_list: DbList,
@@ -390,6 +414,10 @@ pub struct AppState {
   pub cache: HashMap<String, Arc<crate::table_data::TableData>>,
   /// Current status-bar text.
   pub status: String,
+  /// Newest first.
+  pub notices: Vec<Notice>,
+  next_notice_id: u64,
+  last_read_id: u64,
 }
 
 impl AppState {
@@ -405,12 +433,56 @@ impl AppState {
       service: Arc::new(DbService::new()),
       cache: HashMap::new(),
       status: "就绪".into(),
+      notices: Vec::new(),
+      next_notice_id: 0,
+      last_read_id: 0,
     }
   }
 
   pub fn set_status(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
     self.status = status.into();
     cx.notify();
+  }
+
+  /// Append a notification and return its id; the root view turns new ids into toasts.
+  pub fn push_notice(&mut self, level: NoticeLevel, message: impl Into<String>) -> u64 {
+    self.next_notice_id = self.next_notice_id.saturating_add(1);
+    let id = self.next_notice_id;
+    self.notices.insert(
+      0,
+      Notice {
+        id,
+        level,
+        message: message.into(),
+        at: Instant::now(),
+      },
+    );
+    self.notices.truncate(MAX_NOTICES);
+    id
+  }
+
+  /// Highest issued id; the root compares it with its own cursor to spot new notices.
+  pub fn latest_notice_id(&self) -> u64 {
+    self.next_notice_id
+  }
+
+  pub fn unread_notices(&self) -> usize {
+    self
+      .notices
+      .iter()
+      .filter(|notice| notice.id > self.last_read_id)
+      .count()
+  }
+
+  pub fn mark_notices_read(&mut self) {
+    if let Some(notice) = self.notices.first() {
+      self.last_read_id = self.last_read_id.max(notice.id);
+    }
+  }
+
+  pub fn clear_notices(&mut self) {
+    self.notices.clear();
+    self.last_read_id = self.next_notice_id;
   }
 
   /// Opens and activates a data source. Returns the data-source id.
