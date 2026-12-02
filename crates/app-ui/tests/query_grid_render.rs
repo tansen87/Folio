@@ -1,22 +1,22 @@
-//! 「查到了但一行都画不出来」的回归测试。
+//! Regression tests for "the query returned rows but the grid drew none".
 //!
-//! 只断言数据链路不够：`view.data` 里已经有 100 行时，表格仍可能只画出一个
-//! 表头就结束——只要外层容器在交叉轴上居中它，`DataTable` 的高度就会退化成
-//! 表头带的高度。真实故障就是这么来的：`TableView` 用 `h_flex()` 包住表格，
-//! 而 gpui-base 的 `h_flex()` 是「交叉轴居中」的行容器（见 `styled.rs`），
-//! 表格被居中、高度只剩 34px，于是永远空白。
+//! Asserting only the data path is not enough: with 100 rows in `view.data`, the grid can still
+//! render a single header if an outer container centres it on the cross axis - `DataTable` then
+//! collapses to the header band. That is exactly what happened: `TableView` wrapped the grid
+//! in `h_flex()`, and gpui-base's `h_flex()` centres its children (see `styled.rs`), leaving
+//! the table 34px tall and permanently blank.
 //!
-//! 所以这里在**无头窗口**里真跑一帧，再从 `gpui_base::test_support::snapshots`
-//! 读表格自己注册的元素边界：
+//! So these tests really paint a frame in a **headless window** and read the element bounds the
+//! table registers in `gpui_base::test_support::snapshots`:
 //!
-//! 1. `table-inner` 必须远高于表头带（说明数据区拿到了剩余高度）；
-//! 2. 必须有单元格被排布出来（说明列宽、可见区都正常）。
+//! 1. `table-inner` must be far taller than the header band (the body got the remaining space);
+//! 2. at least some cells must be laid out (widths and visible range are sane).
 //!
-//! 数据用真实 DuckDB 文件 + 真实 `DbService`，列名带空格（`voucher number`）、
-//! 类型覆盖 int / varchar / date / double，对应反馈里那种记账凭证表。
+//! The data is a real DuckDB file queried through `DbService`, with a name containing a space
+//! (`voucher number`) and int / varchar / date / double columns, like the reported ledger table.
 //!
-//! 第二条用例从**查询标签**这一层跑：`QueryView` 里编辑器与结果区是上下可拖拽
-//! 的分割（`v_resizable`），分割一旦塌成 0 高度，表格同样一行都画不出来。
+//! The query-tab case exercises `QueryView`: its editor and result area are split by a
+//! draggable `v_resizable`; if that split collapses to zero, the grid is blank again.
 
 use std::sync::Arc;
 
@@ -41,12 +41,12 @@ struct Harness {
 
 impl Render for Harness {
   fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-    // 与 `AppRoot` 的内容区一样：给表格一个确定尺寸的父容器。
+    // Like `AppRoot`'s content area: give the table a parent with a definite size.
     div().size_full().child(self.view.clone())
   }
 }
 
-/// 查询标签的宿主：`QueryView` 自己管编辑器 / 结果区的分割。
+/// Host for a query tab: `QueryView` owns the editor / result split.
 struct QueryHarness {
   view: Entity<QueryView>,
 }
@@ -105,7 +105,7 @@ fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
     Harness { view }
   });
 
-  // 等后台查询回来，再画一帧。
+  // Wait for the background query, then paint one frame.
   cx.run_until_parked();
   let (rows, inner_height, cell_heights) = cx.update(|window, cx| {
     window.draw(cx).clear(cx);
@@ -128,7 +128,7 @@ fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
   assert_eq!(rows, 100, "后台查询必须把 100 行放进 TableData");
   assert!(
     inner_height > px(200.),
-    "表格数据区必须拿到剩余高度（当前 {inner_height}，接近一个表头高度就说明\
+    "表格数据区必须拿到剩余高度（当前 {inner_height}, 接近一个表头高度就说明\
      外层容器在交叉轴居中了它）"
   );
   assert!(
@@ -137,16 +137,16 @@ fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
       .filter(|height| **height > px(0.))
       .count()
       > 10,
-    "应当有多个单元格被排布出来，实际高度：{cell_heights:?}"
+    "应当有多个单元格被排布出来, 实际高度: {cell_heights:?}"
   );
 }
 
-/// 查询标签里的上下分割：编辑器 240px + 结果区剩余。
+/// The query-tab split: editor 240px, result area gets the rest.
 ///
-/// 编辑器与结果区之间是可拖拽的分割条（`v_resizable`）。这里只钉住「默认
-/// 布局下结果区拿得到高度」——拖动本身由 `ResizablePanelGroup` 负责，
-/// 一旦分割塌陷（面板 `size_range` 写错、group 没拿到确定高度），
-/// `table-inner` 会退回表头带的高度，这条用例就会失败。
+/// The divider is `v_resizable`. This only pins "the result area gets height with the default
+/// layout" - dragging itself belongs to `ResizablePanelGroup`. If the split collapses (wrong
+/// panel `size_range`, or the group has no definite height), `table-inner` falls back to the
+/// header band and this test fails.
 #[gpui_kit::test]
 fn query_tab_split_leaves_room_for_the_grid(cx: &mut gpui_kit::TestAppContext) {
   cx.update(app_ui::init);
@@ -182,19 +182,19 @@ fn query_tab_split_leaves_room_for_the_grid(cx: &mut gpui_kit::TestAppContext) {
 
   assert!(
     inner_height > px(300.),
-    "查询标签里结果区必须留出足够高度（当前 {inner_height}）。\
+    "查询标签里结果区必须留出足够高度（当前 {inner_height}）.\
      1080 高的窗口扣掉工具栏 38、编辑器 240、结果标签 32 之后应远大于 300；\
      接近 32 说明分割把结果区压成了表头高度"
   );
 }
 
-/// 列宽必须按内容量出来，而不是按类型猜。
+/// Column widths must come from measuring content, not from guessing a type.
 ///
-/// 用户反馈的原话是「最右边的数据会查看不全」：`created_time` 是 VARCHAR，
-/// 按类型给的 170px 装不下 `2004-01-23 06:39:30 +08:00`（约 190px），
-/// 于是单元格被截断，只能靠值查看器看全文——而值查看器已经删了。
+/// The reported symptom was "the rightmost values are cut off": `created_time` is a VARCHAR,
+/// and the type-based 170px cannot hold `2004-01-23 06:39:30 +08:00` (~190px), so the cell was
+/// clipped and the (now removed) value viewer was the only way to read it.
 ///
-/// 这里直接查一次真库，构造委托后读它算出来的列宽。
+/// This queries a real db, builds the delegate and reads back the width it computed.
 #[gpui_kit::test]
 fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext) {
   cx.update(app_ui::init);
@@ -237,7 +237,7 @@ fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext)
 
   assert!(
     width > px(200.),
-    "created_time 列宽只有 {width}（第 {column_ix} 列），装不下 \
+    "created_time 列宽只有 {width}（第 {column_ix} 列）, 装不下 \
      `2004-01-23 06:39:30 +08:00`；说明列宽又退回了按类型猜的常数"
   );
 }
@@ -252,11 +252,11 @@ impl Render for GridHarness {
   }
 }
 
-/// 表格比视口宽时，最右边的列必须能滚出来。
+/// When the table is wider than the viewport, the rightmost column must be reachable.
 ///
-/// 上面那条用例把列宽量准了，但如果横向滚动坏了，列再准也看不到——
-/// 用户的原话是「最右边的数据会查看不全」，所以这条把「滚得到」也钉住：
-/// 滚到最后一列后，`visible_range().cols` 必须包含它。
+/// The case above makes widths accurate, but if horizontal scrolling is broken accurate widths
+/// are invisible too - hence this pins "can scroll there": after `scroll_to_col(last)`,
+/// `visible_range().cols` must contain the last column.
 #[gpui_kit::test]
 fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
   cx.update(app_ui::init);
@@ -295,7 +295,7 @@ fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
 
   assert!(
     cols.contains(&last),
-    "40 列 × 约 250px 一定超宽，滚到最后一列后可见列区间是 {cols:?}，\
+    "40 列 × 约 250px 一定超宽, 滚到最后一列后可见列区间是 {cols:?}, \
      说明横向滚动没有把最右边的数据带出来"
   );
 }

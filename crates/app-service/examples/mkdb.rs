@@ -1,6 +1,6 @@
-//! 生成一个用于手工验收的样例 DuckDB 文件。
+//! Generate a sample DuckDB file for manual acceptance runs.
 //!
-//! 用法：`cargo run -p app-service --example mkdb -- target/qa/sample.duckdb`
+//! Usage: `cargo run -p app-service --example mkdb -- target/qa/sample.duckdb`
 
 fn main() {
   let path = std::env::args()

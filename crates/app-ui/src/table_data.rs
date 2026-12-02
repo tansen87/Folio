@@ -1,11 +1,11 @@
-//! 表格数据模型（P1-5 / P1-6）：`RecordBatch` + 分页/排序状态。
+//! Table data model (P1-5 / P1-6): `RecordBatch` plus paging/sort state.
 //!
-//! 关键约束（§8.3）：**不要把整个 `RecordBatch` 预先转成 `Vec<Vec<String>>`**。
-//! 10 万行 × 12 列就是 120 万个 `String`，仅分配就足够把滚动打成幻灯片。
-//! 这里只保留 `Arc<RecordBatch>`，每次渲染按需读取可见单元格。
+//! Key constraint (§8.3): **never pre-convert the whole `RecordBatch` into `Vec<Vec<String>>`**.
+//! 100k rows × 12 columns is 1.2M `String`s; the allocation alone turns scrolling into a
+//! slideshow. Only `Arc<RecordBatch>` is kept and visible cells are read on demand.
 //!
-//! 单元格文本在 [`crate::format`] 中计算；本模块只负责「哪一行是第几行」
-//! 这类簿记，因此可以完全脱离 `gpui` 做单元测试。
+//! Cell text is computed in [`crate::format`]; this module only tracks which row is which, so
+//! it unit-tests without `gpui`.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use arrow::array::ArrayRef;
 use arrow::datatypes::{DataType, SchemaRef};
 use arrow::record_batch::RecordBatch;
 
-/// 排序状态，对应旧版 `OrderByType { name, desc }`。
+/// Sort state, mirroring the old `OrderByType { name, desc }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderBy {
   pub column: String,
@@ -22,15 +22,15 @@ pub struct OrderBy {
 }
 
 impl OrderBy {
-  /// 转成 SQL 片段的 `order by` 子句内容（不含关键字本身）。
+  /// Render as the body of an `order by` clause (keyword excluded).
   pub fn to_sql(&self) -> String {
     let direction = if self.desc { "desc" } else { "asc" };
     format!("{} {direction}", quote_ident(&self.column))
   }
 
-  /// 列头点击的三态循环：默认 → 升序 → 降序 → 默认。
+  /// Three-state cycle on header click: default -> ascending -> descending -> default.
   ///
-  /// 与 Kit `DataTable` 的 `ColumnSort` 顺序一致，避免两处状态不同步。
+  /// Matches the order of Kit `DataTable`'s `ColumnSort` so the two cannot drift apart.
   pub fn cycle(current: Option<&OrderBy>, column: &str) -> Option<OrderBy> {
     match current {
       Some(order) if order.column == column && !order.desc => Some(OrderBy {
@@ -46,8 +46,8 @@ impl OrderBy {
   }
 }
 
-/// 标识符加引号。DuckDB 用双引号；带空格或关键字的列名必须包起来，
-/// 否则 `order by` 会语法错误。
+/// Quote an identifier. DuckDB uses double quotes; names with spaces or keywords must be
+/// quoted or `order by` fails to parse.
 fn quote_ident(name: &str) -> String {
   if name.chars().all(|c| c.is_alphanumeric() || c == '_')
     && name.chars().next().is_some_and(|c| !c.is_ascii_digit())
@@ -58,7 +58,7 @@ fn quote_ident(name: &str) -> String {
   }
 }
 
-/// 一页数据 + 分页簿记。
+/// One page of data plus paging bookkeeping.
 #[derive(Debug, Clone)]
 pub struct TableData {
   pub batch: RecordBatch,
@@ -102,14 +102,14 @@ impl TableData {
     self.batch.num_columns() == 0
   }
 
-  /// 按索引取列。越界返回 `None`，不 panic——渲染路径上 panic 会杀掉窗口。
+  /// Column by index. Out of range is `None`, never a panic - a panic here kills the window.
   pub fn column(&self, index: usize) -> Option<&ArrayRef> {
     self.batch.columns().get(index)
   }
 
-  /// 列名。返回 `&self` 内的引用：`RecordBatch::schema()` 返回的是共享
-  /// `Arc<Schema>`，但它的临时值活不过函数体，所以这里改为先在 `self` 上
-  /// 拿到 schema 再借用。
+  /// Column name. Returns a reference into `self`: `RecordBatch::schema()` hands out a shared
+  /// `Arc<Schema>` whose temporary does not outlive the call, so the schema is borrowed from
+  /// `self` first.
   pub fn column_name(&self, index: usize) -> Option<&str> {
     self
       .batch
@@ -119,7 +119,7 @@ impl TableData {
       .map(|field| field.name().as_str())
   }
 
-  /// 列类型。
+  /// Column type.
   pub fn column_type(&self, index: usize) -> Option<&DataType> {
     self
       .batch
@@ -129,9 +129,9 @@ impl TableData {
       .map(|field| field.data_type())
   }
 
-  /// 复制选区为 CSV（右键「Copy as CSV」）。
+  /// Copy the selection as CSV (the "Copy as CSV" context menu item).
   ///
-  /// `rows`/`cols` 是行号与列号的闭区间；任一为空则返回空串。
+  /// `rows` / `cols` are inclusive index ranges; either one empty yields an empty string.
   pub fn selection_as_csv(&self, rows: &[usize], cols: &[usize]) -> String {
     if rows.is_empty() || cols.is_empty() {
       return String::new();
@@ -155,7 +155,7 @@ impl TableData {
   }
 }
 
-/// 分页簿记。页码从 1 开始，与旧版 `pagination` 组件一致。
+/// Paging bookkeeping. Pages start at 1, matching the old `pagination` component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pagination {
   pub page: usize,
@@ -167,7 +167,7 @@ impl Default for Pagination {
   fn default() -> Self {
     Self {
       page: 1,
-      // 旧版 `perPage` 默认 500。
+      // The old `perPage` default was 500.
       per_page: 500,
       total: 0,
     }
@@ -186,7 +186,7 @@ impl Pagination {
     self.page.saturating_sub(1) * self.per_page
   }
 
-  /// 切换页码；超出范围时夹到合法区间。返回是否真的变化。
+  /// Go to a page, clamped into range. Returns whether it actually changed.
   pub fn set_page(&mut self, page: usize) -> bool {
     let target = page.clamp(1, self.total_pages());
     if target == self.page {
@@ -202,7 +202,7 @@ impl Pagination {
       return false;
     }
     self.per_page = per_page;
-    // 每页条数变大后当前页可能越界，回到第一页最不容易让人迷失。
+    // A larger page size can push the current page out of range; page 1 is the least disorienting.
     self.page = 1;
     true
   }
@@ -215,7 +215,7 @@ impl Pagination {
     }
   }
 
-  /// 当前页的行号范围（用于「本页第 X–Y 行」这类状态栏文案）。
+  /// Row range of the current page (for status-bar text like "rows X-Y").
   pub fn range(&self) -> (usize, usize) {
     let start = self.offset();
     let end = (start + self.per_page).min(self.total);
@@ -223,24 +223,24 @@ impl Pagination {
   }
 }
 
-/// 数据来源。决定 `refresh()` 走哪条 service 方法。
+/// Where the data comes from. Decides which service method `refresh()` calls.
 ///
-/// 迁移前这是两个组件（`TableView` / `QueryView`）各自实现的一套分页与工具栏，
-/// 两者除了「参数怎么拼」之外完全一样。这里把差异收敛成一个枚举，表格、
-/// 工具栏、值查看器、导出按钮全部复用。
+/// Before the port, `TableView` and `QueryView` each implemented their own paging and toolbar;
+/// they were identical apart from how the parameters were assembled. That difference is an
+/// enum now, shared by the table, toolbar, export button and (formerly) the value viewer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuerySource {
-  /// 打开一张表：走 `query_table`，`where` / `order by` 由工具栏编辑。
+  /// Open a table: goes through `query_table`; `where` / `order by` are edited in the toolbar.
   Table {
-    /// 表名或表函数表达式（csv / parquet 会被改写成 `read_csv_auto(...)`）。
+    /// Table name or table-function expression (csv / parquet become `read_csv_auto(...)`).
     table: String,
     schema: Option<String>,
   },
-  /// 执行一段 SQL：走 `query` 或 `paging_query`。
+  /// Run a SQL statement: goes through `query` or `paging_query`.
   Sql {
     sql: String,
-    /// 旧版工具栏的 limit 开关：`false` 时不套 `limit/offset`，并因此
-    /// 拿不到总行数（`total` = 本页行数）。
+    /// The old toolbar's limit switch: `false` skips `limit/offset` and therefore has no
+    /// total row count (`total` is just this page).
     has_limit: bool,
   },
 }
@@ -251,32 +251,32 @@ impl QuerySource {
   }
 }
 
-/// 表格视图状态。
+/// Table view state.
 #[derive(Debug, Clone)]
 pub struct TableViewState {
   pub db_id: String,
   pub source: QuerySource,
   pub display_name: String,
   pub pagination: Pagination,
-  /// 列头点击产生的排序（唯一会走到 SQL 的排序入口）。
+  /// Sort produced by header clicks (the only sort that reaches SQL).
   pub order_by: Option<OrderBy>,
-  /// `where` 子句内容。工具栏上的手写 WHERE 输入框已移除，这里恒为空；
-  /// 保留是因为 `query_table` 的调用契约需要它（也与会话恢复兼容）。
+  /// Contents of the `where` clause. The hand-written WHERE input is gone, so this stays empty;
+  /// it is kept because `query_table` takes it (and for session-restore compatibility).
   pub where_sql: String,
-  /// 手写 `order by` 的原文，优先级高于 [`Self::order_by`]。
+  /// Raw hand-written `order by`, taking precedence over [`Self::order_by`].
   ///
-  /// 手写输入框同样已移除，保留给 `effective_order_by` 与后续可能的外部入口。
+  /// The input box is gone too; kept for `effective_order_by` and any future external entry point.
   pub order_by_sql: String,
   pub data: Arc<TableData>,
   pub loading: bool,
   pub error: Option<String>,
-  /// 是否按精度美化浮点。
+  /// Whether floats are rounded to the configured precision.
   pub beautify: bool,
   pub precision: usize,
 }
 
 impl TableViewState {
-  /// 表视图的状态。
+  /// State of a table view.
   pub fn new_table(db_id: &str, table: &str, schema: Option<&str>, display_name: &str) -> Self {
     Self {
       db_id: db_id.to_string(),
@@ -297,7 +297,7 @@ impl TableViewState {
     }
   }
 
-  /// 查询视图的状态。
+  /// State of a query view.
   pub fn new_query(db_id: &str, sql: &str, has_limit: bool, display_name: &str) -> Self {
     let mut state = Self::new_table(db_id, "", None, display_name);
     state.source = QuerySource::Sql {
@@ -307,12 +307,12 @@ impl TableViewState {
     state
   }
 
-  /// 旧名保留：P1 只有表视图。
+  /// Kept for the old name: P1 only had table views.
   pub fn new(db_id: &str, table: &str, schema: Option<&str>, display_name: &str) -> Self {
     Self::new_table(db_id, table, schema, display_name)
   }
 
-  /// 当前表（仅 `QuerySource::Table`）。
+  /// The current table (only for `QuerySource::Table`).
   #[allow(clippy::misnamed_getters)]
   pub fn table(&self) -> Option<&str> {
     match &self.source {
@@ -328,7 +328,7 @@ impl TableViewState {
     }
   }
 
-  /// 执行 SQL（仅 `QuerySource::Sql`）。
+  /// The SQL text (only for `QuerySource::Sql`).
   pub fn sql(&self) -> Option<&str> {
     match &self.source {
       QuerySource::Sql { sql, .. } => Some(sql),
@@ -343,7 +343,7 @@ impl TableViewState {
     }
   }
 
-  /// 更新查询语句（结果子标签重跑时用）。
+  /// Replace the SQL statement (used when a result tab is re-run).
   pub fn set_sql(&mut self, sql: impl Into<String>) {
     if let QuerySource::Sql {
       sql: current,
@@ -355,10 +355,10 @@ impl TableViewState {
     }
   }
 
-  /// 传给 `DbService::query_table` 的表名。
+  /// Table name passed to `DbService::query_table`.
   ///
-  /// 旧版在 `getParams` 里做同样的改写：文件名要包成 `read_csv_auto(...)`
-  /// 之类的表函数，否则 SQL 会把路径当成标识符。
+  /// The old `getParams` rewrote the same way: file names must be wrapped in a table function
+  /// such as `read_csv_auto(...)`, otherwise SQL reads the path as an identifier.
   pub fn table_expression(&self) -> String {
     let table = self.table().unwrap_or_default();
     let lower = table.to_lowercase();
@@ -373,7 +373,7 @@ impl TableViewState {
     }
   }
 
-  /// 落到 SQL 上的 order by（列头点击与手写 order by 二选一，手写优先）。
+  /// The order by that reaches SQL (header sort vs hand-written; hand-written wins).
   pub fn effective_order_by(&self) -> String {
     if !self.order_by_sql.trim().is_empty() {
       return self.order_by_sql.clone();
@@ -453,12 +453,12 @@ mod tests {
   fn pagination_clamps_page() {
     let mut p = Pagination::default();
     p.update_total(600);
-    // 600 行 / 每页 500 → 2 页；请求第 9 页被夹到第 2 页。
+    // 600 rows / 500 per page -> 2 pages; asking for page 9 clamps to page 2.
     assert!(p.set_page(9));
     assert_eq!(p.page, 2);
-    // 已在该页时再请求同一页，不算变化。
+    // Asking for the page we are already on is not a change.
     assert!(!p.set_page(2));
-    // 请求第 0 页被夹回第 1 页。
+    // Page 0 clamps back to page 1.
     assert!(p.set_page(0));
     assert_eq!(p.page, 1);
   }

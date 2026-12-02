@@ -1,18 +1,18 @@
-//! `Ctrl-Enter` 的真实派发路径（P2 回归测试）。
+//! The real `Ctrl-Enter` dispatch path (P2 regression test).
 //!
-//! `gpui-base` 在 `Input` 上下文里把 `ctrl-enter`（macOS 为 `cmd-enter`）
-//! 绑定成 `Enter { secondary: true }`；`app-ui::init` 又把同一个键绑成
-//! `RunQuery`。两条绑定的 action 不同，谁生效取决于**上下文深度**：
+//! `gpui-base` binds `ctrl-enter` (`cmd-enter` on macOS) inside `Input` to
+//! `Enter { secondary: true }`, while `app-ui::init` binds the same key to `RunQuery`. The two
+//! bindings carry different actions, so **context depth** decides which one runs:
 //!
-//! - `RunQuery` 没有上下文谓词 → `binding_enabled` 返回 `contexts.len()`（最深）；
-//! - `Enter` 带 `Some("Input")` 谓词 → 深度是 `Input` 在上下文栈里的位置。
+//! - `RunQuery` has no predicate -> `binding_enabled` returns `contexts.len()` (deepest);
+//! - `Enter` has `Some("Input")` -> its depth is `Input`'s position in the context stack.
 //!
-//! `keymap` 把全部匹配项按深度**降序**返回（`keymap.rs` 的
-//! `resolve_bindings_for_input`），`window.rs` 随后逐条派发，任一绑定消费
-//! 按键就停。所以 `RunQuery` 先执行，编辑器连 `PressEnter` 都发不出来。
+//! `keymap` returns all matches in **descending** depth order (`resolve_bindings_for_input` in
+//! `keymap.rs`), and `window.rs` dispatches them until one consumes the key. `RunQuery` runs
+//! first, so the editor never even emits `PressEnter`.
 //!
-//! 这条测试把这个顺序钉住：如果将来有人把执行动作从根元素移到别处，或
-//! 认为「更具体的 `Input` 绑定会覆盖」，测试会立刻失败。
+//! This pins that order: moving the run action off the root, or trusting "the more specific
+//! `Input` binding wins", fails this test immediately.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,7 +26,7 @@ use gpui_kit::{
   ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
 };
 
-/// 观测计数。放在 `Rc<Cell<_>>` 里，让订阅回调和动作回调写同一处。
+/// Observation counters. Shared by the subscription and the action callback via `Rc<Cell<_>>`.
 #[derive(Clone, Default)]
 struct Counts {
   secondary_enter: Rc<Cell<usize>>,
@@ -43,7 +43,7 @@ impl Render for Harness {
     div()
       .id("probe-root")
       .size_full()
-      // 与 `QueryView` 完全相同的接线：动作挂在根元素上。
+      // Same wiring as `QueryView`: the action is attached to the root element.
       .on_action(cx.listener(|this: &mut Self, _: &RunQuery, _, _| {
         let cell = this.counts.run_query.clone();
         cell.set(cell.get() + 1);
@@ -85,11 +85,12 @@ fn ctrl_enter_dispatches_run_query_before_the_editors_enter(cx: &mut TestAppCont
     }
   });
 
-  // 让编辑器拿到焦点，上下文栈里出现 `Input`，这才是最容易被误判的场景。
+  // Focus the editor so `Input` appears in the context stack - the case most likely to be
+  // misjudged.
   //
-  // 全部放进同一个 `VisualTestContext::update`：外面只有
-  // `&mut VisualTestContext`，拿不到 `&App`；`read` / `update` 的可变借用
-  // 又互斥，分成多次调用会撞借用。
+  // Everything goes into one `VisualTestContext::update`: outside it there is only
+  // `&mut VisualTestContext` and no `&App`, while `read` / `update` borrows are mutually
+  // exclusive, so separate calls would collide.
   VisualTestContext::update(cx, |window, cx| {
     let editor = view.read(cx).editor.clone();
     let state = editor.read(cx).state().clone();
@@ -102,12 +103,12 @@ fn ctrl_enter_dispatches_run_query_before_the_editors_enter(cx: &mut TestAppCont
   assert_eq!(
     counts.run_query.get(),
     1,
-    "RunQuery 必须被派发一次：它没有上下文谓词，深度最深，先于 Input 的 Enter 生效"
+    "RunQuery 必须被派发一次: 它没有上下文谓词, 深度最深, 先于 Input 的 Enter 生效"
   );
   assert_eq!(
     counts.secondary_enter.get(),
     0,
-    "RunQuery 消费了按键，编辑器不应再收到 secondary PressEnter —— \
-     若这里变成 1，说明执行动作不再是 Ctrl-Enter 的第一落点，会与编辑器换行/提交语义冲突"
+    "RunQuery 消费了按键, 编辑器不应再收到 secondary PressEnter -- \
+     若这里变成 1, 说明执行动作不再是 Ctrl-Enter 的第一落点, 会与编辑器换行/提交语义冲突"
   );
 }

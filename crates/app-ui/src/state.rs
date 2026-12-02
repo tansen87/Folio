@@ -1,18 +1,18 @@
-//! 应用级状态：把迁移前的多个 zustand store 收敛成少量 `Entity`（§5.3）。
+//! App-level state: collapses the pre-migration zustand stores into a few `Entity`s (§5.3).
 //!
-//! 迁移前的状态分层是 10 个 store 文件 + jotai atom 派生。GPUI 没有 reducer，
-//! 状态就是结构体字段，改动后 `cx.notify()`。这里按「域」拆分，避免出现
-//! 一个巨型结构体：
+//! The old layering was 10 store files plus jotai atom derivations. GPUI has no reducer,
+//! so state lives in struct fields, and changes call `cx.notify()`. Split by domain here
+//! to avoid one giant struct:
 //!
-//! | 迁移前 | 现在 |
+//! | Before | Now |
 //! | --- | --- |
 //! | `stores/dbList.ts` | [`DbList`] |
 //! | `stores/tabs.ts` | [`TabManager`] |
 //! | `stores/setting.ts` | `app_service::settings::AppSettings` |
-//! | `stores/notifications.ts` | Kit 的内置通知列表（历史列表 P3 再做） |
+//! | `stores/notifications.ts` | Kit's built-in notification list (history list in P3) |
 //!
-//! **刻意不做的事**：不为 `transpose` / `cross` 建字段（§5.5 明确删除这两个
-//! 功能，状态也不进新模型）。
+//! **Deliberately not done**: no fields for `transpose` / `cross` (§5.5 explicitly removes
+//! both features, so their state does not enter the new model).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -26,30 +26,30 @@ use gpui_kit::prelude::*;
 
 use crate::tree_data::DbTree;
 
-/// 一个已打开的数据源。
+/// An open data source.
 #[derive(Debug, Clone)]
 pub struct DatabaseEntry {
   pub id: String,
   pub payload: DialectPayload,
   pub display_name: String,
-  /// 树形结构；打开后异步加载。
+  /// Tree structure; loaded asynchronously after opening.
   pub tree: Option<Arc<DbTree>>,
-  /// `schema -> table -> columns`，补全与 schema 视图的数据源。
-  /// 对应旧版 `DBType.meta`（由 `get_db` + `all_columns` 一并生成）。
+  /// `schema -> table -> columns`, the source for completion and the schema view.
+  /// Corresponds to the old `DBType.meta` (built from `get_db` + `all_columns`).
   pub schema_map: Arc<SchemaMap>,
-  /// 默认库名，旧版 `DBType.defaultDatabase`。
+  /// Default database name, the old `DBType.defaultDatabase`.
   pub default_database: Option<String>,
 }
 
-/// 补全与结构视图用的表结构索引。
+/// Table-structure index used by completion and the structure view.
 ///
-/// 与旧版 `meta` 同构：`Record<schema, Record<table, {name, type}[]>>`。
-/// 用 `BTreeMap` 是为了让补全的候选顺序稳定（同一份数据每次给出同样的列表，
-/// 否则测试与「补全项顺序」的用户预期都会漂移）。
+/// Isomorphic to the old `meta`: `Record<schema, Record<table, {name, type}[]>>`.
+/// `BTreeMap` keeps completion candidates in a stable order (the same data yields the same
+/// list every time, otherwise tests and the user's expectation of candidate order drift).
 pub type SchemaMap = BTreeMap<String, BTreeMap<String, Vec<(String, String)>>>;
 
 impl DatabaseEntry {
-  /// 把结构索引转成 `app-service` 的补全素材。
+  /// Converts the structure index into `app-service` completion material.
   pub fn completion_meta(&self) -> app_service::sql_completion::SqlCompletion {
     let mut meta = app_service::sql_completion::SqlCompletion::new((*self.schema_map).clone());
     if let Some(default) = self.default_database.clone() {
@@ -59,15 +59,15 @@ impl DatabaseEntry {
   }
 }
 
-/// 侧栏顶部的数据源列表（对应旧的 `dbList` store）。
+/// Data-source list at the top of the sidebar (corresponds to the old `dbList` store).
 pub struct DbList {
   pub items: Vec<DatabaseEntry>,
   pub active_id: Option<String>,
-  /// 数据源 id 的自增计数器。
+  /// Auto-incrementing counter for data-source ids.
   ///
-  /// 早先用 `items.len() + 1` 生成 id，一旦支持关闭数据源就会撞车：
-  /// 打开 A、B 后关掉 A，再打开 C 会得到 `db-2`——与 B 重复，标签与缓存
-  /// 全会指错库。计数器只增不减，id 永远唯一。
+  /// Ids used to be `items.len() + 1`, which collides once sources can be closed:
+  /// open A and B, close A, then open C yields `db-2`, duplicating B, so tabs and
+  /// caches point at the wrong database. The counter only increases, so ids stay unique.
   next_id: u64,
 }
 
@@ -80,7 +80,7 @@ impl DbList {
     }
   }
 
-  /// 生成一个新的数据源 id。
+  /// Generates a new data-source id.
   pub fn new_id(&mut self) -> String {
     self.next_id += 1;
     format!("db-{}", self.next_id)
@@ -97,7 +97,7 @@ impl DbList {
     self.active().map(|entry| &entry.payload)
   }
 
-  /// 按 payload 查找已有数据源（同一路径不重复打开）。
+  /// Finds an existing data source by payload (the same path is not opened twice).
   pub fn find_by_payload(&self, payload: &DialectPayload) -> Option<&DatabaseEntry> {
     self.items.iter().find(|item| item.payload == *payload)
   }
@@ -156,14 +156,14 @@ impl Default for DbList {
   }
 }
 
-/// 标签页类型，对应旧的 `TabContextType` 联合类型。
+/// Tab kind, corresponding to the old `TabContextType` union.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabKind {
-  /// 表数据视图。
+  /// Table data view.
   Table,
-  /// Schema 列表（P3 才有独立视图，P1 用同一套表格渲染）。
+  /// Schema list (P3 gets a dedicated view; P1 renders it with the same table).
   Schema,
-  /// SQL 查询标签：左侧是编辑器，下方是若干结果子标签（旧版 editor 标签）。
+  /// SQL query tab: editor on the left, result sub-tabs below (old editor tab).
   Query,
 }
 
@@ -173,34 +173,34 @@ pub struct Tab {
   pub kind: TabKind,
   pub db_id: String,
   pub display_name: String,
-  /// 表名 / schema 名 / 路径，取决于 `kind`。
+  /// Table name / schema name / path, depending on `kind`.
   pub target: String,
   pub schema: Option<String>,
-  /// 查询标签的编辑内容。旧版存在 `docsAtom[id]` 里；这里跟着标签走，
-  /// 关标签即释放，不需要额外的清理路径。
+  /// Query tab's editor content. The old version kept it in `docsAtom[id]`; here it lives
+  /// with the tab, so closing the tab frees it without a separate cleanup path.
   pub sql: String,
-  /// 查询标签的结果子标签（旧版 `SubTab.children`）。
+  /// Query tab's result sub-tabs (old `SubTab.children`).
   pub results: Vec<QueryResultTab>,
-  /// 当前激活的子标签 id。
+  /// Id of the currently active sub-tab.
   pub active_result: Option<String>,
 }
 
-/// 查询结果子标签。每次执行 SQL 追加一个新的，与旧版
-/// 「结果1 / 结果2 …」的命名一致。
+/// Query result sub-tab. Each SQL execution appends a new one, matching the old
+/// "result 1 / result 2 …" naming.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryResultTab {
   pub id: String,
   pub display_name: String,
   pub sql: String,
-  /// 是否对结果套 `limit/offset`（旧版工具栏的 limit 开关）。
+  /// Whether to apply `limit/offset` to the result (old toolbar's limit toggle).
   pub has_limit: bool,
 }
 
-/// 多标签页。
+/// Multi-tab manager.
 ///
-/// 迁移前的标签状态是 zustand 里一个 `Record<id, TabContextType>` + 一个
-/// `ids` 数组，加 jotai 的 `splitAtom` 做派生。这里是 `Vec<Tab>`：顺序即
-/// 展示顺序，重排就是移动数组元素，不需要维护两套索引。
+/// The old tab state was a `Record<id, TabContextType>` plus an `ids` array in zustand,
+/// with jotai's `splitAtom` for derivation. Here it is `Vec<Tab>`: order is the display
+/// order, reordering moves array elements, and no second index must be maintained.
 #[derive(Default)]
 pub struct TabManager {
   pub tabs: Vec<Tab>,
@@ -229,7 +229,7 @@ impl TabManager {
     format!("tab-{}", self.next_id)
   }
 
-  /// 打开（或聚焦）一个表标签。同一个 `db_id + target` 只保留一个标签。
+  /// Opens (or focuses) a table tab. Only one tab per `db_id + target`.
   pub fn open_table(
     &mut self,
     db_id: &str,
@@ -262,9 +262,10 @@ impl TabManager {
     id
   }
 
-  /// 新建查询标签（旧版 sidebar 的「New Query」与 `Ctrl-N`）。
+  /// Creates a new query tab (old sidebar's "New Query" and `Ctrl-N`).
   ///
-  /// 刻意**不**按 db 去重：用户经常需要在同一个库上开两个查询窗口对比结果。
+  /// Deliberately **not** deduped by db: users often need two query windows on the same
+  /// database to compare results.
   pub fn open_query(&mut self, db_id: &str, sql: impl Into<String>) -> String {
     let id = self.next_tab_id();
     let index = self
@@ -296,7 +297,7 @@ impl TabManager {
     self.tabs.iter_mut().find(|tab| tab.id == id)
   }
 
-  /// 追加一个结果子标签并激活它，返回子标签 id。
+  /// Appends a result sub-tab, activates it, and returns its id.
   pub fn push_result(&mut self, tab_id: &str, sql: &str, has_limit: bool) -> Option<String> {
     let tab = self.tab_mut(tab_id)?;
     let seq = tab.results.len() + 1;
@@ -311,7 +312,7 @@ impl TabManager {
     Some(id)
   }
 
-  /// 用新的 SQL 覆盖已有结果（旧版「在同一子标签里重跑」）。
+  /// Overwrites an existing result with new SQL (old "re-run in the same sub-tab").
   pub fn replace_result(&mut self, tab_id: &str, result_id: &str, sql: &str, has_limit: bool) {
     if let Some(tab) = self.tab_mut(tab_id)
       && let Some(result) = tab.results.iter_mut().find(|r| r.id == result_id)
@@ -345,9 +346,9 @@ impl TabManager {
     tab.results.iter().find(|r| &r.id == id)
   }
 
-  /// 移动标签（旧版拖拽重排）。`to` 是目标下标，越界时夹到末尾。
+  /// Moves a tab (old drag reordering). `to` is the target index, clamped to the end.
   ///
-  /// 返回是否真的发生了变化，便于调用方决定要不要 `cx.notify()`。
+  /// Returns whether anything changed, so callers can decide whether to `cx.notify()`.
   pub fn move_tab(&mut self, id: &str, to: usize) -> bool {
     let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
       return false;
@@ -368,7 +369,7 @@ impl TabManager {
     self.tabs.remove(index);
 
     if self.active_id.as_deref() == Some(id) {
-      // 与旧版一致：优先激活左侧邻居，没有则取右侧。
+      // Same as the old version: prefer the left neighbour, otherwise the right.
       let next = index
         .checked_sub(1)
         .and_then(|i| self.tabs.get(i))
@@ -378,16 +379,16 @@ impl TabManager {
   }
 }
 
-/// 全局应用状态。各视图持有它的 `Entity` 句柄，而不是各自复制一份。
+/// Global app state. Views hold its `Entity` handle instead of copying it.
 pub struct AppState {
   pub db_list: DbList,
   pub tabs: TabManager,
   pub settings: AppSettings,
   pub settings_service: SettingsService,
   pub service: Arc<DbService>,
-  /// 表数据缓存：`db_id::target -> 已加载结果`，避免切换标签重新查询。
+  /// Table-data cache: `db_id::target -> loaded result`, avoiding re-query on tab switch.
   pub cache: HashMap<String, Arc<crate::table_data::TableData>>,
-  /// 当前状态栏文案。
+  /// Current status-bar text.
   pub status: String,
 }
 
@@ -412,7 +413,7 @@ impl AppState {
     cx.notify();
   }
 
-  /// 打开数据源并激活。返回数据源 id。
+  /// Opens and activates a data source. Returns the data-source id.
   pub fn open_source(&mut self, payload: DialectPayload, cx: &mut Context<Self>) -> String {
     if let Some(existing) = self.db_list.find_by_payload(&payload) {
       let id = existing.id.clone();
@@ -445,7 +446,8 @@ impl AppState {
     id
   }
 
-  /// 持久化设置。写盘失败只记日志——用户仍可继续使用，只是重启后丢失。
+  /// Persists settings. A write failure is only logged-the user can keep working, losing it
+  /// on restart.
   pub fn save_settings(&mut self, cx: &mut Context<Self>) {
     if let Err(err) = self.settings_service.save(&self.settings) {
       log::error!("保存设置失败: {err}");
@@ -454,10 +456,11 @@ impl AppState {
     cx.notify();
   }
 
-  /// 把当前会话（数据源 + 标签）写进设置文件。
+  /// Writes the current session (sources + tabs) into the settings file.
   ///
-  /// 与 [`Self::save_settings`] 的差别：会话是高频写入（切标签、开关标签都会触发），
-  /// 因此 (1) 内容没变就不落盘，(2) 失败只记日志，不打断用户。
+  /// Unlike [`Self::save_settings`]: sessions are written frequently (switching or closing a
+  /// tab triggers it), so (1) nothing is written when unchanged, (2) failures are only
+  /// logged and never interrupt the user.
   pub fn persist_session(&mut self) {
     let snapshot = session_snapshot(&self.db_list, &self.tabs);
     if snapshot == self.settings.session {
@@ -473,7 +476,7 @@ impl AppState {
     format!("{db_id}::{target}")
   }
 
-  /// 某个数据源的补全素材（没有打开任何库时返回空素材）。
+  /// Completion material for a data source (empty material when no database is open).
   pub fn completion_for(&self, db_id: &str) -> app_service::sql_completion::SqlCompletion {
     self
       .db_list
@@ -483,12 +486,13 @@ impl AppState {
   }
 }
 
-/// 把 UI 状态压成可持久化的会话。
+/// Compresses UI state into a persistable session.
 ///
-/// 标签用「数据源下标」而不是 `db_id`：`db_id` 是按打开顺序生成的运行期标识，
-/// 重启后数据源会重新编号，只有下标能跟恢复后的顺序对上。
-///
-/// 找不到所属数据源的标签直接丢弃——数据源被关掉后残留的标签本来就不该恢复。
+/// Tabs use the "data-source index" rather than `db_id`: `db_id` is a runtime identifier
+/// generated in open order; sources are renumbered after restart, so only the index
+/// matches the restored order.
+/// Tabs whose source cannot be found are dropped-leftover tabs of a closed source should
+/// not be restored anyway.
 pub fn session_snapshot(db_list: &DbList, tab_manager: &TabManager) -> SessionState {
   let source_of = |db_id: &str| db_list.items.iter().position(|entry| entry.id == db_id);
 
@@ -502,7 +506,8 @@ pub fn session_snapshot(db_list: &DbList, tab_manager: &TabManager) -> SessionSt
         tabs.push(SessionTab {
           kind: match tab.kind {
             TabKind::Query => SessionTabKind::Query,
-            // 结构标签（`schema.*`）按表标签恢复：重新执行一次同样的表表达式即可。
+            // Structure tabs (`schema.*`) are restored as table tabs: re-run the same table
+            // expression.
             TabKind::Table | TabKind::Schema => SessionTabKind::Table,
           },
           source,
@@ -579,7 +584,8 @@ mod tests {
     assert_eq!(list.active_id.as_deref(), Some("db-1"));
   }
 
-  /// 关闭中间的数据源后再打开新的，id 不能与仍然存在的条目重复。
+  /// After closing a middle data source and opening a new one, the id must not collide with
+  /// an entry that still exists.
   #[test]
   fn source_ids_stay_unique_after_removal() {
     let mut list = DbList::new();
@@ -633,9 +639,9 @@ mod tests {
     assert_eq!(AppState::cache_key("db-1", "t"), "db-1::t");
   }
 
-  /// P2-6 拖拽重排：`on_drop` 拿到的目标下标是「目标标签当前所在位置」，
-  /// 因此 `move_tab` 的语义必须是「把这个元素挪到这个下标上」。目标在源
-  /// 右侧时，删除会让目标前移一位，这条断言锁住该语义。
+  /// P2-6 drag reordering: the target index `on_drop` receives is "the target tab's current
+  /// position", so `move_tab` means "move this element to that index". When the target
+  /// is to the right, removing shifts it left by one; this assertion pins that semantic.
   #[test]
   fn moving_tab_lands_on_target_index_in_both_directions() {
     let mut tabs = TabManager::new();
@@ -644,19 +650,19 @@ mod tests {
     let c = tabs.open_table("db-1", "c", None, "c");
     assert_eq!(order(&tabs), vec![a.clone(), b.clone(), c.clone()]);
 
-    // 拖 c（下标 2）到 b（下标 1）：结果 a, c, b。
+    // Drag c (index 2) to b (index 1): result a, c, b.
     assert!(tabs.move_tab(&c, 1));
     assert_eq!(order(&tabs), vec![a.clone(), c.clone(), b.clone()]);
 
-    // 拖 a（下标 0）到 b 所在位置（下标 2）：结果 c, b, a。
+    // Drag a (index 0) to b's position (index 2): result c, b, a.
     assert!(tabs.move_tab(&a, 2));
     assert_eq!(order(&tabs), vec![c.clone(), b.clone(), a.clone()]);
 
-    // 拖到自己身上不算变化，避免多余的 cx.notify()。
+    // Dragging onto itself is not a change, avoiding redundant cx.notify().
     assert!(!tabs.move_tab(&c, 0));
   }
 
-  /// 拖到末尾空白处：目标是最后一个下标。
+  /// Drop on the trailing blank area: target is the last index.
   #[test]
   fn dropping_on_tail_moves_to_last_slot() {
     let mut tabs = TabManager::new();
@@ -672,7 +678,7 @@ mod tests {
     let mut tabs = TabManager::new();
     let a = tabs.open_table("db-1", "a", None, "a");
     tabs.open_table("db-1", "b", None, "b");
-    // 越界下标夹到末尾，不 panic。
+    // Out-of-range index is clamped to the end, no panic.
     assert!(tabs.move_tab(&a, 99));
     assert_eq!(tabs.tabs.last().map(|t| t.id.clone()), Some(a));
     assert!(!tabs.move_tab("tab-999", 0));
@@ -682,8 +688,9 @@ mod tests {
     tabs.tabs.iter().map(|tab| tab.id.clone()).collect()
   }
 
-  /// 会话快照：标签要落到「数据源下标」而不是运行期 `db_id`，
-  /// 并且指向已关闭数据源的标签必须被丢掉（否则恢复时会指向错库）。
+  /// Session snapshot: tabs map to the "data-source index" rather than the runtime `db_id`,
+  /// and tabs pointing at a closed source must be dropped (otherwise restore would point at
+  /// the wrong database).
   #[test]
   fn session_snapshot_maps_tabs_to_source_indices() {
     let mut list = DbList::new();
@@ -702,7 +709,7 @@ mod tests {
     let mut tab_manager = TabManager::new();
     tab_manager.open_table("db-2", "main.t", Some("main"), "t");
     let query = tab_manager.open_query("db-1", "select 1");
-    // 常见中间态：数据源被移除但标签还在。
+    // Common intermediate state: the source was removed but its tab still exists.
     tab_manager.open_table("db-9", "main.x", None, "x");
     tab_manager.active_id = Some(query);
 
@@ -720,7 +727,8 @@ mod tests {
     assert_eq!(session.active_tab, Some(1));
   }
 
-  /// 没有打开任何数据源时快照为空——启动流程据此跳过恢复。
+  /// With no data source open, the snapshot is empty-the startup flow uses this to skip
+  /// restore.
   #[test]
   fn empty_session_snapshot_is_empty() {
     let session = session_snapshot(&DbList::new(), &TabManager::new());

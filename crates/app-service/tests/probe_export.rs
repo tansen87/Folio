@@ -1,18 +1,19 @@
-//! 导出与导入的**参数校验**（P2-4 / P2-5）。
+//! **Argument validation** for export and import (P2-4 / P2-5).
 //!
-//! 成功路径在 `integration_duckdb.rs` 里（会写真实产物并读回）；这里专门
-//! 覆盖「不该开始执行」的输入，因为这类错误一旦漏掉就会变成更难查的故障：
+//! The success paths live in `integration_duckdb.rs` (they write real artefacts and read
+//! them back). This file covers inputs that must never start executing, because such a miss
+//! turns into a much harder bug:
 //!
-//! | 输入 | 旧实现的行为 | 现在 |
+//! | Input | Old behaviour | Now |
 //! | --- | --- | --- |
-//! | 导出路径无扩展名 | `split('.').next_back()` 得到整条路径 → 静默不写 | 报错 |
-//! | 分隔符为空串 | `as_bytes()[0]` panic | 回落默认值 |
-//! | 分隔符多字节 | 只取第一个字节 → 静默截断 | 报错 |
-//! | CSV 路径不存在 | `parent().unwrap()` 在后台线程 panic | 同步报错 |
+//! | Export path without extension | `split('.').next_back()` returns the whole path -> silently writes nothing | error |
+//! | Empty separator | `as_bytes()[0]` panics | falls back to the default |
+//! | Multi-byte separator | first byte only -> silent truncation | error |
+//! | Missing CSV path | `parent().unwrap()` panics on a background thread | synchronous error |
 //!
-//! 文件名的来历：P2 期间它是手工核对产物格式的临时探针，之后直接留下来
-//! 作为失败路径回归测试；`Cargo.toml` 没有为它单独声明 `[[test]]`，所以
-//! 生成的可执行文件名沿用该路径。
+//! On the name: during P2 this was a throwaway probe for inspecting artefact formats, kept
+//! afterwards as a failure-path regression test. `Cargo.toml` declares no `[[test]]` for it,
+//! so the binary keeps this file name.
 
 use app_service::dialect::DialectPayload;
 use app_service::{DbService, LoadCsvOptions};
@@ -97,7 +98,7 @@ fn export_empty_separator_falls_back_instead_of_panicking() {
   let out = dir.path().join("blank_sep.csv");
 
   let service = DbService::new();
-  // 旧实现在 `writer::write_csv` 里对空串取 `as_bytes()[0]` 直接 panic。
+  // The old code indexed `as_bytes()[0]` on an empty string inside `writer::write_csv` and panicked.
   let summary = pollster::block_on(service.export(
     "select * from t",
     &out.to_string_lossy(),

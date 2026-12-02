@@ -1,18 +1,18 @@
-//! 数据访问服务：迁移 `cmd.rs` 中 14 个命令的只读部分（P1-1）。
+//! Data-access service: the read half of the 14 `cmd.rs` commands (P1-1).
 //!
-//! 迁移前后的三个关键差异：
+//! Three things changed with the port:
 //!
-//! 1. **不再是 Tauri 命令**。参数与返回值都是普通 Rust 类型，没有 IPC 编解码，
-//!    `RecordBatch` 直接交给 UI 渲染。
-//! 2. **`ArrowResponse` 被删除**。它存在的唯一理由是跨 IPC 传 Arrow 字节流，
-//!    现在由 [`QueryResult`] 携带 `RecordBatch`。
-//! 3. **连接被缓存**（§8.1）。旧实现每次命令调用都 `connect()` 一次；对
-//!    `:memory:` 来说这意味着每次都是空库，对文件库则意味着反复打开句柄。
+//! 1. **No longer Tauri commands.** Arguments and returns are plain Rust values, no IPC
+//!    codec; the `RecordBatch` goes straight to the UI.
+//! 2. **`ArrowResponse` is gone.** It existed to ship Arrow bytes over IPC; [`QueryResult`]
+//!    now carries the `RecordBatch` itself.
+//! 3. **Connections are cached** (§8.1). The old code called `connect()` per command, which
+//!    meant an empty db every time for `:memory:` and repeated handle opens for files.
 //!
-//! 注意：`connector::Connection` 的 `async fn` 内部是**同步**的 DuckDB 调用
-//! （§8.1.1 的实测结论）。因此这里的每个 `async fn` 都必须跑在后台线程上，
-//! 由 UI 层用 `background_executor().spawn(...)` 包起来调用——**不要在
-//! GPUI 主线程直接 `.await`**。
+//! Note: `connector::Connection`'s `async fn`s wrap **synchronous** DuckDB calls
+//! (§8.1.1). Every `async fn` here must therefore run on a background thread
+//! (`background_executor().spawn(...)` at the call site) - **never `.await` on the GPUI
+//! main thread**.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -28,13 +28,13 @@ use crate::error::{Result, ServiceError};
 use crate::export::{ExportFormat, normalize_separator};
 use crate::sql_format::SqlFormatter;
 
-/// 一次查询的结果。替代 Tauri 侧的 `ArrowResponse`。
+/// Result of one query. Replaces the Tauri-side `ArrowResponse`.
 #[derive(Debug, Clone)]
 pub struct QueryResult {
   pub batch: RecordBatch,
-  /// 总行数（分页时是满足条件的总行数，不是 `batch.num_rows()`）。
+  /// Total rows (the matching count when paging, not `batch.num_rows()`).
   pub total: usize,
-  /// 实际执行的 SQL，用于工具栏展示与 P2 的导出。
+  /// The SQL that actually ran; shown in the toolbar and used by P2 export.
   pub sql: Option<String>,
   pub titles: Option<Vec<Title>>,
   pub elapsed_ms: u128,
@@ -51,7 +51,7 @@ impl QueryResult {
     }
   }
 
-  /// 空结果：列信息来自 schema，行数为 0。UI 用它渲染「查询成功但无数据」。
+  /// Empty result: schema present, zero rows. Lets the UI render "succeeded, no data".
   pub fn empty(elapsed_ms: u128) -> Self {
     Self {
       batch: RecordBatch::new_empty(Arc::new(arrow::datatypes::Schema::empty())),
@@ -63,7 +63,7 @@ impl QueryResult {
   }
 }
 
-/// 「最近打开的文件」列表，替代 Tauri 侧的 `State<OpenedFiles>`。
+/// "Recently opened files", replacing the Tauri-side `State<OpenedFiles>`.
 #[derive(Debug, Default)]
 pub struct OpenedFiles {
   inner: Mutex<Option<Vec<String>>>,
@@ -95,12 +95,12 @@ impl OpenedFiles {
   }
 }
 
-/// 数据访问服务。
+/// Data-access service.
 ///
-/// 连接按 [`DialectPayload::key`] 缓存。缓存的是**连接对象**而不是数据库句柄：
-/// `DuckDbConnection` 内部每次 `connect()` 都会新开句柄，这一点在 P1 保持原样
-/// （`connector/` 属迁移范围外），缓存的意义是让 `:memory:` 之外的路径和
-/// `cwd` 解析保持稳定，同时避免 UI 每次滚动都重新构造连接配置。
+/// Connections are cached by [`DialectPayload::key`]. What is cached is the **connection
+/// object**, not a database handle: `DuckDbConnection::connect()` opens a fresh handle each
+/// time and P1 leaves `connector/` as it was. Caching keeps path and `cwd` resolution
+/// stable and saves rebuilding the config on every scroll.
 #[derive(Default)]
 pub struct DbService {
   connections: Mutex<HashMap<String, Arc<dyn Connection>>>,
@@ -120,7 +120,7 @@ impl DbService {
     Self::default()
   }
 
-  /// 取（或建）连接。方法本身不做 IO，只查表/插表。
+  /// Get (or build) a connection. No IO here, only map lookups and inserts.
   pub fn connection(&self, payload: &DialectPayload) -> Result<Arc<dyn Connection>> {
     let key = payload.key();
 
@@ -137,7 +137,7 @@ impl DbService {
     Ok(conn)
   }
 
-  /// 丢弃某个数据源的缓存连接（关闭文件后调用）。
+  /// Drop the cached connection of a source (called after closing a file).
   pub fn evict(&self, payload: &DialectPayload) {
     if let Ok(mut cache) = self.connections.lock() {
       cache.remove(&payload.key());
@@ -148,9 +148,9 @@ impl DbService {
     self.connections.lock().map(|m| m.len()).unwrap_or(0)
   }
 
-  // ---------------------------------------------------------------- 查询
+  // ---------------------------------------------------------------- queries
 
-  /// 迁移 `query`。
+  /// Port of `query`.
   pub async fn query(
     &self,
     sql: String,
@@ -167,7 +167,7 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  /// 迁移 `paging_query`：把 `limit/offset` 推进 SQL 并额外取总行数。
+  /// Port of `paging_query`: push `limit/offset` into the SQL and fetch the total too.
   pub async fn paging_query(
     &self,
     sql: String,
@@ -184,7 +184,7 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  /// 迁移 `query_table`。`order_by` / `where_sql` 为空串表示不过滤、不排序。
+  /// Port of `query_table`. Empty `order_by` / `where_sql` mean no ordering / filtering.
   pub async fn query_table(
     &self,
     table: &str,
@@ -203,7 +203,7 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  /// 迁移 `table_row_count`。
+  /// Port of `table_row_count`.
   pub async fn table_row_count(
     &self,
     table: &str,
@@ -217,7 +217,7 @@ impl DbService {
       .map_err(ServiceError::query)
   }
 
-  /// 迁移 `find`（文件夹 / 文件的全文列值统计）。
+  /// Port of `find` (full-text value counts over a folder / file).
   pub async fn find(
     &self,
     value: &str,
@@ -230,15 +230,15 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  // -------------------------------------------------------------- 结构树
+  // ------------------------------------------------------------- schema tree
 
-  /// 迁移 `get_db`。
+  /// Port of `get_db`.
   pub async fn get_db(&self, payload: &DialectPayload) -> Result<TreeNode> {
     let conn = self.connection(payload)?;
     conn.get_db().await.map_err(ServiceError::query)
   }
 
-  /// 迁移 `show_schema`。
+  /// Port of `show_schema`.
   pub async fn show_schema(&self, schema: &str, payload: &DialectPayload) -> Result<QueryResult> {
     let conn = self.connection(payload)?;
     let started = Instant::now();
@@ -249,7 +249,7 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  /// 迁移 `show_column`。
+  /// Port of `show_column`.
   pub async fn show_column(
     &self,
     schema: Option<&str>,
@@ -265,13 +265,13 @@ impl DbService {
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))
   }
 
-  /// 迁移 `all_columns`。
+  /// Port of `all_columns`.
   pub async fn all_columns(&self, payload: &DialectPayload) -> Result<Vec<Metadata>> {
     let conn = self.connection(payload)?;
     conn.all_columns().await.map_err(ServiceError::query)
   }
 
-  /// 迁移 `drop_table`。返回 DuckDB 的原始回执（当前实现是空串）。
+  /// Port of `drop_table`. Returns DuckDB's receipt (currently an empty string).
   pub async fn drop_table(
     &self,
     schema: Option<&str>,
@@ -285,17 +285,17 @@ impl DbService {
       .map_err(ServiceError::query)
   }
 
-  // ------------------------------------------------------------ 写入 / 导出
+  // ------------------------------------------------------------ write / export
 
-  /// 迁移 `export`（P2-4）。
+  /// Port of `export` (P2-4).
   ///
-  /// 与旧实现的两点差异：
+  /// Two differences from the old implementation:
   ///
-  /// 1. 分页包装的剥离交给 [`crate::sql_format::SqlFormatter::strip_paging_wrapper`]，
-  ///    它带 `(?s)`，多行 SQL 也能剥掉；旧正则缺这个标志，遇到换行就静默导出
-  ///    「外层 select」而不是用户真正的语句。
-  /// 2. 格式与分隔符先校验再执行，避免 `file.split('.')` 猜错格式、或空分隔符
-  ///    让 `writer` 在 `as_bytes()[0]` 上 panic。
+  /// 1. Paging-wrapper removal is delegated to [`crate::sql_format::SqlFormatter::strip_paging_wrapper`],
+  ///    which carries `(?s)` and therefore also handles multi-line SQL. The old regex lacked
+  ///    it and silently exported the outer `select` instead of the user's statement.
+  /// 2. Format and separator are validated first, so `file.split('.')` cannot pick the wrong
+  ///    format and an empty separator cannot panic `writer` on `as_bytes()[0]`.
   pub async fn export(
     &self,
     sql: &str,
@@ -323,13 +323,14 @@ impl DbService {
     })
   }
 
-  /// 迁移 `load_csv`（P2-5）。
+  /// Port of `load_csv` (P2-5).
   ///
-  /// 目标库与旧版一致，是 csv 同目录下的同名 `.duckdb`；`chunk_size` 为 `None`
-  /// 或 0 时走 DuckDB 的一次性 `read_csv`，否则按行数切块后分批导入。
+  /// The target db is the same as before: a `.duckdb` next to the csv with the same stem.
+  /// `chunk_size` of `None` / 0 uses DuckDB's one-shot `read_csv`, otherwise rows are
+  /// imported in chunks.
   ///
-  /// 旧实现把耗时格式化成字符串回传（`format!("{:.2}", ...)`），UI 只能整段
-  /// 打印。这里返回结构化结果，UI 可以自己决定怎么展示。
+  /// The old version returned a pre-formatted duration string; this returns structured
+  /// data and leaves presentation to the UI.
   pub async fn load_csv(&self, options: LoadCsvOptions) -> Result<CsvLoadReport> {
     let path = options.normalized_path()?;
     let started = Instant::now();
@@ -354,7 +355,7 @@ impl DbService {
   }
 }
 
-/// 导出结果。`path` 是实际写入的文件，`sql` 是剥离分页包装后的语句。
+/// Export result. `path` is the file written, `sql` the statement after unwrapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportSummary {
   pub path: String,
@@ -363,22 +364,22 @@ pub struct ExportSummary {
   pub elapsed_ms: u128,
 }
 
-/// CSV 导入参数（对应旧版 `LoadCsvDialog` 的五个字段）。
+/// CSV import options (the five fields of the old `LoadCsvDialog`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadCsvOptions {
   pub path: String,
-  /// 引号字符，旧版默认 `"`。
+  /// Quote character; the old default is `"`.
   pub quote: String,
   pub table_name: String,
-  /// `true` 时所有列都按 VARCHAR 读入，避免前几行猜错类型。
+  /// Read every column as VARCHAR, so the first rows cannot mislead type inference.
   pub all_varchar: bool,
-  /// 每块行数；`None` / `Some(0)` 表示不切块。
+  /// Rows per chunk; `None` / `Some(0)` means no chunking.
   pub chunk_size: Option<usize>,
 }
 
 impl LoadCsvOptions {
-  /// 旧版默认值：`quote = '"'`、`table = "t1"`、`all_varchar = true`、
-  /// `chunk = 10_000_000` 行。
+  /// Old defaults: `quote = '"'`, `table = "t1"`, `all_varchar = true`,
+  /// `chunk = 10_000_000` rows.
   pub fn new(path: impl Into<String>) -> Self {
     Self {
       path: path.into(),
@@ -389,11 +390,11 @@ impl LoadCsvOptions {
     }
   }
 
-  /// 校验并规范化路径。
+  /// Validate and normalise the path.
   ///
-  /// 空路径与不存在的文件必须在这里挡住：`csv2duckdb` 内部对
-  /// `Path::parent()` 直接 `unwrap()`，空路径会让它在后台线程上 panic，
-  /// 而 panic 在 `background_executor` 里表现为任务丢失，UI 只会一直转圈。
+  /// An empty path or a missing file must be caught here: `csv2duckdb` calls
+  /// `Path::parent().unwrap()`, so an empty path panics on the background thread, and a
+  /// panic there just loses the task - the UI spins forever.
   pub fn normalized_path(&self) -> Result<std::path::PathBuf> {
     let trimmed = self.path.trim();
     if trimmed.is_empty() {
@@ -408,31 +409,31 @@ impl LoadCsvOptions {
     }
     if self.quote.chars().count() != 1 {
       return Err(ServiceError::Csv(format!(
-        "引号必须是单个字符：{:?}",
+        "引号必须是单个字符: {:?}",
         self.quote
       )));
     }
     Ok(path)
   }
 
-  /// 目标 `.duckdb` 路径：与旧版一致，替换扩展名。
+  /// Target `.duckdb` path: same as before, extension swapped.
   pub fn duckdb_path(&self, csv: &std::path::Path) -> std::path::PathBuf {
     csv.with_extension("duckdb")
   }
 
-  /// 传给 `csv2duckdb_with_options` 的切块大小。0 视作「不切块」。
+  /// Chunk size passed to `csv2duckdb_with_options`. Zero means "no chunking".
   pub fn chunk_size(&self) -> Option<usize> {
     self.chunk_size.filter(|size| *size > 0)
   }
 }
 
-/// CSV 导入结果。
+/// CSV import result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CsvLoadReport {
   pub csv_path: String,
   pub duckdb_path: String,
   pub table_name: String,
-  /// connector 返回的原始回执（「单块 / N 块」等）。
+  /// Raw receipt from connector ("single chunk / N chunks", etc.).
   pub message: String,
   pub elapsed_ms: u128,
 }

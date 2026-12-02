@@ -1,11 +1,11 @@
-//! 设置持久化：JSON 文件替代 `tauri-plugin-store`（§5.1、§8.6）。
+//! Settings persistence: a JSON file instead of `tauri-plugin-store` (§5.1, §8.6).
 //!
-//! 迁移前设置存在 WebView 的 `localStorage` / IndexedDB 里，进程外不可读。
-//! 现在落到 `dirs::config_dir()/duckling/settings.json`：
+//! Settings used to live in the WebView's localStorage / IndexedDB, unreadable from
+//! outside the process. They now live in `dirs::config_dir()/duckling/settings.json`:
 //!
-//! - 文件缺失 → 用 [`AppSettings::default`] 并**不**立刻写盘，避免只读目录下启动失败；
-//! - 文件损坏 → 记日志后回退默认值，不阻塞启动（用户还能从界面里改回来）；
-//! - 字段缺省 → `serde(default)` 逐字段兜底，旧版本文件可直接反序列化。
+//! - missing file -> [`AppSettings::default`], and **no** write, so read-only dirs still start;
+//! - corrupt file -> log and fall back to defaults, never blocking startup;
+//! - missing fields -> `serde(default)` fills them, so old files still deserialise.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::dialect::DialectPayload;
 use crate::error::{Result, ServiceError};
 
-/// 主题偏好。`System` 需要 UI 层订阅平台外观变化。
+/// Theme preference. `System` needs the UI to follow platform appearance changes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThemePreference {
@@ -72,9 +72,9 @@ impl Default for AiSettings {
   }
 }
 
-/// 标签页种类。与 UI 的 `TabKind` 一一对应，但**不含** `Schema`：结构标签
-/// 在重启后没有稳定的打开目标（schema 可能被删），恢复成普通表标签即可，
-/// 因此这里只区分「表」与「查询」。
+/// Tab kind. Mirrors the UI's `TabKind` but **without** `Schema`: a schema tab has no
+/// stable target after a restart (the schema may be gone), so it restores as a plain
+/// table tab. Only tables and queries are distinguished here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionTabKind {
@@ -83,37 +83,37 @@ pub enum SessionTabKind {
   Query,
 }
 
-/// 一个被记住的标签（不含查询结果）。
+/// One remembered tab (query results are not persisted).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionTab {
   pub kind: SessionTabKind,
-  /// `SessionState::sources` 的下标。
+  /// Index into `SessionState::sources`.
   ///
-  /// 刻意不存 `db_id`：它是运行期按打开顺序生成的（`db-1` / `db-2`），
-  /// 重启后会重排，只有下标能跟着恢复后的顺序对上。
+  /// Deliberately not `db_id`: that is generated per open order (`db-1` / `db-2`) and
+  /// gets renumbered on restart; only the index lines up with the restored order.
   pub source: usize,
-  /// 表名 / schema 前缀（`main.*`）/ 空（查询标签）。
+  /// Table name / schema prefix (`main.*`) / empty for query tabs.
   pub target: String,
   pub schema: Option<String>,
   pub display_name: String,
-  /// 查询标签的 SQL 文本。表标签为空。
+  /// SQL text of a query tab. Empty for table tabs.
   pub sql: String,
 }
 
-/// 上次会话：启动时恢复「打开过哪些数据源、开了哪些标签」。
+/// Last session: which sources were open and which tabs existed, restored at startup.
 ///
-/// 只保存**配置**，不保存查询结果与滚动位置——结果是一次性的，重启后重查
-/// 更便宜，也避免把几十万行数据写进配置文件。
+/// **Configuration only** - no results, no scroll offsets. Results are cheap to re-run
+/// and hundreds of thousands of rows have no business in a config file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionState {
-  /// 按打开顺序记录的数据源。
+  /// Sources in the order they were opened.
   pub sources: Vec<DialectPayload>,
-  /// 启动后激活哪个数据源（`sources` 下标）。
+  /// Source to activate after startup (index into `sources`).
   pub active_source: Option<usize>,
   pub tabs: Vec<SessionTab>,
-  /// 启动后激活哪个标签（`tabs` 下标）。
+  /// Tab to activate after startup (index into `tabs`).
   pub active_tab: Option<usize>,
 }
 
@@ -122,11 +122,11 @@ impl SessionState {
     self.sources.is_empty()
   }
 
-  /// 清理脏数据：丢掉没有路径 / 重复的数据源，修正越界的下标，
-  /// 并丢弃指向已失效数据源的标签。
+  /// Clean up bad data: drop pathless / duplicate sources, clamp out-of-range indices,
+  /// and drop tabs pointing at a source that is no longer present.
   ///
-  /// 配置文件可能被手改、被旧版本写入、或指向已删除的文件，这些情况都
-  /// 不能让启动流程 panic 或打开一个空壳数据源。
+  /// The file may have been hand-edited, written by an older version, or point at
+  /// deleted files; none of that may panic startup or open an empty shell source.
   pub fn normalized(mut self) -> Self {
     let mut index_of: HashMap<String, usize> = HashMap::new();
     let mut remap: Vec<Option<usize>> = Vec::with_capacity(self.sources.len());
@@ -139,7 +139,7 @@ impl SessionState {
         .map(str::trim)
         .is_none_or(str::is_empty)
       {
-        // 无路径 = `:memory:`。记住它没有意义：重启后是另一个空库。
+        // No path means `:memory:`, which is pointless to remember: a new empty db each run.
         remap.push(None);
         continue;
       }
@@ -157,10 +157,10 @@ impl SessionState {
     self
   }
 
-  /// 丢掉磁盘上已经不存在的条目，返回被丢弃的路径。
+  /// Drop entries whose file is gone, returning the dropped paths.
   ///
-  /// 文件被删 / 被移到别处 / 网络驱动器未挂载都属于这种情况。静默跳过比
-  /// 启动后逐个弹「打开失败」要好，调用方可以用返回值在状态栏说明一句。
+  /// Covers deleted / moved files and unmounted network drives. Skipping silently beats
+  /// one "open failed" dialog per entry; callers can use the return value in the status bar.
   pub fn retain_existing(&mut self) -> Vec<String> {
     let mut missing = Vec::new();
     let mut remap: Vec<Option<usize>> = Vec::with_capacity(self.sources.len());
@@ -186,13 +186,13 @@ impl SessionState {
     if !missing.is_empty() {
       self.reindex(sources, remap);
     } else {
-      // 没有丢弃项时把刚 take 走的原样放回，避免无谓的重建。
+      // Nothing dropped: put the vector back instead of rebuilding it.
       self.sources = sources;
     }
     missing
   }
 
-  /// 按 `remap`（旧下标 → 新下标）重建数据源与标签。
+  /// Rebuild sources and tabs from `remap` (old index -> new index).
   fn reindex(&mut self, sources: Vec<DialectPayload>, remap: Vec<Option<usize>>) {
     let active_source = self
       .active_source
@@ -222,11 +222,11 @@ impl SessionState {
   }
 }
 
-/// 应用设置。字段与迁移前 `stores/setting.ts` 的 `defaultSettings` 一一对应。
+/// Application settings. One-to-one with `defaultSettings` in the old `stores/setting.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-  /// 浮点显示精度（`DataViewToolbar` 的精度开关）。
+  /// Float display precision (the precision switch of `DataViewToolbar`).
   pub precision: usize,
   pub table_font_family: String,
   pub main_font_family: String,
@@ -238,11 +238,11 @@ pub struct AppSettings {
   pub editor_theme: EditorTheme,
   pub ai: AiSettings,
   pub theme: ThemePreference,
-  /// 表格是否按精度美化浮点，迁移前默认开启。
+  /// Whether to round floats to that precision; on by default before the port.
   pub beautify: bool,
-  /// 每页行数上限，与 Tauri 版 `perPage` 默认值一致。
+  /// Rows per page, matching the old `perPage` default.
   pub per_page: usize,
-  /// 上次会话。字段缺省（旧配置文件）时是空会话，等价于「不恢复」。
+  /// Last session. Missing (old config files) means empty, i.e. restore nothing.
   pub session: SessionState,
 }
 
@@ -267,8 +267,8 @@ impl Default for AppSettings {
   }
 }
 
-/// 迁移前 `defaultSettings.main_font_family` 是 4 段候选字体拼成的 CSS 列表。
-/// GPUI 只接受单一字体族，这里收窄到各平台的实际可用字体。
+/// The old `defaultSettings.main_font_family` was a 4-entry CSS font stack; GPUI takes a
+/// single family, so this narrows it to the fonts actually available per platform.
 const DEFAULT_MAIN_FONT: &str = if cfg!(target_os = "windows") {
   "Segoe UI"
 } else if cfg!(target_os = "macos") {
@@ -278,20 +278,20 @@ const DEFAULT_MAIN_FONT: &str = if cfg!(target_os = "windows") {
 };
 
 impl AppSettings {
-  /// 与默认值合并：用于「旧文件缺字段」的场景，保证新字段拿到当前默认值。
+  /// Merge with defaults, so new fields get today's values when an old file lacks them.
   pub fn merged_with_defaults(self) -> Self {
     self
   }
 }
 
-/// 设置服务：持有文件路径，负责读写。
+/// Settings service: owns the path and does the reading and writing.
 #[derive(Debug, Clone)]
 pub struct SettingsService {
   path: PathBuf,
 }
 
 impl SettingsService {
-  /// 默认位置：`<config_dir>/duckling/settings.json`。
+  /// Default location: `<config_dir>/duckling/settings.json`.
   pub fn with_default_path() -> Self {
     let base = dirs::config_dir()
       .or_else(dirs::home_dir)
@@ -309,10 +309,10 @@ impl SettingsService {
     &self.path
   }
 
-  /// 读设置。文件不存在返回默认值；解析失败也返回默认值，但会留下日志与错误。
+  /// Read settings. A missing file yields defaults; a parse failure yields defaults plus a log.
   ///
-  /// 故意让「解析失败」可被调用方感知：返回 `(settings, Option<错误>)` 太别扭，
-  /// 这里改为记录告警并额外提供 [`Self::load_strict`]。
+  /// Failures stay observable: rather than return `(settings, Option<Error>)`, this logs a
+  /// warning and [`Self::load_strict`] exists for callers that need the error.
   pub fn load(&self) -> AppSettings {
     match self.load_strict() {
       Ok(settings) => settings,
@@ -320,13 +320,13 @@ impl SettingsService {
         AppSettings::default()
       }
       Err(err) => {
-        log::warn!("读取设置失败，使用默认值（{}）: {err}", self.path.display());
+        log::warn!("读取设置失败, 使用默认值（{}）: {err}", self.path.display());
         AppSettings::default()
       }
     }
   }
 
-  /// 严格读：文件缺失即错误。单元测试与「导入配置」用这个。
+  /// Strict read: a missing file is an error. Used by tests and config import.
   pub fn load_strict(&self) -> Result<AppSettings> {
     let text =
       std::fs::read_to_string(&self.path).map_err(|e| ServiceError::io_at(&self.path, e))?;
@@ -334,7 +334,7 @@ impl SettingsService {
     Ok(settings)
   }
 
-  /// 原子写：先写临时文件再 rename，避免半截文件覆盖掉可用配置。
+  /// Atomic write: temp file then rename, so a half-written file never replaces a good one.
   pub fn save(&self, settings: &AppSettings) -> Result<()> {
     if let Some(parent) = self.path.parent() {
       std::fs::create_dir_all(parent).map_err(|e| ServiceError::io_at(parent, e))?;
@@ -344,7 +344,7 @@ impl SettingsService {
     let tmp = self.path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| ServiceError::io_at(&tmp, e))?;
 
-    // Windows 上 rename 到已存在的文件会失败，先删目标。
+    // On Windows, renaming onto an existing file fails, so remove the target first.
     if self.path.exists() {
       std::fs::remove_file(&self.path).map_err(|e| ServiceError::io_at(&self.path, e))?;
     }
@@ -400,7 +400,7 @@ mod tests {
     assert_eq!(settings.precision, 6);
     assert_eq!(settings.per_page, AppSettings::default().per_page);
     assert_eq!(settings.ai.model, AppSettings::default().ai.model);
-    // 旧配置文件没有 `session` 字段：等价于「不恢复上次会话」，而不是解析失败。
+    // Old config files have no `session` field: that means "restore nothing", not a parse error.
     assert!(settings.session.is_empty());
   }
 
@@ -444,13 +444,13 @@ mod tests {
       sources: vec![memory, a.clone(), a.clone(), b.clone()],
       active_source: Some(3),
       tabs: vec![
-        // 指向被丢弃的 `:memory:`，整条丢。
+        // Points at a dropped `:memory:` source; drop the tab.
         SessionTab {
           source: 0,
           target: "ghost".into(),
           ..SessionTab::default()
         },
-        // 指向重复项，重映射到第一次出现的下标。
+        // Duplicate target; remap to the first occurrence.
         SessionTab {
           source: 2,
           target: "main.t".into(),

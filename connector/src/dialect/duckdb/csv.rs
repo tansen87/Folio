@@ -172,7 +172,7 @@ fn import_with_split(
     return Err("CSV file has no data rows".to_string());
   }
 
-  // --- Fast path: single chunk — import directly, no temp tables ---
+  // --- Fast path: single chunk - import directly, no temp tables ---
   if chunk_files.len() == 1 {
     let chunk_path_str = chunk_files[0]
       .to_str()

@@ -1,47 +1,47 @@
 # AGENTS.md
 
-面向 AI 编码代理的项目说明书。人类读者请看 [README.md](./README.md)，设计依据看
-[docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md)。
+面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
+[docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间：2026-12-02 · 基线提交 `d206a88`（P2 收尾）+ 未提交的「会话恢复」改动 ·
+> 校准时间: 2026-12-02 · 基线提交 `d206a88`（P2 收尾）+ 未提交的「会话恢复」改动 ·
 > `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`cargo test --workspace` 均已本地跑通
-> （`tests/tab_drag.rs` 有 2 条 `#[ignore]`，原因见 §9）。
-> 修改本文件时请同步更新这两行，否则下次阅读者会按过期信息动手。
+> （`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9）.
+> 修改本文件时请同步更新这两行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
 
-DUCKLING 是一个**轻量本地数据浏览器**：快速查看 DuckDB / parquet / csv / xlsx，不做完整的数据库管理工具。
-Rust + [GPUI](https://github.com/zed-industries/zed)（经 `gpui-kit` 封装）渲染，**没有任何 Web 前端**。
+DUCKLING 是一个**轻量本地数据浏览器**: 快速查看 DuckDB / parquet / csv / xlsx, 不做完整的数据库管理工具.
+Rust + [GPUI](https://github.com/zed-industries/zed)（经 `gpui-kit` 封装）渲染, **没有任何 Web 前端**.
 
-当前处于 **Tauri → GPUI 迁移**的中段：P0（可行性）、P1（只读浏览）、P2（SQL 编辑 + 写入）已完成，
-P3（增强功能）/ P4（系统集成）/ P5（打包）未做。仓库里 `src/`、`src-tauri/` 已被移除，
-README 仍停留在"P0 脚手架"的描述，属于已知过期文档——**以代码和 `docs/` 为准**。
+当前处于 **Tauri → GPUI 迁移**的中段: P0（可行性）、P1（只读浏览）、P2（SQL 编辑 + 写入）已完成, 
+P3（增强功能）/ P4（系统集成）/ P5（打包）未做.仓库里 `src/`、`src-tauri/` 已被移除, 
+README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代码和 `docs/` 为准**.
 
-关键含义：这不是"随便加功能的普通 Rust 项目"，**每个模块都对应迁移文档的某一节**。
-动手前先找到对应章节，读它的约束，比读代码更快。
+关键含义: 这不是"随便加功能的普通 Rust 项目", **每个模块都对应迁移文档的某一节**.
+动手前先找到对应章节, 读它的约束, 比读代码更快.
 
 ## 2. 目录地图
 
 | 路径 | 职责 | 什么时候看 |
 | --- | --- | --- |
-| `connector/` | 数据层。`dialect::{duckdb,file,folder}` 三种数据源 + `writer`（导出）+ `types`（DTO）+ `utils` | 要改 SQL 生成、读文件、写 CSV/Parquet/XLSX |
-| `crates/app-service/` | 服务层。原 14 个 Tauri command 改成普通方法，**不依赖 gpui** | 要加数据操作、改设置持久化、改错误分类、改 SQL 补全 |
-| `crates/app-ui/` | 视图层。`app.rs` 根视图、`state.rs` 状态、`views/`、`components/`、`dialogs/`、`theme.rs` | 几乎所有 UI 改动 |
-| `crates/duckling-gpui/` | 二进制入口。`main.rs` 建窗口 + `p0/` 历史验证视图 | 改启动流程、环境变量、窗口参数 |
-| `docs/tauri-to-gpui-migration.md` | **唯一权威设计文档**（1300 行），含分层、命令映射、组件映射、风险、验收 | 做任何非琐碎改动前 |
+| `connector/` | 数据层.`dialect::{duckdb,file,folder}` 三种数据源 + `writer`（导出）+ `types`（DTO）+ `utils` | 要改 SQL 生成、读文件、写 CSV/Parquet/XLSX |
+| `crates/app-service/` | 服务层.原 14 个 Tauri command 改成普通方法, **不依赖 gpui** | 要加数据操作、改设置持久化、改错误分类、改 SQL 补全 |
+| `crates/app-ui/` | 视图层.`app.rs` 根视图、`state.rs` 状态、`views/`、`components/`、`dialogs/`、`theme.rs` | 几乎所有 UI 改动 |
+| `crates/duckling-gpui/` | 二进制入口.`main.rs` 建窗口 + `p0/` 历史验证视图 | 改启动流程、环境变量、窗口参数 |
+| `docs/tauri-to-gpui-migration.md` | **唯一权威设计文档**（1300 行）, 含分层、命令映射、组件映射、风险、验收 | 做任何非琐碎改动前 |
 | `docs/p0-report.md` | P0 实测结论（性能、IME、阻塞卸载） | 怀疑性能/输入法问题时 |
 | `scripts/p0-verify.sh` | P0 四项一键复现 | 升级 `gpui-kit` 后回归 |
 
-`app-service` 内部按域拆分，改哪块一目了然：`db_service.rs`（查询/导出/CSV 导入）、`dialect.rs`
-（数据源描述 + 连接构造 + 缓存键）、`settings.rs`（JSON 配置）、`sql_completion.rs`（补全/悬停，
-纯函数，922 行是最大单文件）、`sql_format.rs`（格式化 + 剥离分页包装）、`export.rs`（格式与分隔符校验）、
-`error.rs`（`ServiceError`）。
+`app-service` 内部按域拆分, 改哪块一目了然: `db_service.rs`（查询/导出/CSV 导入）、`dialect.rs`
+（数据源描述 + 连接构造 + 缓存键）、`settings.rs`（JSON 配置）、`sql_completion.rs`（补全/悬停, 
+纯函数, 922 行是最大单文件）、`sql_format.rs`（格式化 + 剥离分页包装）、`export.rs`（格式与分隔符校验）、
+`error.rs`（`ServiceError`）.
 
-`app-ui` 内部：`state.rs` 是状态中心（`AppState` / `DbList` / `TabManager`），`table_data.rs` 管
-`RecordBatch` 与分页簿记，`tree_data.rs` 是树的数据模型（可无窗口单测），
+`app-ui` 内部: `state.rs` 是状态中心（`AppState` / `DbList` / `TabManager`）, `table_data.rs` 管
+`RecordBatch` 与分页簿记, `tree_data.rs` 是树的数据模型（可无窗口单测）, 
 `components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件；
-`app.rs` 里侧栏 = 数据源列表（`render_source_list`）+ 结构树，切换逻辑在
-`activate_source` / `close_source` / `show_tree_for`。
+`app.rs` 里侧栏 = 数据源列表（`render_source_list`）+ 结构树, 切换逻辑在
+`activate_source` / `close_source` / `show_tree_for`.
 
 ## 3. 硬约束（违反即返工）
 
@@ -51,17 +51,17 @@ README 仍停留在"P0 脚手架"的描述，属于已知过期文档——**以
 duckling-gpui → app-ui → app-service → connector
 ```
 
-- `app-service` 不得依赖 `gpui`（否则失去无窗口单测能力）。
-- `app-ui` 不得直接调用 `connector` 的**逻辑**，只消费 `app-service` 暴露的 DTO。
-  唯一现存例外：`app-ui/src/tree_data.rs` 引入 `connector::types::TreeNode` 作为入参类型
-  （理由见该文件头注释）。**不要扩大这个例外**。
+- `app-service` 不得依赖 `gpui`（否则失去无窗口单测能力）.
+- `app-ui` 不得直接调用 `connector` 的**逻辑**, 只消费 `app-service` 暴露的 DTO.
+  唯一现存例外: `app-ui/src/tree_data.rs` 引入 `connector::types::TreeNode` 作为入参类型
+  （理由见该文件头注释）.**不要扩大这个例外**.
 
 **3.2 阻塞调用必须离开 UI 线程**
 
-`connector` 的 `async fn` 内部是**纯同步**的 DuckDB 调用（`Connection` trait 上的 `async` 只是历史包袱）。
-在主线程 `.await` 会冻结窗口——P0 实测：200 万行查询主线程 300ms 内心跳 +0，卸载后同期心跳 +12。
+`connector` 的 `async fn` 内部是**纯同步**的 DuckDB 调用（`Connection` trait 上的 `async` 只是历史包袱）.
+在主线程 `.await` 会冻结窗口--P0 实测: 200 万行查询主线程 300ms 内心跳 +0, 卸载后同期心跳 +12.
 
-现有写法（照抄即可，`app.rs` 的 `open_payload`、`table_view.rs` 的 `reload` 都是这个形状）：
+现有写法（照抄即可, `app.rs` 的 `open_payload`、`table_view.rs` 的 `reload` 都是这个形状）: 
 
 ```rust
 cx.spawn(async move |this, cx| {
@@ -75,164 +75,165 @@ cx.spawn(async move |this, cx| {
 .detach();
 ```
 
-注意：文档 §8.1.1 设想的 `DbService::run_blocking` 辅助方法**并未实现**，实际是各调用点内联
-`background_executor().spawn` + `pollster::block_on`。新增调用点沿用内联写法，不要臆造 API。
+注意: 文档 §8.1.1 设想的 `DbService::run_blocking` 辅助方法**并未实现**, 实际是各调用点内联
+`background_executor().spawn` + `pollster::block_on`.新增调用点沿用内联写法, 不要臆造 API.
 
 **3.3 不要让 panic 逃逸**
 
-在 `background_executor` 上 panic 表现为"任务静默消失"，UI 只会一直转圈，且没有堆栈到用户。
-新增代码不写 `unwrap()` / `expect()`（除测试），错误用 `?` 或 `Result` 传播；
-历史提交 `fix: 替换所有可能panic的unwrap()调用` 就是为此。
+在 `background_executor` 上 panic 表现为"任务静默消失", UI 只会一直转圈, 且没有堆栈到用户.
+新增代码不写 `unwrap()` / `expect()`（除测试）, 错误用 `?` 或 `Result` 传播；
+历史提交 `fix: 替换所有可能panic的unwrap()调用` 就是为此.
 
 **3.4 外部输入先校验再进服务层**
 
-`connector::dialect::duckdb::csv::csv2duckdb` 内部对 `Path::parent()` 直接 `unwrap()`。
-空路径会在后台线程 panic。所以对话框必须走 `LoadCsvOptions::normalized_path()`
-（校验空路径、文件存在、表名、引号长度）再调用 `DbService::load_csv`。
-同类问题：导出格式与分隔符要先经 `ExportFormat::resolve` / `normalize_separator` 校验。
+`connector::dialect::duckdb::csv::csv2duckdb` 内部对 `Path::parent()` 直接 `unwrap()`.
+空路径会在后台线程 panic.所以对话框必须走 `LoadCsvOptions::normalized_path()`
+（校验空路径、文件存在、表名、引号长度）再调用 `DbService::load_csv`.
+同类问题: 导出格式与分隔符要先经 `ExportFormat::resolve` / `normalize_separator` 校验.
 
 **3.5 `gpui-kit` 锁死在 `=0.11.0`**
 
-用到 `gpui-kit` 的两个 crate（`app-ui`、`duckling-gpui`）都精确锁版本。升级必须独立 PR，并复跑
-`scripts/p0-verify.sh` 的 IME / 性能项——0.11 自身就是 6 个 breaking 版本之一。
+用到 `gpui-kit` 的两个 crate（`app-ui`、`duckling-gpui`）都精确锁版本.升级必须独立 PR, 并复跑
+`scripts/p0-verify.sh` 的 IME / 性能项--0.11 自身就是 6 个 breaking 版本之一.
 
 **3.6 代码风格**
 
-- 2 空格缩进、100 列、Unix 换行（根 `rustfmt.toml`），`cargo fmt` 直接生效。
-- edition 2024，代码里大量使用 let-chains（`if let Some(x) = a && let Some(y) = b`），这是允许的。
-- **注释、文档、错误文案一律中文**。模块顶部写 `//!` 说明"为什么这么设计"，
-  并标注对应迁移文档章节（`§8.1.1` 这种引用随处可见，请延续）。
+- 2 空格缩进、100 列、Unix 换行（根 `rustfmt.toml`）, `cargo fmt` 直接生效.
+- edition 2024, 代码里大量使用 let-chains（`if let Some(x) = a && let Some(y) = b`）, 这是允许的.
+- **代码注释一律英文**（精简、保留 `§x.y` 引用和关键约束, 不加废话）；**字符串字面量
+  仍用中文**--UI 文案、错误提示、断言消息不要翻译.模块顶部写 `//!` 说明"为什么这么设计", 
+  并标注对应迁移文档章节（`§8.1.1` 这种引用随处可见, 请延续）.
 
-**3.7 `h_flex()` 会在交叉轴居中，不是 `flex_row()` 的简写**
+**3.7 `h_flex()` 会在交叉轴居中, 不是 `flex_row()` 的简写**
 
-`gpui-base` 的 `h_flex()` 是「交叉轴居中」的行容器（`styled.rs` 开头的注释写明了，
-与 `v_flex()` 的拉伸不对称）。把一个需要撑满高度的子树（表格、编辑器、滚动区）
-直接放进 `h_flex()`，它只会有内容高度——`DataTable` 于是只画出表头，数据行一行都不显示，
-而工具栏、表头、行数统计全都正常，看上去像「查询没返回数据」。
+`gpui-base` 的 `h_flex()` 是「交叉轴居中」的行容器（`styled.rs` 开头的注释写明了, 
+与 `v_flex()` 的拉伸不对称）.把一个需要撑满高度的子树（表格、编辑器、滚动区）
+直接放进 `h_flex()`, 它只会有内容高度--`DataTable` 于是只画出表头, 数据行一行都不显示, 
+而工具栏、表头、行数统计全都正常, 看上去像「查询没返回数据」.
 
-规则：需要横排又要撑满，用 `div().flex().flex_row()`；若坚持用 `h_flex()`，
-子元素必须自带 `h_full()`（`AppRoot` 的主内容区就是这么写的）。
+规则: 需要横排又要撑满, 用 `div().flex().flex_row()`；若坚持用 `h_flex()`, 
+子元素必须自带 `h_full()`（`AppRoot` 的主内容区就是这么写的）.
 
-`tests/query_grid_render.rs` 在无头窗口里真的画一帧，断言 `table-inner` 远高于表头带，
-改布局前先跑它。
+`tests/query_grid_render.rs` 在无头窗口里真的画一帧, 断言 `table-inner` 远高于表头带, 
+改布局前先跑它.
 
 ## 4. 命令
 
 ```bash
-# 编译检查（最先跑，快）
+# 编译检查（最先跑, 快）
 cargo check --workspace --all-targets
 
-# 日常运行（dev profile，编译快、运行慢）
+# 日常运行（dev profile, 编译快、运行慢）
 cargo run -p duckling-gpui
 
-# 性能相关必须用 spike profile：依赖全优化、自身增量编译，避免 debug 下的假阴性
+# 性能相关必须用 spike profile: 依赖全优化、自身增量编译, 避免 debug 下的假阴性
 cargo build -p duckling-gpui --profile spike
 ./target/spike/duckling-gpui         # Windows 下带 .exe
 
 # 测试
 cargo test --workspace
-cargo test -p app-service            # 数据链路，最有价值
+cargo test -p app-service            # 数据链路, 最有价值
 cargo test -p app-ui                 # 纯逻辑单测 + 无头窗口测试（Ctrl-Enter 派发、拖拽落点）
 
-# 提交前门禁（CI 未配置，必须本地执行）
+# 提交前门禁（CI 未配置, 必须本地执行）
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-启动时的环境变量：
+启动时的环境变量: 
 
 | 变量 | 作用 |
 | --- | --- |
 | （不设） | 正常启动 P1/P2 主界面 |
 | `DUCKLING_OPEN=<path>` | 直接打开 .duckdb / 文件夹 / 单文件（文件关联会复用这条路径） |
-| `DUCKLING_P0=hello\|table\|ime\|duckdb` | 进入历史 P0 验证视图，用于回归 |
+| `DUCKLING_P0=hello\|table\|ime\|duckdb` | 进入历史 P0 验证视图, 用于回归 |
 | `RUST_LOG=info` | 日志（`env_logger`） |
 
-**Windows**：DuckDB 需要 [VC++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)，
-构建期与运行期都需要。DuckDB 相关功能莫名失败先查这一条。
+**Windows**: DuckDB 需要 [VC++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist), 
+构建期与运行期都需要.DuckDB 相关功能莫名失败先查这一条.
 
 ## 5. 架构不变量
 
-- **状态只有一份**：`AppState` 是唯一 `Entity`，各视图持句柄而非复制数据。改状态必须同时 `cx.notify()`。
-- **标签的唯一事实来源是 `TabManager`**：顺序、激活项、查询文本都在 `tabs: Vec<Tab>` 里；
-  `AppRoot` 只维护 `tab_id → Entity` 的映射，视图随标签关闭一起丢弃，不需要额外清理路径。
-- **连接按 `DialectPayload::key()`（方言|路径|cwd）缓存**在 `DbService`，缓存的**是连接对象而非句柄**；
-  `:memory:` 因此同一 key 共享同一份内存库（这是行为修正，文档 §8.1 要求与产品确认语义）。
-  关闭数据源本应调 `evict()`，但 UI 侧目前**没有"关闭数据源"入口**（`db_list.remove` / `evict` 都没被调用）。
-  接线时要同时清 `DbService` 连接缓存与 `AppState.cache`。
-- **数据流**：UI → `DbService` 方法 → `Connection` trait → `RawArrowData` → `QueryResult`
-  （`batch + total + sql + elapsed_ms`）。`ArrowResponse` 已删除，不要复活。
-- **渲染零拷贝**：`RecordBatch` 的列直接 `downcast_ref::<StringArray>()` 读，禁止先转
-  `Vec<Vec<String>>`；单元格格式化（Decimal 补零、时间、浮点精度）只对可见行调用。
-  默认每页 500 行。
-  唯一例外是**列宽测量**：`DataGridDelegate::measure_column` 会采样每列前 64 行，
-  用 `WindowTextSystem::layout_line` 量真实文本宽度（结果缓存在委托里，`set_data` 时清空）。
-  不要退回「按 Arrow 类型给常数」——`VARCHAR` 里的 `2004-01-23 06:39:30 +08:00`
-  会被 170px 截断，这正是「最右边的数据查看不全」的成因。`tests/query_grid_render.rs`
-  的两条用例分别钉住「量得准」与「横向滚得到」。
-- **错误分类在类型上**：`connector` 用 `anyhow`，跨层统一由 `ServiceError::query()` 收敛到
-  `Query`；UI 按变体 `match` 渲染，**不要解析错误字符串**。
-- **快捷键**：action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`，`init()` 里 `cx.bind_keys`。
-  根元素上的无谓词绑定优先级高于 `Input` 内部的绑定——`Ctrl-Enter` 靠这一点抢在编辑器换行之前执行，
-  `tests/ctrl_enter.rs` 钉住了该顺序，别把它挪进编辑器内部。
-- **会话只存配置，不存结果**：`AppSettings.session`（`SessionState`）记数据源与标签，
-  标签用「数据源下标」而不是 `db_id`（后者是运行期编号，重启会重排）。写盘点是打开数据源、
+- **状态只有一份**: `AppState` 是唯一 `Entity`, 各视图持句柄而非复制数据.改状态必须同时 `cx.notify()`.
+- **标签的唯一事实来源是 `TabManager`**: 顺序、激活项、查询文本都在 `tabs: Vec<Tab>` 里；
+  `AppRoot` 只维护 `tab_id → Entity` 的映射, 视图随标签关闭一起丢弃, 不需要额外清理路径.
+- **连接按 `DialectPayload::key()`（方言|路径|cwd）缓存**在 `DbService`, 缓存的**是连接对象而非句柄**；
+  `:memory:` 因此同一 key 共享同一份内存库（这是行为修正, 文档 §8.1 要求与产品确认语义）.
+  关闭数据源本应调 `evict()`, 但 UI 侧目前**没有"关闭数据源"入口**（`db_list.remove` / `evict` 都没被调用）.
+  接线时要同时清 `DbService` 连接缓存与 `AppState.cache`.
+- **数据流**: UI → `DbService` 方法 → `Connection` trait → `RawArrowData` → `QueryResult`
+  （`batch + total + sql + elapsed_ms`）.`ArrowResponse` 已删除, 不要复活.
+- **渲染零拷贝**: `RecordBatch` 的列直接 `downcast_ref::<StringArray>()` 读, 禁止先转
+  `Vec<Vec<String>>`；单元格格式化（Decimal 补零、时间、浮点精度）只对可见行调用.
+  默认每页 500 行.
+  唯一例外是**列宽测量**: `DataGridDelegate::measure_column` 会采样每列前 64 行, 
+  用 `WindowTextSystem::layout_line` 量真实文本宽度（结果缓存在委托里, `set_data` 时清空）.
+  不要退回「按 Arrow 类型给常数」--`VARCHAR` 里的 `2004-01-23 06:39:30 +08:00`
+  会被 170px 截断, 这正是「最右边的数据查看不全」的成因.`tests/query_grid_render.rs`
+  的两条用例分别钉住「量得准」与「横向滚得到」.
+- **错误分类在类型上**: `connector` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
+  `Query`；UI 按变体 `match` 渲染, **不要解析错误字符串**.
+- **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.
+  根元素上的无谓词绑定优先级高于 `Input` 内部的绑定--`Ctrl-Enter` 靠这一点抢在编辑器换行之前执行, 
+  `tests/ctrl_enter.rs` 钉住了该顺序, 别把它挪进编辑器内部.
+- **会话只存配置, 不存结果**: `AppSettings.session`（`SessionState`）记数据源与标签, 
+  标签用「数据源下标」而不是 `db_id`（后者是运行期编号, 重启会重排）.写盘点是打开数据源、
   开关/重排/切换标签、以及 `on_app_quit` / `on_window_closed` 的兜底；启动时
-  `AppRoot::restore_session` 先 `normalized()` 再 `retain_existing()`，缺文件的条目静默剔除。
-  恢复出来的非激活标签不立即查询，交给 `pending_refresh` 在首次选中时补查。
-- **侧栏是一棵多源合并树（v2）**：数据源列表已并入树，每个文件的根节点就是切换入口。
-  `DbTreeView` 持有 `Vec<SourceTree>`，节点在 `TreeState` 里的 id 是 `db_id + \u{1f} + TreeNode.path`
-  （不同库可能有同名表，直接用 path 会撞）；渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查。
-  点根 = `activate_source`（切当前源 + 展开），双击表 = `open_node(db_id, node)`（先激活源再开标签），
-  点标签 = `select_tab` 里把 `db_list.active` 跟着改。**新增的切换入口必须维持这三条的一致性**。
-- **搜索与过滤是纯数据层**：`SourceTree::filtered` / `count_matches`（根名命中保留整棵，否则留命中分支），
-  `DbTreeView::rebuild` 只负责摊平成 `TreeItem`。列表头的「N 个数据源 / N 个匹配」来自这两个数。
-- **单文件数据源没有子节点**：`SourceTree.openable_root` 存文件自身（`File(ext)`），双击根打开；
-  不要为了「有子节点」再造一个同名节点。
-- **dash 层级在数据层拍平**：DuckDB 的 connector 返回 `root → database → schema`，数据源根已经代表
-  那个 database，`SourceTree::new` 会跳过这一层，否则侧栏出现「G10.duckdb > G10」的重复。
-- **数据源 id 必须是自增计数器**（`DbList::new_id`）：支持关闭数据源后，`items.len() + 1`
-  会产生重复 id，标签与表缓存都会指错库。
+  `AppRoot::restore_session` 先 `normalized()` 再 `retain_existing()`, 缺文件的条目静默剔除.
+  恢复出来的非激活标签不立即查询, 交给 `pending_refresh` 在首次选中时补查.
+- **侧栏是一棵多源合并树（v2）**: 数据源列表已并入树, 每个文件的根节点就是切换入口.
+  `DbTreeView` 持有 `Vec<SourceTree>`, 节点在 `TreeState` 里的 id 是 `db_id + \u{1f} + TreeNode.path`
+  （不同库可能有同名表, 直接用 path 会撞）；渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查.
+  点根 = `activate_source`（切当前源 + 展开）, 双击表 = `open_node(db_id, node)`（先激活源再开标签）, 
+  点标签 = `select_tab` 里把 `db_list.active` 跟着改.**新增的切换入口必须维持这三条的一致性**.
+- **搜索与过滤是纯数据层**: `SourceTree::filtered` / `count_matches`（根名命中保留整棵, 否则留命中分支）, 
+  `DbTreeView::rebuild` 只负责摊平成 `TreeItem`.列表头的「N 个数据源 / N 个匹配」来自这两个数.
+- **单文件数据源没有子节点**: `SourceTree.openable_root` 存文件自身（`File(ext)`）, 双击根打开；
+  不要为了「有子节点」再造一个同名节点.
+- **dash 层级在数据层拍平**: DuckDB 的 connector 返回 `root → database → schema`, 数据源根已经代表
+  那个 database, `SourceTree::new` 会跳过这一层, 否则侧栏出现「G10.duckdb > G10」的重复.
+- **数据源 id 必须是自增计数器**（`DbList::new_id`）: 支持关闭数据源后, `items.len() + 1`
+  会产生重复 id, 标签与表缓存都会指错库.
 
 ## 6. 常见改动配方
 
 | 想做什么 | 动哪里 | 注意 |
 | --- | --- | --- |
-| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO，返回值别泄漏 `connector` 私有类型；错误走 `ServiceError` |
-| 加一种数据源方言 | `dialect.rs::build_connection` + `connector/src/dialect/<new>/` 实现 `Connection` | 缓存键已含 dialect，无需改 `key()` |
-| 加视图/标签类型 | `state.rs` 的 `TabKind` + `TabManager` + `app.rs` 的 `TabView` 枚举与分派 | 三处必须同步，否则标签打开后空白 |
-| 加对话框 | `app-ui/src/dialogs/`，参考 `load_csv.rs`（持久 `Entity` + 校验 + 后台任务 + 成功后回调） | 关闭再打开要保留上次输入，所以对话框实体挂在 `AppRoot` 上而不是临时 `cx.new` |
+| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO, 返回值别泄漏 `connector` 私有类型；错误走 `ServiceError` |
+| 加一种数据源方言 | `dialect.rs::build_connection` + `connector/src/dialect/<new>/` 实现 `Connection` | 缓存键已含 dialect, 无需改 `key()` |
+| 加视图/标签类型 | `state.rs` 的 `TabKind` + `TabManager` + `app.rs` 的 `TabView` 枚举与分派 | 三处必须同步, 否则标签打开后空白 |
+| 加对话框 | `app-ui/src/dialogs/`, 参考 `load_csv.rs`（持久 `Entity` + 校验 + 后台任务 + 成功后回调） | 关闭再打开要保留上次输入, 所以对话框实体挂在 `AppRoot` 上而不是临时 `cx.new` |
 | 加快捷键 | `lib.rs` 的 `actions!` + `init()` 的 `bind_keys` + 在根视图 `on_action` 处理 | 先确认不与 Kit 内置绑定冲突 |
-| 改配色 | `app-ui/src/theme.rs`，只改 `light_colors()` / `dark_colors()` | 色值必须逐条抄旧版 `globals.css`，不做"凭感觉重设计" |
-| 改表结构索引/补全 | `app-service/src/sql_completion.rs`（纯函数，先写测试） | `SchemaMap` 用 `BTreeMap` 是为补全顺序稳定，别换成 `HashMap` |
-| 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4，校验先于执行 |
+| 改配色 | `app-ui/src/theme.rs`, 只改 `light_colors()` / `dark_colors()` | 色值必须逐条抄旧版 `globals.css`, 不做"凭感觉重设计" |
+| 改表结构索引/补全 | `app-service/src/sql_completion.rs`（纯函数, 先写测试） | `SchemaMap` 用 `BTreeMap` 是为补全顺序稳定, 别换成 `HashMap` |
+| 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4, 校验先于执行 |
 | 改「上次会话」 | `settings.rs::SessionState`（DTO + 归一化）· `state.rs::session_snapshot`（快照）· `app.rs::restore_session`（恢复） | 三处字段要一起加；下标语义见 §5 |
-| 改侧栏树 / 多数据源 | `views/database_tree.rs`（面板、行、搜索、右键）· `tree_data.rs::SourceTree`（过滤与计数）· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀，别退回裸 path |
+| 改侧栏树 / 多数据源 | `views/database_tree.rs`（面板、行、搜索、右键）· `tree_data.rs::SourceTree`（过滤与计数）· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀, 别退回裸 path |
 
 ## 7. 陷阱清单（都真实踩过）
 
-1. **`use gpui_kit::*` 会遮蔽 `#[test]`**：Kit 导出了 `test` 宏，glob 引入后测试模块编译期递归展开失败。
-   测试模块里用显式 `use gpui_kit::{App, Context, ...}`（`theme.rs` 顶部有注释说明）。
-2. **`hsl()` 必须除以 360**：`theme.rs` 的 `hsl(h, s, l)` 里 `h/360.`。GPUI 的 `hsla` 取 0–1 并把越界值
-   clamp 成 1，漏除会让所有颜色变成 360° 红色。
-3. **`blocking_*` 文件对话框在 GPUI 主线程会死锁**：用 `cx.prompt_for_paths(...)` 拿 oneshot 通道，
-   在 `cx.spawn` 里 `.await` 结果再 `this.update(...)`（`app.rs::pick_source`）。
-4. **`language("sql")` 不报错也不高亮**：`gpui-kit` 关闭 `tree-sitter-sql` 特性时会静默退化为纯文本。
-   改 `Cargo.toml` 特性时保留 `tree-sitter` + `tree-sitter-sql`。
-5. **标签拖拽的落点是"目标当前位置"**：`move_tab(id, to)` 语义是"把元素挪到这个下标"，
-   目标在右侧时删除会使其前移一位。`state.rs` 的测试锁住该语义，改之前先读它。
-6. **`TableData` 缓存 key 是 `db_id::target`**，切标签不重查；而 DROP 表 / CSV 重新导入后**没有**
-   自动失效逻辑。新增这类操作时必须同时清 `AppState.cache`，否则用户看到的是旧数据。
-7. **分页包装要从导出 SQL 里剥掉**：`SqlFormatter::strip_paging_wrapper` 带 `(?s)`；
-   历史上用不带该标志的正则，多行 SQL 会静默导出外层 select 而不是用户语句。
-8. **`QueryResult::total` 不等于 `batch.num_rows()`**：分页时是满足条件的总行数，UI 分页依赖它。
-9. **无头窗口测试只能覆盖"派发顺序"这类东西**：真实帧交互（拖拽重排、hover 弹层）仍需手工冒烟，
-   按文档 §11.1 逐条确认。
-10. **`persist_session` 是按「当前界面快照」回写的**：在 `db_list` 还空着的时候调用它，
-    会把刚修剪好的会话抹成空。启动恢复阶段修剪缺失文件后要直接 `settings_service.save(...)`，
-    不要走 `persist_session`。
+1. **`use gpui_kit::*` 会遮蔽 `#[test]`**: Kit 导出了 `test` 宏, glob 引入后测试模块编译期递归展开失败.
+   测试模块里用显式 `use gpui_kit::{App, Context, ...}`（`theme.rs` 顶部有注释说明）.
+2. **`hsl()` 必须除以 360**: `theme.rs` 的 `hsl(h, s, l)` 里 `h/360.`.GPUI 的 `hsla` 取 0-1 并把越界值
+   clamp 成 1, 漏除会让所有颜色变成 360° 红色.
+3. **`blocking_*` 文件对话框在 GPUI 主线程会死锁**: 用 `cx.prompt_for_paths(...)` 拿 oneshot 通道, 
+   在 `cx.spawn` 里 `.await` 结果再 `this.update(...)`（`app.rs::pick_source`）.
+4. **`language("sql")` 不报错也不高亮**: `gpui-kit` 关闭 `tree-sitter-sql` 特性时会静默退化为纯文本.
+   改 `Cargo.toml` 特性时保留 `tree-sitter` + `tree-sitter-sql`.
+5. **标签拖拽的落点是"目标当前位置"**: `move_tab(id, to)` 语义是"把元素挪到这个下标", 
+   目标在右侧时删除会使其前移一位.`state.rs` 的测试锁住该语义, 改之前先读它.
+6. **`TableData` 缓存 key 是 `db_id::target`**, 切标签不重查；而 DROP 表 / CSV 重新导入后**没有**
+   自动失效逻辑.新增这类操作时必须同时清 `AppState.cache`, 否则用户看到的是旧数据.
+7. **分页包装要从导出 SQL 里剥掉**: `SqlFormatter::strip_paging_wrapper` 带 `(?s)`；
+   历史上用不带该标志的正则, 多行 SQL 会静默导出外层 select 而不是用户语句.
+8. **`QueryResult::total` 不等于 `batch.num_rows()`**: 分页时是满足条件的总行数, UI 分页依赖它.
+9. **无头窗口测试只能覆盖"派发顺序"这类东西**: 真实帧交互（拖拽重排、hover 弹层）仍需手工冒烟, 
+   按文档 §11.1 逐条确认.
+10. **`persist_session` 是按「当前界面快照」回写的**: 在 `db_list` 还空着的时候调用它, 
+    会把刚修剪好的会话抹成空.启动恢复阶段修剪缺失文件后要直接 `settings_service.save(...)`, 
+    不要走 `persist_session`.
 
-## 8. 文档地图（按需读，不要通读 1300 行）
+## 8. 文档地图（按需读, 不要通读 1300 行）
 
 | 你要做的事 | 读迁移文档 |
 | --- | --- |
@@ -248,40 +249,40 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 9. 当前进度与已知缺口
 
-**已完成**：P0 四项验证、P1（数据源树、表格、分页、排序、列宽、主题）、P2（SQL 编辑与执行、
+**已完成**: P0 四项验证、P1（数据源树、表格、分页、排序、列宽、主题）、P2（SQL 编辑与执行、
 补全与悬停、格式化、导出 CSV/Parquet/XLSX、CSV 分块导入、多标签与拖拽重排）、
-会话恢复（重开上次的数据源与标签，SQL 文本一并带回；结果不恢复）、
-侧栏 v2（数据源并入树根：多库结构同屏、搜索跨源、点根切换、X 关库连带标签、`+` 打开文件；
-暖纸色 + 铜色刻度的主题令牌）。
+会话恢复（重开上次的数据源与标签, SQL 文本一并带回；结果不恢复）、
+侧栏 v2（数据源并入树根: 多库结构同屏、搜索跨源、点根切换、X 关库连带标签、`+` 打开文件；
+暖纸色 + 铜色刻度的主题令牌）.
 
-**未实现（文档已规划，代码里没有，别以为是自己漏看）**：
+**未实现（文档已规划, 代码里没有, 别以为是自己漏看）**: 
 
-- `schema_view`（独立 Schema 视图，P3）
-- AI 助手面板（旧 Tauri 版有，GPUI 版未移植；`AppSettings.ai` 字段已保留）
-- 通知历史列表（当前只弹 toast，历史是 P3）
+- `schema_view`（独立 Schema 视图, P3）
+- AI 助手面板（旧 Tauri 版有, GPUI 版未移植；`AppSettings.ai` 字段已保留）
+- 通知历史列表（当前只弹 toast, 历史是 P3）
 - 值查看器 `value_viewer`
-- 文件关联 / 双击启动（P4，`DUCKLING_OPEN` 已铺好路）
+- 文件关联 / 双击启动（P4, `DUCKLING_OPEN` 已铺好路）
 - 打包、签名、自动更新（P5）
-- **CI 未配置**：三平台构建与 lint 全靠本地执行
+- **CI 未配置**: 三平台构建与 lint 全靠本地执行
 
-**已知脏点**：`README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`；
-`app-ui` 对 `connector` 有一处类型级依赖（见 3.1）；`connector` 曾有 11 处历史 clippy 告警，
-已在 P2 收尾时清零——新增告警不要靠 `allow` 压掉，修掉或用 `#[expect]` 并写明原因。
-`tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`：`gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
-并用自己的 `Integer(i)` 当元素 id，`debug_selector` 不再注册，`drag_to("a-tab", …)` 定位不到。
-拖拽语义本身有 `state.rs::move_tab` 的单测兜底，丢掉的是「真实指针派发」这一层验证。
+**已知脏点**: `README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`；
+`app-ui` 对 `connector` 有一处类型级依赖（见 3.1）；`connector` 曾有 11 处历史 clippy 告警, 
+已在 P2 收尾时清零--新增告警不要靠 `allow` 压掉, 修掉或用 `#[expect]` 并写明原因.
+`tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
+并用自己的 `Integer(i)` 当元素 id, `debug_selector` 不再注册, `drag_to("a-tab", …)` 定位不到.
+拖拽语义本身有 `state.rs::move_tab` 的单测兜底, 丢掉的是「真实指针派发」这一层验证.
 
 ## 10. 提交与自检
 
-提交信息用 Conventional Commits 前缀（`feat:` / `fix:` / `refactor:` / `chore:` / `style:`），
-正文说清"为什么"；迁移相关提交标注阶段号（如 `(P2-6)`），便于与文档章节对齐。
+提交信息用 Conventional Commits 前缀（`feat:` / `fix:` / `refactor:` / `chore:` / `style:`）, 
+正文说清"为什么"；迁移相关提交标注阶段号（如 `(P2-6)`）, 便于与文档章节对齐.
 
-交付前自检：
+交付前自检: 
 
 - [ ] `cargo fmt --check` 与 `cargo clippy --workspace --all-targets -- -D warnings` 通过
 - [ ] 改动的 crate 单测通过；改了 `app-service` 就至少跑 `cargo test -p app-service`
 - [ ] 没有新增 `unwrap()` / `expect()`
 - [ ] 没有在主线程 `.await` 数据库调用
-- [ ] 没有让 `app-ui` 直接调用 `connector` 逻辑，或让 `app-service` 依赖 `gpui`
+- [ ] 没有让 `app-ui` 直接调用 `connector` 逻辑, 或让 `app-service` 依赖 `gpui`
 - [ ] 新模块顶部有中文 `//!` 说明 + 文档章节引用
-- [ ] 若改变验收行为，同步更新 `docs/tauri-to-gpui-migration.md` §11 与本文档 §9
+- [ ] 若改变验收行为, 同步更新 `docs/tauri-to-gpui-migration.md` §11 与本文档 §9

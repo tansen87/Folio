@@ -1,31 +1,34 @@
-//! SQL 编辑器（P2-1 / P2-2）：`EditorState` + tree-sitter-sql 高亮 + 补全 provider。
+//! SQL editor (P2-1 / P2-2): `EditorState` + tree-sitter-sql highlighting + completion provider.
 //!
-//! 替代旧版 `MonacoEditor.tsx` + `useRegister.tsx` + `completion.ts` +
-//! `analyze.ts`。能力对照见迁移方案 §5.6：
+//! Replaces the old `MonacoEditor.tsx` + `useRegister.tsx` + `completion.ts` +
+//! `analyze.ts`. Capability mapping is in migration plan §5.6:
 //!
-//! | 旧能力 | 现在 |
+//! | Old capability | Now |
 //! | --- | --- |
-//! | 文本编辑 / 撤销 | [`EditorState`]（`CodeEditor` 模式） |
-//! | 语法高亮 | `gpui-kit` 的 `tree-sitter-sql` 特性（`tree-sitter-sequel` 语法） |
-//! | 行号 / 代码折叠 | `EditorState::new` 默认开启，折叠依赖 tree-sitter |
-//! | 自动补全 | [`SqlCompletionProvider`] → `app_service::sql_completion` |
-//! | 悬停提示 | [`SqlHoverProvider`] → `sql_completion::SqlCompletion::hover` |
-//! | SQL 格式化 | `SqlFormatter`（工具栏按钮，不占编辑器） |
-//! | SQL 结构分析 | 补全用词法扫描（见 `sql_completion` 模块注释） |
+//! | Text editing / undo | [`EditorState`] (`CodeEditor` mode) |
+//! | Syntax highlighting | `gpui-kit`'s `tree-sitter-sql` feature (`tree-sitter-sequel`) |
+//! | Line numbers / code folding | `EditorState::new` on by default; folding needs tree-sitter |
+//! | Auto-completion | [`SqlCompletionProvider`] → `app_service::sql_completion` |
+//! | Hover tips | [`SqlHoverProvider`] → `sql_completion::SqlCompletion::hover` |
+//! | SQL formatting | `SqlFormatter` (toolbar button, not part of the editor) |
+//! | SQL structure analysis | Completion uses lexical scanning (see `sql_completion` docs) |
 //!
-//! **为什么高亮不需要额外配置**：`gpui-component` 在 `input::init` 里装了
-//! `LanguageProvider`，`EditorState::language("sql")` 会去
-//! `LanguageRegistry` 找同名语法。`gpui-kit` 打开 `tree-sitter-sql` 特性后
-//! `Language::Sql` 才存在；如果没开特性，`language("sql")` 会退化成纯文本
-//! （不报错、也不高亮），所以 Cargo.toml 里的特性必须保留。
+//! **Why highlighting needs no extra config**: `gpui-component` installs a
+//! `LanguageProvider` in `input::init`, and `EditorState::language("sql")`
+//! looks up a grammar by that name in `LanguageRegistry`. `Language::Sql`
+//! only exists once the `tree-sitter-sql` feature is enabled in `gpui-kit`;
+//! without it, `language("sql")` degrades to plain text (no error, no
+//! highlighting), so the feature in Cargo.toml must stay.
 //!
-//! **补全的触发方式**：与 Monaco 版一致，输入时按 `is_completion_trigger`
-//! 决定是否弹菜单；`Ctrl-Space` 走 `ShowCompletions`（Kit 自带绑定，作用域
-//! 是 `Input && mode == editor`，即 [`Editor`] 渲染出的元素）。EOF 不做处理。
+//! **Completion triggering**: same as the Monaco version - on input,
+//! `is_completion_trigger` decides whether to show the menu; `Ctrl-Space`
+//! goes through `ShowCompletions` (a Kit binding scoped to
+//! `Input && mode == editor`, i.e. the element rendered by [`Editor`]). EOF is ignored.
 //!
-//! **悬停提示**：`EditorState` 自己处理鼠标移动的防抖与弹层定位，我们只需
-//! 提供一个 [`HoverProvider`]。内容来自同一份补全素材，判定逻辑在
-//! `app_service::sql_completion::hover`（纯函数，可单测）。
+//! **Hover tips**: `EditorState` handles mouse-move debouncing and popup
+//! positioning itself; we only supply a [`HoverProvider`]. Content comes from
+//! the same completion source; the decision logic lives in
+//! `app_service::sql_completion::hover` (a pure function, unit-testable).
 
 use std::rc::Rc;
 
@@ -47,21 +50,21 @@ use lsp_types::{
   HoverContents, MarkupContent, MarkupKind, Position, Range as LspRange,
 };
 
-/// 补全素材的来源。编辑器每次请求补全都读一次，因此换库 / 换表后立即生效。
+/// Source of completion data, read on every request so DB/table switches apply immediately.
 pub type MetaSource = Rc<dyn Fn(&App) -> SqlCompletion>;
 
-/// 编辑器外壳：持有 `EditorState`、补全素材来源与变更回调。
+/// Editor shell: owns `EditorState`, the completion source and the change callback.
 pub struct SqlEditor {
   state: Entity<EditorState>,
   meta: MetaSource,
-  /// 上一次提交给 `EditorState` 的内容，用于避免「外部 set_value → 触发
-  /// Change → 又写回外部」的回环。
+  /// Last value pushed into `EditorState`; guards against the loop where an
+  /// external set_value triggers Change and writes back out.
   last_synced: String,
   _subscription: Subscription,
 }
 
 impl SqlEditor {
-  /// 创建编辑器。`on_change` 在每次内容变化后被调用（旧版 `onChange`）。
+  /// Create the editor. `on_change` runs after every content change (old `onChange`).
   pub fn new(
     window: &mut Window,
     cx: &mut Context<Self>,
@@ -81,8 +84,8 @@ impl SqlEditor {
         })
     });
 
-    // 补全 provider 必须在 `EditorState` 建好之后装，且装完要 `refresh`：
-    // 文档注释明确「运行时替换 provider 要等到下次文本变化才生效」。
+    // Install the completion provider after `EditorState` is built, then call
+    // `refresh`; runtime provider swaps only take effect on the next text change.
     let provider: Rc<dyn gpui_kit::component::input::CompletionProvider> =
       Rc::new(SqlCompletionProvider { meta: meta.clone() });
     let hover: Rc<dyn HoverProvider> = Rc::new(SqlHoverProvider { meta: meta.clone() });
@@ -119,7 +122,7 @@ impl SqlEditor {
     self.state.read(cx).value().to_string()
   }
 
-  /// 用外部内容覆盖编辑器。内容相同则不动，避免打断光标与撤销栈。
+  /// Overwrite the editor with external content. No-op if equal, sparing the cursor and undo stack.
   pub fn set_value(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
     if self.state.read(cx).value().as_ref() == value {
       return;
@@ -130,10 +133,10 @@ impl SqlEditor {
       .update(cx, |state, cx| state.set_value(value, window, cx));
   }
 
-  /// 当前选区文本；没有选区时返回 [`None`]（旧版 `getSelectionText`）。
+  /// Current selection text; [`None`] when there is no selection (old `getSelectionText`).
   ///
-  /// 旧版用它实现「只执行选中的那段 SQL」。`EditorState` 暴露的是字节偏移，
-  /// 这里按字符边界切，避免把中文注释切坏。
+  /// Backs "run only the selected SQL". `EditorState` exposes byte offsets, so
+  /// we cut on char boundaries to avoid splitting multi-byte comments.
   pub fn selection(&self, cx: &App) -> Option<String> {
     let state = self.state.read(cx);
     let range = state.selected_range();
@@ -146,7 +149,7 @@ impl SqlEditor {
     (start < end).then(|| text[start..end].to_string())
   }
 
-  /// 执行用文本：选区优先，其次全文（旧版 `getStmt`）。
+  /// Text to run: selection first, then the whole document (old `getStmt`).
   pub fn executable_sql(&self, cx: &App) -> Option<String> {
     self
       .selection(cx)
@@ -158,7 +161,7 @@ impl SqlEditor {
       .filter(|sql| !sql.is_empty())
   }
 
-  /// 当前补全素材（供测试与「表名补全」类断言使用）。
+  /// Current completion data (used by tests and table-name completion assertions).
   pub fn meta(&self, cx: &App) -> SqlCompletion {
     (self.meta)(cx)
   }
@@ -184,7 +187,7 @@ impl Render for SqlEditor {
   }
 }
 
-/// 按字节偏移切字符串时夹到最近的字符边界。
+/// Clamp a byte offset to the nearest char boundary.
 fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
   let mut offset = offset.min(text.len());
   while offset > 0 && !text.is_char_boundary(offset) {
@@ -193,7 +196,7 @@ fn clamp_to_char_boundary(text: &str, offset: usize) -> usize {
   offset
 }
 
-/// 把 `app_service` 的补全结果转成 LSP 类型（`gpui-base` 的 provider 接口）。
+/// Convert `app_service` completion results into LSP types (`gpui-base` provider interface).
 struct SqlCompletionProvider {
   meta: MetaSource,
 }
@@ -210,8 +213,8 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
     let sql = text.to_string();
     let opts = (self.meta)(cx);
 
-    // 光标前的词：`EditorState` 已经给出 query（触发字符），但手动
-    // `Ctrl-Space` 时 `trigger_character` 为 `None`，需要自己取。
+    // Word before the cursor: `EditorState` supplies the query (trigger char),
+    // but manual `Ctrl-Space` leaves `trigger_character` None, so derive it.
     let prefix = trigger
       .trigger_character
       .filter(|q| !q.is_empty())
@@ -228,11 +231,11 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
     gpui_kit::Task::ready(Ok(CompletionResponse::Array(items)))
   }
 
-  /// 什么时候弹菜单：旧版 `monacoConfig.ts` 的触发字符是
-  /// `['.', ' ', '(', "'", '"', '`', '\n']`，外加「正在输入标识符」。
+  /// When to show the menu: the old `monacoConfig.ts` triggers on
+  /// `['.', ' ', '(', "'", '"', '`', '\n']` plus "typing an identifier".
   ///
-  /// 这里保持同一组规则，但去掉 `'` / `"` / '`' —— 在 Kit 里这三个字符会先
-  /// 被自动闭合规则处理，此时弹出菜单会挡住用户继续输入字符串。
+  /// We keep the same set but drop `'` / `"` / '`' - in Kit these first hit the
+  /// auto-closing rules, and a menu there would block typing the string.
   fn is_completion_trigger(&self, offset: usize, new_text: &str, cx: &mut App) -> bool {
     let _ = cx;
     let _ = offset;
@@ -253,7 +256,7 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
   }
 }
 
-/// 光标左侧的标识符（用于手动触发补全时收窄候选）。
+/// Identifier left of the cursor (narrows candidates for manual trigger).
 fn word_before(sql: &str, offset: usize) -> String {
   let offset = clamp_to_char_boundary(sql, offset);
   let head = &sql[..offset];
@@ -267,11 +270,11 @@ fn word_before(sql: &str, offset: usize) -> String {
     .collect()
 }
 
-/// 悬停提示 provider（P2-6）。
+/// Hover provider (P2-6).
 ///
-/// 判定与文案都在 `app_service::sql_completion::hover` 里，这里只做
-/// 「字节偏移 → LSP 位置」的换算和包装。编辑器负责 150ms 防抖、鼠标移动
-/// 取消、弹层定位，我们不需要在这些地方重复实现。
+/// Decision logic and copy live in `app_service::sql_completion::hover`; here we
+/// only convert and wrap "byte offset → LSP position". The editor handles the
+/// 150ms debounce, mouse-move cancel and popup positioning for us.
 struct SqlHoverProvider {
   meta: MetaSource,
 }
@@ -290,7 +293,7 @@ impl HoverProvider for SqlHoverProvider {
       return Task::ready(Ok(None));
     };
 
-    // 区间用 LSP 的「行:列」表达，编辑器据此给符号加下划线。
+    // Range is expressed as LSP line:column; the editor underlines the symbol from it.
     let hover = Hover {
       contents: HoverContents::Markup(MarkupContent {
         kind: MarkupKind::Markdown,
@@ -305,8 +308,8 @@ impl HoverProvider for SqlHoverProvider {
   }
 }
 
-/// 字节偏移 → LSP 位置。`RopeExt::offset_to_position` 是内部 trait 方法，
-/// 这里用同样的语义（0 基行号、UTF-16 列号）。
+/// Byte offset → LSP position. `RopeExt::offset_to_position` is a private trait
+/// method; we use the same semantics (0-based lines, UTF-16 columns).
 fn position_of(text: &Rope, offset: usize) -> Position {
   text.offset_to_position(offset)
 }
@@ -331,11 +334,12 @@ fn lsp_kind(kind: CompletionKind) -> CompletionItemKind {
   }
 }
 
-/// SQL 的语言配置：注释、括号、自动闭合对。
+/// SQL language config: comments, brackets, auto-closing pairs.
 ///
-/// Kit 只内置了 `text` / `json` / `python` 三套编辑规则，其余语言走
-/// [`LanguageConfig::default`]（`(`/`[`/`{` 与引号自动闭合）。SQL 需要把
-/// `--` 认成行注释，否则在注释里输入括号会被自动闭合、折叠也会算错。
+/// Kit only ships editing rules for `text` / `json` / `python`; other languages
+/// fall back to [`LanguageConfig::default`] (auto-closing `(`/`[`/`{` and quotes).
+/// SQL must treat `--` as a line comment, or brackets typed inside comments get
+/// auto-closed and folding is computed wrong.
 pub fn install_language_config(cx: &mut App) {
   use gpui_kit::component::input::{AutoClosingPair, BracketPair, SyntaxContext};
 
@@ -354,7 +358,7 @@ pub fn install_language_config(cx: &mut App) {
   set_language_config("sql", config, cx);
 }
 
-/// 供 UI 复用的 `SharedString` 转换，避免各视图各写一遍 `into()`。
+/// `SharedString` conversion for UI reuse, so each view doesn't redo the `into()`.
 pub fn shared(text: impl Into<SharedString>) -> SharedString {
   text.into()
 }
@@ -374,10 +378,10 @@ mod tests {
 
   #[test]
   fn word_before_handles_multibyte() {
-    // 中文注释里的偏移必须落在字符边界上。
+    // Offsets inside multi-byte comments must land on char boundaries.
     let sql = "-- 查询\nselect";
     assert_eq!(word_before(sql, sql.len()), "select");
-    // 落在「查」的中间字节时夹到边界，不 panic。
+    // Landing mid-byte of a multi-byte string clamps to a boundary instead of panicking.
     let mid = 3;
     assert_eq!(word_before(sql, mid), "");
   }
@@ -393,7 +397,7 @@ mod tests {
 
   #[test]
   fn lsp_kind_mapping_matches_legacy() {
-    // 旧版 convertKind：TABLE→Class / COLUMN→Field / KEYWORD→Keyword / FUNCTION→Function
+    // Old convertKind: TABLE→Class / COLUMN→Field / KEYWORD→Keyword / FUNCTION→Function
     assert_eq!(lsp_kind(CompletionKind::Table), CompletionItemKind::CLASS);
     assert_eq!(lsp_kind(CompletionKind::Column), CompletionItemKind::FIELD);
     assert_eq!(
@@ -412,8 +416,8 @@ mod tests {
 
   #[test]
   fn insert_text_is_preserved_for_replacement() {
-    // 替换范围由 Kit 的 `trigger_start_offset` 决定（provider 返回的 query），
-    // 这里只保证 insert_text 不被改写。
+    // The replacement range comes from Kit's `trigger_start_offset` (the query
+    // the provider returned); here we only ensure insert_text is not rewritten.
     let item = to_lsp_item(SqlItem {
       label: "email".into(),
       kind: CompletionKind::Column,

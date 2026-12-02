@@ -1,23 +1,24 @@
-//! 标签拖拽重排（P2-6）的无头窗口回归测试。
+//! Headless-window regression tests for tab drag reordering (P2-6).
 //!
-//! 两个编译期看不出来的坑：
+//! Two traps the compiler cannot catch:
 //!
-//! 1. GPUI 只在元素有 hitbox 时才注册鼠标监听，所以落点必须有 `id`；
-//!    `drag_over` 只影响样式，不负责接收。
-//! 2. `TabBar::last_empty_space` **只在 `suffix` 或 `menu` 存在时才渲染**
-//!    （`tab_bar.rs` 的 `has_suffix_or_menu.then(...)`）。把「拖到末尾」的
-//!    落点放进去会被静默丢弃：编译通过、运行时永远收不到 `on_drop`。
-//!    `AppRoot` 因此在 `TabBar` 外侧留了一个真实占位块。
+//! 1. GPUI only registers mouse listeners on elements with a hitbox, so a drop target must have
+//!    an `id`; `drag_over` only changes styling and never receives events.
+//! 2. `TabBar::last_empty_space` **only renders when `suffix` or `menu` exists**
+//!    (`has_suffix_or_menu.then(...)` in `tab_bar.rs`). Putting the "drop at end" target there
+//!    is silently discarded: it compiles but `on_drop` never fires. `AppRoot` therefore keeps a
+//!    real placeholder outside `TabBar`.
 //!
-//! 这条测试复刻 `AppRoot::render_tab_bar` 的结构，用真实指针派发（
-//! `TestWindowExt::drag_to`）断言两种拖动都落到预期位置。
+//! This test mirrors `AppRoot::render_tab_bar` and uses real pointer dispatch
+//! (`TestWindowExt::drag_to`) to assert both drags land where expected.
 //!
-//! **目前是 `#[ignore]`**：`gpui-kit` 0.11 的 `TabBar` 会把传入的 `Tab` 再包一层
-//! 并用自己的 `Integer(i)` 作为元素 id（见失败信息里的 Registered paths：
-//! `… TabBar → Tab → Tab → Integer(0)`），`Tab::debug_selector` 因此不再注册，
-//! `drag_to("a-tab", …)` 无从定位。要复活这两条用例，需要等 Kit 暴露稳定的
-//! 标签 id，或让 `TestWindowExt` 支持按作用域查找（`within`）后再改写。
-//! 拖拽语义本身由 `state.rs` 的 `move_tab` 单测覆盖，这里丢的只是「指针派发」。
+//! Both cases are currently `#[ignore]`: gpui-kit 0.11's `TabBar` wraps each supplied `Tab` in
+//! another one and uses its own `Integer(i)` id (see Registered paths in the failure:
+//! `... TabBar -> Tab -> Tab -> Integer(0)`), so `Tab::debug_selector` no longer registers and
+//! `drag_to("a-tab", ...)` has nothing to locate. Reviving them needs a stable tab id from Kit,
+//! or scoped lookup (`within`) in `TestWindowExt`.
+//! Drag semantics themselves are covered by `move_tab` unit tests in `state.rs`; only "pointer
+//! dispatch" is lost here.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -31,7 +32,7 @@ use gpui_kit::{
   VisualTestContext, Window, div, px,
 };
 
-/// 拖拽载荷：与 `AppRoot::TabDrag` 同构（这里只带 id）。
+/// Drag payload: mirrors `AppRoot::TabDrag` but carries only the id.
 #[derive(Clone)]
 struct Drag {
   id: String,
@@ -47,7 +48,7 @@ impl Render for Preview {
   }
 }
 
-/// 被拖拽的标签栏。
+/// The tab bar under test.
 struct Bar {
   items: Rc<RefCell<Vec<String>>>,
 }
@@ -84,8 +85,8 @@ impl Render for Bar {
         let selector = id.clone();
         Tab::new()
           .label(label)
-          // 落点与被拖元素是同一个 `Tab`：它同时实现了
-          // `StatefulInteractiveElement`，两种监听都能挂。
+          // The drop target and the dragged element are the same `Tab`: it implements both
+          // `StatefulInteractiveElement` traits, so both listeners can be attached.
           .debug_selector(move || format!("{selector}-tab"))
           .on_drag(Drag { id: drag_id }, |drag: &Drag, _, _, cx| {
             cx.new(|_| Preview {
@@ -154,11 +155,11 @@ fn build(
 }
 
 #[gpui_kit::test]
-#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id，debug_selector 失效，见文件头"]
+#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id, debug_selector 失效, 见文件头"]
 fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
   let (view, items, cx) = build(cx);
 
-  // 把 a 拖到 c 上：目标下标是 c 的位置（2），结果应为 b, c, a。
+  // Drag a onto c: the target index is c's position (2), so the result is b, c, a.
   VisualTestContext::update(cx, |window, cx| {
     window.drag_to("a-tab", "c-tab", cx);
   });
@@ -172,11 +173,11 @@ fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id，debug_selector 失效，见文件头"]
+#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id, debug_selector 失效, 见文件头"]
 fn dropping_on_the_tail_placeholder_moves_tab_to_the_end(cx: &mut TestAppContext) {
   let (view, items, cx) = build(cx);
 
-  // 拖到标签栏右侧的占位块（`TabBar` 之外的落点）。
+  // Drop on the placeholder to the right of the tab bar (outside `TabBar`).
   VisualTestContext::update(cx, |window, cx| {
     window.drag_to("a-tab", "tail", cx);
   });

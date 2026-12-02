@@ -23,20 +23,20 @@ impl Render for Hello {
       .child(
         div()
           .text_sm()
-          .child("gpui-kit 0.11.0 基线可用，窗口创建成功"),
+          .child("gpui-kit 0.11.0 基线可用, 窗口创建成功"),
       )
   }
 }
 
-/// 应用入口。
+/// Application entry point.
 ///
-/// 三种运行模式（`DUCKLING_P0` 环境变量）：
+/// Three run modes (`DUCKLING_P0` environment variable):
 ///
-/// - 未设置 → 正常启动 P1 主界面（默认）
-/// - `hello` / `table` / `ime` / `duckdb` → P0 的单项验证视图
+/// - unset -> normal P1 main window (default);
+/// - `hello` / `table` / `ime` / `duckdb` -> one of the P0 verification views.
 ///
-/// 保留 P0 入口是为了让基线验证项在后续每个阶段仍可复跑（例如升级
-/// `gpui-kit` 之后对照 §11.2 的性能与输入法结论）。
+/// The P0 entries stay so a baseline check can be re-run at every later stage (e.g. after a
+/// `gpui-kit` upgrade, against the §11.2 performance and IME conclusions).
 fn main() {
   env_logger::init();
 
@@ -44,11 +44,11 @@ fn main() {
   log::info!("mode = {:?}", mode.as_deref().unwrap_or("app"));
 
   gpui_kit::application()
-    // 用 `AllAssets` 而非默认的 `Assets`：后者只内嵌 106 个组件默认图标，
-    // 我们需要的 `database` / `table` / `sun-moon` 都在完整 Lucide 集里。
+    // Use `AllAssets` rather than the default `Assets`: the latter embeds only the 106 default
+    // component icons, while `database` / `table` / `sun-moon` live in the full Lucide set.
     .with_assets(gpui_kit::assets::AllAssets)
     .run(move |cx| {
-      // 必须在打开任何窗口之前调用：`init` 会注册 Root 与各类全局状态。
+      // Must run before any window opens: `init` registers the Root and global state.
       app_ui::init(cx);
 
       let mode = mode.clone();
@@ -67,10 +67,10 @@ fn main() {
         },
         cx,
         move |window, cx| match mode.as_deref() {
-          // 未指定 → P1 主界面。
+          // Unset -> the P1 main window.
           None => {
             let root = cx.new(|cx| AppRoot::new(window, cx));
-            // 支持直接传路径启动（P4 的文件关联会用到同一条路径）。
+            // Accept a path at startup (P4 file associations use the same route).
             if let Ok(path) = std::env::var("DUCKLING_OPEN") {
               let is_folder = std::path::Path::new(&path).is_dir();
               let lower = path.to_lowercase();
@@ -112,7 +112,7 @@ fn main() {
     });
 }
 
-/// 把各版本的主视图收成同一个类型，绕开 `open_window` 对返回 `Entity<V>` 的单一类型要求。
+/// Unify the main views of every version into one type, working around `open_window` requiring a single `Entity<V>` type.
 struct Shell {
   inner: AnyView,
 }

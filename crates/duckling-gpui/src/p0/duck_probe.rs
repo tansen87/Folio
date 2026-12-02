@@ -1,15 +1,17 @@
-//! P0-4 验证：DuckDB 在 GPUI 事件循环下的异步查询。
+//! P0-4: DuckDB async queries inside GPUI's event loop.
 //!
-//! 核心问题不是「能不能查出结果」，而是**查询期间 UI 是否仍然响应**。
+//! The question is not "can it return rows" but **whether the UI stays responsive during the
+//! query**.
 //!
-//! 背景：`connector` 的 `DuckDbConnection::query` 声明为 `async fn`，但内部
-//! 直接调用同步的 `self.connect()?.query(sql)?`。若在 GPUI 的前台执行器上
-//! `.await` 它，整个 UI 会冻结。本验证用两种方式对比：
+//! `connector`'s `DuckDbConnection::query` is declared `async fn` but calls the synchronous
+//! `self.connect()?.query(sql)?` inside. Awaiting it on GPUI's foreground executor freezes the
+//! whole UI. This probe contrasts two paths:
 //!
-//! - `inline`  ：直接在监听器里 `block_on`，预期 UI 冻结（反例）
-//! - `background`：丢到后台执行器，预期 UI 保持响应（应采用的方案）
+//! - `inline`: `block_on` directly in the listener; the UI is expected to freeze (bad example);
+//! - `background`: offload to the background executor; the UI should stay responsive (the
+//!   approach to use).
 //!
-//! 判定方式：左侧有一个持续自增的计数器，卡住时它会停止跳动。
+//! How to judge: a counter on the left keeps incrementing; it stops ticking when the UI stalls.
 
 use std::time::Instant;
 
@@ -20,7 +22,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// 一个能在内存里造出 200 万行数据的查询，用来放大阻塞效应。
+/// A query that builds 2M rows in memory, to magnify the blocking effect.
 const HEAVY_SQL: &str = "select i as id, i * 2 as doubled, \
   'row-' || i::varchar as label, \
   (i % 97) as bucket \
@@ -28,18 +30,18 @@ const HEAVY_SQL: &str = "select i as id, i * 2 as doubled, \
 
 pub struct DuckProbe {
   heartbeat: u64,
-  /// 上一次查询耗时（毫秒）。
+  /// Duration of the last query (ms).
   last_ms: Option<u128>,
   last_rows: usize,
   running: bool,
   last_error: Option<String>,
-  /// 心跳是否在查询期间持续跳动——这是真正的验收指标。
+  /// Whether the heartbeat kept ticking during the query - the real acceptance metric.
   heartbeat_during_query: Option<u64>,
 }
 
 impl DuckProbe {
   pub fn new(cx: &mut Context<Self>) -> Self {
-    // 心跳：每 16ms 自增一次。若 UI 线程被阻塞，这个数会停。
+    // Heartbeat: +1 every 16ms. If the UI thread blocks, this number stops.
     cx.spawn(async move |this, cx| {
       loop {
         cx.background_executor()
@@ -67,7 +69,7 @@ impl DuckProbe {
       heartbeat_during_query: None,
     };
 
-    // 无人值守模式：按 DUCKLING_P0_AUTO=offload|inline 自动执行一次并退出。
+    // Unattended mode: run once according to DUCKLING_P0_AUTO=offload|inline, then exit.
     if let Ok(mode) = std::env::var("DUCKLING_P0_AUTO") {
       let delay = std::time::Duration::from_millis(1200);
       cx.spawn(async move |this, cx| {
@@ -79,7 +81,7 @@ impl DuckProbe {
             _ => this.run_offload(cx),
           }
         });
-        // 继续观察 3 秒，让心跳数据有机会积累。
+        // Keep watching for 3 more seconds so heartbeat samples can accumulate.
         cx.background_executor()
           .timer(std::time::Duration::from_millis(3000))
           .await;
@@ -91,7 +93,7 @@ impl DuckProbe {
     this
   }
 
-  /// 在后台线程执行查询，主线程只等待结果。
+  /// Run the query on a background thread; the main thread only waits for the result.
   fn run_offload(&mut self, cx: &mut Context<Self>) {
     if self.running {
       return;
@@ -103,7 +105,7 @@ impl DuckProbe {
     cx.notify();
 
     cx.spawn(async move |this, cx| {
-      // GPUI 的后台执行器是线程池；同步的 DuckDB 调用放进去不会卡 UI。
+      // GPUI's background executor is a thread pool; synchronous DuckDB calls there do not block the UI.
       let result = cx
         .background_executor()
         .spawn(async move {
@@ -152,7 +154,7 @@ impl DuckProbe {
     .detach();
   }
 
-  /// 反例：在主线程同步执行，预期心跳停止。
+  /// Bad example: run synchronously on the main thread; the heartbeat is expected to stall.
   fn run_inline(&mut self, cx: &mut Context<Self>) {
     if self.running {
       return;
@@ -162,7 +164,7 @@ impl DuckProbe {
     let start_hb = self.heartbeat;
     let started = Instant::now();
 
-    // 故意阻塞前台：这一步本身就是被验证的问题。
+    // Deliberately block the foreground: that is the very problem under test.
     let result = (|| -> Result<usize, String> {
       let conn = DuckConn::open_in_memory().map_err(|e| e.to_string())?;
       let mut stmt = conn.prepare(HEAVY_SQL).map_err(|e| e.to_string())?;
@@ -212,7 +214,7 @@ impl Render for DuckProbe {
         div()
           .text_sm()
           .text_color(muted)
-          .child("判定标准：查询期间心跳是否持续增长。心跳停了 = UI 被阻塞。"),
+          .child("判定标准: 查询期间心跳是否持续增长.心跳停了 = UI 被阻塞."),
       )
       .child(
         h_flex()
@@ -237,26 +239,26 @@ impl Render for DuckProbe {
           ),
       )
       .child(div().text_sm().child(format!(
-          "状态：{}  耗时：{}  行数：{}",
+          "状态: {}  耗时: {}  行数: {}",
           if self.running { "查询中…" } else { "空闲" },
           self
             .last_ms
             .map(|m| format!("{m} ms"))
-            .unwrap_or_else(|| "—".into()),
+            .unwrap_or_else(|| "-".into()),
           self.last_rows
         )))
       .child(div().text_sm().child(format!(
-          "查询期间心跳增量：{}",
+          "查询期间心跳增量: {}",
           self
             .heartbeat_during_query
             .map(|n| n.to_string())
-            .unwrap_or_else(|| "—".into())
+            .unwrap_or_else(|| "-".into())
         )))
       .when_some(self.last_error.clone(), |_d, e| {
         div()
           .text_sm()
           .text_color(cx.theme().danger)
-          .child(format!("错误：{e}"))
+          .child(format!("错误: {e}"))
       })
   }
 }

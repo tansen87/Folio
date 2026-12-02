@@ -1,7 +1,4 @@
-//! 纯函数：SQL 格式化（迁移 `cmd.rs::format_sql`）。
-//!
-//! 迁移前后行为不变，只是从 `async` 命令变成同步方法——它本来就不需要
-//! 异步，`async fn` 是 Tauri 命令签名的副产品。
+//! Pure functions for SQL formatting (port of `cmd.rs::format_sql`).
 
 use sqlformat::{FormatOptions, QueryParams};
 
@@ -12,10 +9,9 @@ impl SqlFormatter {
     sqlformat::format(sql, &QueryParams::default(), &FormatOptions::default())
   }
 
-  /// 执行结果被「分页包装」时要还原成原始语句再导出。
+  /// Unwrap the paging wrapper so exports see the original statement.
   ///
-  /// 旧实现用 `select \* from \((.*?)\) ____ limit 500 offset 0` 剥离，缺了
-  /// `?s`，遇到换行的 SQL 就静默放过；这里补上并用测试钉住行为。
+  /// The old regex lacked `?s` and silently skipped multi-line SQL; fixed and pinned by tests.
   pub fn strip_paging_wrapper(sql: &str) -> std::borrow::Cow<'_, str> {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| {

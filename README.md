@@ -13,7 +13,7 @@ Note: The current objective of this project is not to develop a fully functional
 
 | Path | Contents |
 | --- | --- |
-| `connector/` | Data layer — DuckDB, CSV, Parquet and Excel read/write |
+| `connector/` | Data layer - DuckDB, CSV, Parquet and Excel read/write |
 | `crates/duckling-gpui/` | GPUI desktop UI (currently a P0 feasibility scaffold) |
 | `docs/` | Migration plan and P0 verification report |
 | `scripts/p0-verify.sh` | One-shot P0 verification script |

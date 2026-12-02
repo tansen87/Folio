@@ -1,54 +1,54 @@
-//! 主题：把 Tauri 版 `src/app/globals.css` 的 CSS 变量搬成 Kit 的 `ThemeColor`（§5.7）。
+//! Theme: the Tauri version's `src/app/globals.css` variables mapped onto Kit's `ThemeColor` (§5.7).
 //!
-//! 色值**逐条抄自旧版 CSS**（`:root` 与 `.dark`），不做「凭感觉配色」的重设计：
-//! 迁移的第一目标是视觉上认不出差别。
+//! Every colour is **copied from the old CSS** (`:root` and `.dark`) one by one; no "redesign by
+//! feel": the first goal of the port is that nobody can tell the difference.
 //!
-//! 映射约定：
+//! Mapping:
 //!
-//! | CSS 变量 | Kit 令牌 |
+//! | CSS variable | Kit token |
 //! | --- | --- |
 //! | `--background` / `--foreground` | `background` / `foreground` |
-//! | `--card` / `--popover` | `popover` 系（Kit 的浮层表面） |
+//! | `--card` / `--popover` | the `popover` family (Kit's overlay surface) |
 //! | `--primary` / `--primary-foreground` | `primary` / `primary_foreground` |
 //! | `--secondary` / `--muted` / `--accent` | `secondary` / `muted` / `accent` |
 //! | `--border` / `--input` / `--ring` | `border` / `input` / `ring` |
 //! | `--sidebar-*` | `sidebar*` |
 //! | `--selection` | `selection` |
 //!
-//! 表格令牌在旧版里由 `makeTableTheme()` 用上述变量拼出，这里直接由
-//! background/border/muted 派生，保持与侧栏一致的明暗层次。
+//! Table tokens came from `makeTableTheme()` in the old build; here they are derived from
+//! background/border/muted so the table keeps the same light-dark layering as the sidebar.
 
 pub use app_service::settings::ThemePreference;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
-// 注意：这里**不能**写 `use gpui_kit::*`。那个 glob 会把 Kit 的 `test` 宏一起
-// 引入并遮蔽标准库的 `#[test]`，导致测试模块编译期递归展开失败。
+// Note: **no** `use gpui_kit::*` here. That glob also imports Kit's `test` macro and shadows
+// the std `#[test]`, which makes the test module recurse at compile time.
 use gpui_kit::{App, Hsla, Window, hsla, px};
 
-/// 旧版 `--radius: 0.3rem`（16px 基准 ≈ 4.8px）。
+/// The old `--radius: 0.3rem` (≈ 4.8px at a 16px base).
 const RADIUS: f32 = 5.;
 
-/// HSL 三元组 → `Hsla`。旧版 CSS 全部用 `hsl(H S% L%)` 书写，色相是**度数**；
-/// 而 GPUI 的 `hsla` 取 0–1 并把越界值 clamp 到 1，所以这里必须除以 360，
-/// 否则所有颜色都会被算成 360°（红色）。
+/// HSL triple -> `Hsla`. The old CSS writes `hsl(H S% L%)` with the hue in **degrees**,
+/// while GPUI's `hsla` takes 0-1 and clamps out-of-range values, so the hue must be divided
+/// by 360 - otherwise every colour computes as 360° (red).
 const fn hsl(h: f32, s: f32, l: f32) -> Hsla {
   hsla(h / 360., s / 100., l / 100., 1.)
 }
 
-/// 带透明度的 HSL，用于 hover / overlay 这类需要压暗底色而不引入新色相的场合。
+/// HSL with alpha, for hover / overlay cases that darken the surface without a new hue.
 const fn hsla_pct(h: f32, s: f32, l: f32, a: f32) -> Hsla {
   hsla(h / 360., s / 100., l / 100., a)
 }
 
-/// 取旧版 `:root` 的色板。
+/// Palette of the old `:root`.
 pub fn light_colors() -> gpui_kit::component::ThemeColor {
   let mut c = *gpui_kit::component::ThemeColor::light();
 
   c.background = hsl(0., 0., 100.);
-  // 石墨字偏暖（设计稿 v2：米白纸 + 石墨 + 铜色）
+  // Warm graphite text (design v2: paper white + graphite + brass)
   c.foreground = hsl(44., 12., 11.6);
 
-  // 浮层表面（旧版 card / popover）
+  // Overlay surface (the old card / popover)
   c.popover = hsl(0., 0., 100.);
   c.popover_foreground = hsl(240., 10., 3.9);
   c.overlay = hsla_pct(240., 10., 3.9, 0.4);
@@ -89,7 +89,7 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.selection = hsl(40., 30., 84.);
   c.skeleton = hsl(40., 32., 92.5);
 
-  // 侧栏：暖纸色 + 一处铜色（设计稿 v2）
+  // Sidebar: warm paper plus one brass accent (design v2)
   c.sidebar = hsl(43., 41., 96.7);
   c.sidebar_foreground = hsl(44., 12., 11.6);
   c.sidebar_accent = hsl(40., 32., 92.5);
@@ -98,7 +98,7 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.sidebar_primary = hsl(34., 53., 39.);
   c.sidebar_primary_foreground = hsl(43., 41., 96.7);
 
-  // 表格：旧版由 makeTableTheme 用 background/border 派生
+  // Table: derived from background/border in the old `makeTableTheme`
   c.table = hsl(0., 0., 100.);
   c.table_head = hsl(43., 41., 98.);
   c.table_head_foreground = hsl(41., 9., 40.);
@@ -141,15 +141,15 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c
 }
 
-/// 取旧版 `.dark` 的色板。
+/// Palette of the old `.dark`.
 pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   let mut c = *gpui_kit::component::ThemeColor::dark();
 
-  // 旧版深色背景刻意不是纯黑：hsl(216 5% 18%)
+  // The old dark background is deliberately not pure black: hsl(216 5% 18%)
   c.background = hsl(216., 5., 18.);
   c.foreground = hsl(0., 0., 98.);
 
-  // popover 用比 background 更深的 hsl(240 10% 3.9%)
+  // popover is deeper than background: hsl(240 10% 3.9%)
   c.popover = hsl(240., 10., 3.9);
   c.popover_foreground = hsl(0., 0., 98.);
   c.overlay = hsla_pct(0., 0., 0., 0.6);
@@ -190,7 +190,7 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c.selection = hsl(0., 0., 28.39);
   c.skeleton = hsl(240., 3.7, 18.);
 
-  // 深色也保留暖侧栏与铜色刻度：与亮色同一套结构，只是纸变成深木色
+  // Dark keeps the warm sidebar and brass tick too: same structure, paper turned dark wood
   c.sidebar = hsl(40., 8., 12.);
   c.sidebar_foreground = hsl(40., 10., 90.);
   c.sidebar_accent = hsl(40., 8., 18.);
@@ -244,9 +244,9 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c
 }
 
-/// 把两套色板注册进 Kit 的全局 `Theme`，并设置圆角与字体。
+/// Register both palettes in Kit's global `Theme`, and set radius and font.
 ///
-/// 必须在 `gpui_kit::init(cx)` 之后调用。
+/// Must run after `gpui_kit::init(cx)`.
 pub fn install(cx: &mut App) {
   let light = light_colors();
   let dark = dark_colors();
@@ -257,15 +257,15 @@ pub fn install(cx: &mut App) {
     theme.radius_lg = px(RADIUS + 3.);
   });
 
-  // 深色色板要写进 `dark_theme` 才能真正生效：`Theme::change(Dark)` 会从
-  // `dark_theme` 重新加载颜色，直接改 `colors` 会被覆盖掉。
+  // The dark palette must go into `dark_theme` to take effect: `Theme::change(Dark)` reloads
+  // colours from there, so mutating `colors` directly gets overwritten.
   theme_override_dark(cx, dark);
 }
 
-/// 把深色色板塞进 `Theme::dark_theme`，使 `Theme::change(ThemeMode::Dark)` 加载到它。
+/// Put the dark palette into `Theme::dark_theme` so `Theme::change(ThemeMode::Dark)` loads it.
 ///
-/// `ThemeConfig` 是 `#[non_exhaustive]`，无法直接构造；这里从当前深色主题
-/// 克隆一份再改颜色。
+/// `ThemeConfig` is `#[non_exhaustive]` and cannot be built directly; clone the current dark
+/// theme and override its colours instead.
 fn theme_override_dark(cx: &mut App, colors: gpui_kit::component::ThemeColor) {
   use gpui_kit::component::theme::ThemeConfig;
 
@@ -277,10 +277,10 @@ fn theme_override_dark(cx: &mut App, colors: gpui_kit::component::ThemeColor) {
   });
 }
 
-/// `ThemeConfigColors` 的字段是字符串形态的 CSS 颜色。
+/// `ThemeConfigColors` fields are CSS colour strings.
 ///
-/// 全量转换成本很高且容易漏字段，这里只覆盖迁移中真正影响观感的那些；
-/// 其余留空表示「沿用内置深色主题的值」。
+/// Full conversion is expensive and easy to get wrong field by field, so only the ones that
+/// visibly matter are set; leaving a field empty keeps the built-in dark theme value.
 fn colors_to_config(
   colors: &gpui_kit::component::ThemeColor,
 ) -> gpui_kit::component::theme::ThemeConfigColors {
@@ -309,8 +309,8 @@ fn colors_to_config(
   cfg.sidebar_accent_foreground = Some(css(colors.sidebar_accent_foreground));
   cfg.sidebar_primary = Some(css(colors.sidebar_primary));
   cfg.sidebar_primary_foreground = Some(css(colors.sidebar_primary_foreground));
-  // 列表 / 标签栏 / 状态栏：侧栏改暖之后这几处也要跟着走，否则深色下
-  // 会出现「暖侧栏 + 冷列表」的断层。
+  // List / tab bar / status bar: they must follow the warm sidebar, otherwise the dark theme
+  // shows a "warm sidebar, cold list" seam.
   cfg.list_hover = Some(css(colors.list_hover));
   cfg.list_active = Some(css(colors.list_active));
   cfg.tab = Some(css(colors.tab));
@@ -331,7 +331,7 @@ fn colors_to_config(
   cfg
 }
 
-/// `Hsla` → CSS `hsl(h s% l% / a)` 字符串，供 `ThemeConfig` 使用。
+/// `Hsla` -> CSS `hsl(h s% l% / a)` string, for `ThemeConfig`.
 fn css(color: Hsla) -> gpui_kit::SharedString {
   let h = color.h * 360.;
   let s = color.s * 100.;
@@ -343,10 +343,10 @@ fn css(color: Hsla) -> gpui_kit::SharedString {
   }
 }
 
-/// 应用主题偏好。
+/// Apply a theme preference.
 ///
-/// `System` 走 `sync_system_appearance`：它读窗口当前的平台外观，
-/// 与旧版 `next-themes` 的 `system` 行为一致。
+/// `System` goes through `sync_system_appearance`, which reads the window's platform
+/// appearance - the same behaviour as `system` in the old `next-themes` setup.
 pub fn apply(
   preference: app_service::settings::ThemePreference,
   window: Option<&mut Window>,
@@ -361,7 +361,7 @@ pub fn apply(
   }
 }
 
-/// 当前主题是否为深色，用于给自绘元素（如空值灰显）选色。
+/// Whether the current theme is dark; used to pick colours for hand-drawn elements (e.g. null cells).
 pub fn is_dark(cx: &App) -> bool {
   cx.theme().mode.is_dark()
 }
@@ -377,7 +377,7 @@ mod tests {
 
   #[test]
   fn dark_background_matches_legacy_css() {
-    // 旧版 --background: hsl(216 5% 18%)
+    // Old --background: hsl(216 5% 18%)
     let bg = dark_colors().background;
     assert!((bg.h * 360. - 216.).abs() < 1.);
     assert!((bg.s * 100. - 5.).abs() < 0.5);
@@ -386,7 +386,7 @@ mod tests {
 
   #[test]
   fn light_foreground_is_warm_graphite() {
-    // v2：正文从旧版的 hsl(240 10% 3.9%) 换成偏暖的石墨色（#211F1A）
+    // v2: body text moves from the old hsl(240 10% 3.9%) to a warm graphite (#211F1A)
     let fg = light_colors().foreground;
     assert!((fg.h * 360. - 44.).abs() < 1.);
     assert!((fg.l * 100. - 11.6).abs() < 0.5);
@@ -397,7 +397,7 @@ mod tests {
   fn sidebar_is_warm_paper_with_brass_primary() {
     let colors = light_colors();
     assert!((colors.sidebar.l * 100. - 96.7).abs() < 0.5);
-    // 侧栏主色是铜色：色相 34°，不能是蓝紫
+    // The sidebar accent is brass: hue 34°, definitely not blue-violet
     assert!((colors.sidebar_primary.h * 360. - 34.).abs() < 1.);
   }
 

@@ -1,19 +1,19 @@
-//! 导出格式与参数校验（P2-4）。
+//! Export formats and argument validation (P2-4).
 //!
-//! 迁移前这段逻辑散在 `ExportFileDialog.tsx` 与 `cmd.rs::export` 两处：
-//! 前端只负责把 `format` 字符串传下来，后端再用 `file.split('.').next_back()`
-//! 猜格式。猜错时（例如 `a.csv.tmp`）会静默写成别的格式，所以这里把
-//! 「格式」建模成枚举，解析失败直接报错。
+//! Before the port this lived in two places: `ExportFileDialog.tsx` passed a `format`
+//! string down and `cmd.rs::export` guessed from `file.split('.').next_back()`.
+//! A bad guess (e.g. `a.csv.tmp`) silently wrote another format, so the format is an
+//! enum now and an unknown value is an error.
 //!
-//! 分隔符也有同样的隐患：`writer::write_csv` 取 `separator.as_bytes()[0]`，
-//! 空串会 panic。旧前端把 `\t` 转成真正的制表符后传下来，但用户手输的空串
-//! 没有校验。这里统一在 service 层收敛。
+//! Separators had the same problem: `writer::write_csv` takes `separator.as_bytes()[0]`,
+//! which panics on an empty string. The old frontend turned `\t` into a real tab, but an
+//! empty manual input was never checked. Validation now lives in the service layer.
 
 use std::path::Path;
 
 use crate::error::{Result, ServiceError};
 
-/// 支持的导出格式。
+/// Supported export formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
   Csv,
@@ -22,11 +22,11 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
-  /// 解析导出格式。`format` 为空时按文件扩展名推断。
+  /// Resolve a format; an empty `format` falls back to the file extension.
   ///
-  /// 旧实现在这里用了 `split('.').next_back()`：对 `a.b.csv` 得到 `csv`
-  /// 没问题，但对没有扩展名的路径会返回整条路径，随后 `batch_write` 什么
-  /// 都不写却返回成功。这里改为显式失败。
+  /// The old version used `split('.').next_back()`: fine for `a.b.csv`, but a path
+  /// without an extension returned the whole path and `batch_write` then wrote nothing
+  /// while reporting success. It fails explicitly now.
   pub fn resolve(format: Option<&str>, file: &str) -> Result<Self> {
     let raw = match format.map(str::trim).filter(|f| !f.is_empty()) {
       Some(raw) => raw.to_string(),
@@ -35,7 +35,7 @@ impl ExportFormat {
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.to_lowercase())
         .ok_or_else(|| {
-          ServiceError::Export(format!("无法从文件名推断导出格式，且未指定 format: {file}"))
+          ServiceError::Export(format!("无法从文件名推断导出格式, 且未指定 format: {file}"))
         })?,
     };
 
@@ -60,7 +60,7 @@ impl ExportFormat {
   }
 }
 
-/// 分隔符候选。与旧版 `ExportFileDialog` 的下拉项一一对应。
+/// Separator candidates, one per dropdown item of the old `ExportFileDialog`.
 pub const SEPARATORS: [(&str, &str); 5] = [
   (",", "逗号 ,"),
   ("|", "竖线 |"),
@@ -69,15 +69,15 @@ pub const SEPARATORS: [(&str, &str); 5] = [
   ("\t", "制表符 \\t"),
 ];
 
-/// 规范化分隔符：空串 → `None`（由 `writer` 用默认值），多字符 → 错误。
+/// Normalise a separator: empty means `None` (the writer default), >1 char is an error.
 ///
-/// `writer::write_csv` 只取第一个字节，所以「逗号+空格」这类输入会被静默
-/// 截成逗号。与其让用户猜，不如明确拒绝。
+/// `writer::write_csv` only reads the first byte, so "comma + space" would silently
+/// become a comma. Rejecting it beats letting the user guess.
 pub fn normalize_separator(separator: Option<&str>) -> Result<Option<String>> {
   let Some(separator) = separator else {
     return Ok(None);
   };
-  // 界面上「制表符」一项可能被写成字面量 `\t` 两个字符。
+  // The "tab" option may arrive as the two characters `\t`.
   let separator = if separator == "\\t" { "\t" } else { separator };
   let separator = separator.trim_matches(|c| c == ' ');
 
@@ -89,7 +89,7 @@ pub fn normalize_separator(separator: Option<&str>) -> Result<Option<String>> {
   let first = chars.next().expect("checked non-empty");
   if chars.next().is_some() {
     return Err(ServiceError::Export(format!(
-      "分隔符必须是单个字符：{separator:?}"
+      "分隔符必须是单个字符: {separator:?}"
     )));
   }
 
@@ -131,7 +131,7 @@ mod tests {
   #[test]
   fn rejects_unknown_and_missing_format() {
     assert!(ExportFormat::resolve(Some("json"), "a.json").is_err());
-    // 旧实现会在这里静默成功。
+    // The old implementation succeeded silently here.
     assert!(ExportFormat::resolve(None, "/tmp/no_extension").is_err());
   }
 

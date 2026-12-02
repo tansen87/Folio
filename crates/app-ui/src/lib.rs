@@ -1,23 +1,23 @@
-//! DUCKLING GPUI 视图层入口（P1）。
+//! DUCKLING GPUI view layer entry point (P1).
 //!
-//! 迁移方案的 §4.2 目录规划在这里落地：
+//! The §4.2 directory plan lands here:
 //!
 //! ```text
 //! app-ui/src
-//! ├── lib.rs             init(cx)：Kit 初始化 + 主题安装 + 快捷键
-//! ├── app.rs             根视图：ASide + Sidebar + Content + StatusBar
+//! ├── lib.rs             init(cx): Kit init + theme install + key bindings
+//! ├── app.rs             root view: ASide + Sidebar + Content + StatusBar
 //! ├── state.rs           AppState / DbList / TabManager
-//! ├── theme.rs           明暗主题（色值来自旧版 globals.css）
-//! ├── format.rs          单元格格式化（Decimal / 日期 / 浮点精度）
-//! ├── table_data.rs      RecordBatch + 分页/排序簿记
-//! ├── tree_data.rs       数据库树数据模型（含搜索过滤）
-//! ├── components/        data_grid（TableDelegate）· sql_editor（P2）
-//! ├── dialogs/           load_csv（P2-5，导出对话框在 table_view 内）
-//! ├── views/             database_tree / table_view / query_view（P2）
+//! ├── theme.rs           light/dark theme (colours come from the old globals.css)
+//! ├── format.rs          cell formatting (decimal / date / float precision)
+//! ├── table_data.rs      RecordBatch + paging/sort bookkeeping
+//! ├── tree_data.rs       database tree model (with search filtering)
+//! ├── components/        data_grid (TableDelegate) · sql_editor (P2)
+//! ├── dialogs/           load_csv (P2-5; the export dialog lives in table_view)
+//! ├── views/             database_tree / table_view / query_view (P2)
 //! ```
 //!
-//! **分层约束**（§4.1）：本 crate 只依赖 `app-service` 暴露的 DTO，不直接
-//! 调用 `connector`；`app-service` 反过来也不依赖 `gpui`。两侧都能独立测试。
+//! **Layering** (§4.1): this crate only consumes DTOs from `app-service` and never calls
+//! `connector`; `app-service` in turn does not depend on `gpui`. Both sides test independently.
 
 pub mod app;
 pub mod components;
@@ -34,33 +34,33 @@ use gpui_kit::{App, KeyBinding};
 gpui_kit::actions!(
   duckling,
   [
-    /// 打开文件。
+    /// Open a file.
     OpenFile,
-    /// 打开文件夹。
+    /// Open a folder.
     OpenFolder,
-    /// 切换主题。
+    /// Switch the theme.
     ToggleTheme,
-    /// 刷新当前表格。
+    /// Refresh the current table.
     RefreshTable,
-    /// 在当前数据源上新建查询标签。
+    /// Open a new query tab on the current source.
     NewQuery,
-    /// 关闭当前标签页。
+    /// Close the active tab.
     CloseTab,
-    /// 执行查询标签里的 SQL（Ctrl-Enter）。
+    /// Run the SQL of the query tab (Ctrl-Enter).
     RunQuery,
-    /// 格式化查询标签里的 SQL。
+    /// Format the SQL of the query tab.
     FormatSql,
   ]
 );
 
-/// 初始化 UI 层。必须在 `gpui_kit::init(cx)` 之后、打开窗口之前调用。
+/// Initialise the UI layer. Must run after `gpui_kit::init(cx)` and before the window opens.
 pub fn init(cx: &mut App) {
   gpui_kit::init(cx);
   theme::install(cx);
 
-  // SQL 的编辑规则（`--` 注释、SQL 括号）在 `init` 里注册一次即可，
-  // 与 `EditorState::language("sql")` 对应；漏掉它编辑器仍可用，只是注释里
-  // 输入括号会被自动闭合。
+  // SQL editing rules (`--` comments, bracket pairs) are registered once here and match
+  // `EditorState::language("sql")`. Without them the editor still works, but typing a
+  // bracket inside a comment gets auto-closed.
   components::sql_editor::install_language_config(cx);
 
   cx.bind_keys([
@@ -70,8 +70,8 @@ pub fn init(cx: &mut App) {
     KeyBinding::new("ctrl-r", RefreshTable, None),
     KeyBinding::new("ctrl-n", NewQuery, None),
     KeyBinding::new("ctrl-w", CloseTab, None),
-    // SQL 编辑器里 Ctrl-Enter 直接执行；Kit 的 `Enter` 绑定在
-    // `Input mode=editor` 上是换行，两者不冲突。
+    // In the SQL editor Ctrl-Enter runs immediately; Kit binds `Enter` on `Input mode=editor`
+    // to a newline, so the two never collide.
     KeyBinding::new("ctrl-enter", RunQuery, None),
     KeyBinding::new("ctrl-shift-f", FormatSql, None),
   ]);

@@ -1,19 +1,19 @@
-//! 数据表格（P1-5）：`TableDelegate` + `DataTable`，替代 `CanvasTable.tsx`。
+//! Data grid (P1-5): `TableDelegate` + `DataTable`, replacing `CanvasTable.tsx`.
 //!
-//! §5.5 的能力对照与「删除转置/交叉表」决定都落在这里：
+//! The §5.5 capability map and the "drop transpose / pivot" decision live here:
 //!
-//! | 旧能力 | 现在 |
+//! | Old capability | Now |
 //! | --- | --- |
-//! | 虚拟滚动（行/列） | `DataTable` 内建 |
-//! | 固定列 | 委托里按 pin 集合给 `Column::fixed_left/right` |
-//! | 列宽拖拽 / 列移动 | `col_resizable(true)` / `col_movable(true)` |
-//! | 排序 | `Column::sortable()` + [`TableDelegate::perform_sort`] 接回 `order_by` |
-//! | 单元格选择 | `cell_selectable(true)` |
-//! | 右键菜单 | [`TableDelegate::context_menu`]：复制 / 复制为 CSV |
-//! | 行号列 | `row_header(true)` |
-//! | 类型格式化 | [`crate::format`]（Decimal 补零、日期模板、浮点精度） |
-//! | 空值灰显 | `render_td` 里按 `is_null` 上色 |
-//! | **转置 / 交叉表** | **删除**，不实现、不留入口 |
+//! | Virtual scrolling (rows/columns) | built into `DataTable` |
+//! | Pinned columns | delegate maps the pin sets to `Column::fixed_left/right` |
+//! | Column resize / move | `col_resizable(true)` / `col_movable(true)` |
+//! | Sorting | `Column::sortable()` + [`TableDelegate::perform_sort`] feeding `order_by` |
+//! | Cell selection | `cell_selectable(true)` |
+//! | Context menu | [`TableDelegate::context_menu`]: copy / copy as CSV |
+//! | Row-number column | `row_header(true)` |
+//! | Type formatting | [`crate::format`] (decimal padding, date template, float precision) |
+//! | Greyed nulls | `render_td` colours by `is_null` |
+//! | **Transpose / pivot** | **removed**, not implemented, no entry point |
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -33,45 +33,46 @@ use crate::format::{FormatConfig, format_cell, is_numeric};
 use crate::table_data::{OrderBy, TableData};
 use crate::tree_data::{DbNode, DbTree};
 
-/// 量列宽时最多采样多少行。
+/// Rows sampled when measuring a column width.
 ///
-/// 一页 500 行全部整形是浪费：列宽由「最长的那几个值」决定，64 行足以覆盖
-/// 时间戳、金额、编号这类定长内容，也远小于一屏能显示的行数。
+/// Shaping all 500 rows of a page is waste: width is decided by the longest values, and 64
+/// rows cover timestamps, amounts and identifiers - well under one screen of rows.
 const WIDTH_SAMPLE_ROWS: usize = 64;
 
-/// 超过这个字节数的单元格直接按上限处理，不再整形（日志/JSON 列）。
+/// Cells longer than this are pinned at the cap instead of being shaped (log / JSON columns).
 const WIDTH_SAMPLE_CHARS: usize = 96;
 
-/// 单元格左右内边距之和（`Size::Medium` = 8 + 8）。
+/// Sum of the cell's left and right padding (`Size::Medium` = 8 + 8).
 const CELL_PADDING: f32 = 16.;
 
-/// 表头排序箭头与文本之间的固定占位。
+/// Fixed room for the header sort arrows.
 const SORT_ICON: f32 = 18.;
 
-/// 单元格文本宽度之外还要留的横向空间。
+/// Extra horizontal space on top of the text width.
 const CELL_CHROME: Pixels = px(CELL_PADDING + SORT_ICON);
 
 const MIN_COLUMN_WIDTH: Pixels = px(96.);
 
-/// 列宽上限。旧版 vtable 实测内容时也封顶 200 内容宽，这里取同一量级：
-/// 再宽的值应该交给 SQL 截断或导出，而不是把整张表撑成一条线。
+/// Column width cap. The old vtable measured content and capped it at 200 as well; this
+/// keeps the same magnitude: wider values belong in SQL truncation or an export, not in a
+/// table stretched into a single line.
 const MAX_COLUMN_WIDTH: Pixels = px(320.);
 
-/// 单元格字号。表格用 `Size::Medium` 的 `text_sm`（0.875 × 16rem）。
-/// 改表格尺寸（`TableState` 的 `Size`）时这里要跟着改，否则量出来的宽度会偏。
+/// Cell font size. The grid uses `Size::Medium`'s `text_sm` (0.875 × 16rem).
+/// Changing the table `Size` requires updating this too, or every measured width drifts.
 const CELL_FONT_SIZE: Pixels = px(14.);
 
-/// 表格发出的交互请求，由外层视图接收后触发重新查询 / 复制。
+/// Interaction requests emitted by the grid and handled by the outer view.
 ///
-/// 为什么不是 `cx.emit`：`TableState<D>` 只实现了 `EventEmitter<TableEvent>`，
-/// 委托无法往里塞自定义事件。因此这里用一个「sink 闭包」把请求推给持有
-/// `Entity<TableView>` 的那一层，实体类型在闭包里擦除，`components` 模块
-/// 因此不需要知道 `views` 的任何类型。
+/// Why not `cx.emit`: `TableState<D>` only implements `EventEmitter<TableEvent>`, so the
+/// delegate cannot push custom events into it. A "sink closure" forwards requests to whoever
+/// owns the `Entity<TableView>`, erasing the entity type so `components` needs to know
+/// nothing about `views`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GridRequest {
-  /// 需要按新的排序重新查询。
+  /// A new sort has to be applied by re-querying.
   SortChanged(Option<OrderBy>),
-  /// 把选中的单元格复制到剪贴板。
+  /// Copy the selected cells to the clipboard.
   CopySelection {
     rows: Vec<usize>,
     cols: Vec<usize>,
@@ -79,31 +80,31 @@ pub enum GridRequest {
   },
 }
 
-/// 表格委托。
+/// The grid delegate.
 pub struct DataGridDelegate {
   data: Arc<TableData>,
   format: FormatConfig,
   order_by: Option<OrderBy>,
-  /// 左/右固定列的列名集合（旧版 `leftPinnedCols` / `rightPinnedCols`）。
+  /// Pinned column names (the old `leftPinnedCols` / `rightPinnedCols`).
   left_pinned: HashSet<String>,
   right_pinned: HashSet<String>,
-  /// 选区（行号, 列号），从 `TableState` 同步过来，供右键菜单使用。
+  /// Selection (row, column) mirrored from `TableState`, used by the context menu.
   selection: Option<(usize, usize)>,
-  /// 按内容量出来的列宽缓存（下标 = 列号）。
+  /// Content-measured column widths, indexed by column.
   ///
-  /// `column()` 只有 `&self`，所以用 `RefCell`：每次换数据清空，每个列号只量一次。
-  /// 不量列的后果是「最右边的值被截断」——按类型猜的宽度对
-  /// `2004-01-23 06:39:30 +08:00` 这种值永远差几十像素。
+  /// `column()` only has `&self`, hence `RefCell`: cleared on every data change, measured once
+  /// per column. Skipping this truncates the rightmost values - type-guessed widths are always
+  /// dozens of pixels short for values like `2004-01-23 06:39:30 +08:00`.
   widths: RefCell<Vec<Option<Pixels>>>,
-  /// 请求出口；未设置时交互只改自身状态，不做任何外部动作。
+  /// Request outlet; when unset, interactions only mutate local state.
   sink: Option<GridSink>,
 }
 
-/// 表格把交互请求推给外层视图的回调。
+/// Callback that pushes grid requests to the outer view.
 ///
-/// 抽成别名有两个原因：`clippy::type_complexity` 会拒绝内联的
-/// `Option<Rc<dyn Fn(GridRequest, &mut App)>>`；更重要的是给这个
-/// 「实体类型擦除」的出口一个名字，读代码时不用每次解析签名。
+/// An alias for two reasons: `clippy::type_complexity` rejects the inline
+/// `Option<Rc<dyn Fn(GridRequest, &mut App)>>`, and this type-erasing outlet deserves a name
+/// so readers do not have to parse the signature each time.
 pub type GridSink = Rc<dyn Fn(GridRequest, &mut App)>;
 
 impl DataGridDelegate {
@@ -124,7 +125,7 @@ impl DataGridDelegate {
     self.sink = Some(sink);
   }
 
-  /// 同步选区，供右键菜单判断「复制什么」。
+  /// Mirror the selection so the context menu knows what to copy.
   pub fn set_selection(&mut self, selection: Option<(usize, usize)>) {
     self.selection = selection;
   }
@@ -138,7 +139,7 @@ impl DataGridDelegate {
   pub fn set_data(&mut self, data: Arc<TableData>, format: FormatConfig) {
     self.data = data;
     self.format = format;
-    // 换数据必须重新量宽：同一列名在新结果里可能是完全不同的内容长度。
+    // New data means widths must be measured again: the same column may hold very different values.
     self.widths.borrow_mut().clear();
   }
 
@@ -150,11 +151,11 @@ impl DataGridDelegate {
     &self.data
   }
 
-  /// 列宽：按内容量，不是按类型猜。
+  /// Column width measured from content, not guessed from the type.
   ///
-  /// 旧版 vtable 会实测内容（上限 200px）；迁移时换成「按类型给个常数」，结果
-  /// `VARCHAR` 里的 `2004-01-23 06:39:30 +08:00` 被 170px 截掉尾巴，用户只能
-  /// 靠值查看器看全文。这里把实测补回来：表头 + 前 [`WIDTH_SAMPLE_ROWS`] 行取最大值。
+  /// The old vtable measured content (capped at 200px); the port replaced that with a
+  /// per-type constant, so `2004-01-23 06:39:30 +08:00` inside a `VARCHAR` lost its tail at
+  /// 170px. This restores measurement: header plus the first [`WIDTH_SAMPLE_ROWS`] rows.
   fn column_width(&self, col_ix: usize, cx: &App) -> Pixels {
     if let Some(width) = self.widths.borrow().get(col_ix).copied().flatten() {
       return width;
@@ -182,7 +183,7 @@ impl DataGridDelegate {
 
     for row in 0..self.data.row_count().min(WIDTH_SAMPLE_ROWS) {
       let cell = format_cell(array, row, self.format);
-      // 超长文本（日志、JSON）不参与测量：它们一定顶到上限，逐字整形没有意义。
+      // Very long text (logs, JSON) is not measured: it always hits the cap, so shaping it is pointless.
       if cell.text.len() > WIDTH_SAMPLE_CHARS {
         widest = MAX_COLUMN_WIDTH;
         break;
@@ -197,7 +198,7 @@ impl DataGridDelegate {
     (widest + CELL_CHROME).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
   }
 
-  /// 切换某列的固定侧。同一列只允许固定在一侧。
+  /// Pin a column to a side. A column can only be pinned on one side.
   pub fn toggle_pin(&mut self, column: &str, side: PinSide) {
     match side {
       PinSide::Left => {
@@ -268,8 +269,8 @@ impl TableDelegate for DataGridDelegate {
       column = column.text_right();
     }
 
-    // 固定列的摆放顺序必须与视觉顺序一致（左侧在前、右侧在后），
-    // 表头重排后 `Column::fixed` 仍按列自身标记生效。
+    // Pinned columns must keep visual order (left ones first, right ones last); after a
+    // header reorder `Column::fixed` still applies per column.
     if self.left_pinned.contains(name) {
       column = column.fixed_left();
     } else if self.right_pinned.contains(name) {
@@ -307,8 +308,8 @@ impl TableDelegate for DataGridDelegate {
     };
 
     self.order_by = next.clone();
-    // 排序要回数据库执行：本页只有 500 行，前端排序会得到「每页各自有序」
-    // 这种错误结果。因此这里只把请求推给外层，由它触发重新查询。
+    // Sorting must run in the database: this page has only 500 rows, so sorting locally gives
+    // a different order per page. The request goes to the outer view, which re-queries.
     self.dispatch(GridRequest::SortChanged(next), cx);
   }
 
@@ -326,7 +327,7 @@ impl TableDelegate for DataGridDelegate {
     let cell = format_cell(array, row_ix, self.format);
 
     if cell.is_null {
-      // 旧版把空值渲染成灰色 `<null>`，与真实字符串 "null" 区分开。
+      // The old version rendered nulls as a grey `<null>`, distinct from the string "null".
       let muted = cx.theme().muted_foreground;
       return div()
         .text_color(muted.opacity(0.7))
@@ -349,9 +350,9 @@ impl TableDelegate for DataGridDelegate {
     };
     let column = self.data.column_name(col).unwrap_or_default().to_string();
 
-    // 旧版的四个表头菜单项：复制列名、固定到左、固定到右、清除固定。
-    // 列头右键在 Kit 里走同一个 `context_menu`（row 0 也是数据行），
-    // 因此这里按「当前选中的是不是列头」拆成两组。
+    // The old header menu had four items: copy field name, pin left, pin right, clear pins.
+    // Header right-clicks go through the same `context_menu` in Kit (row 0 is a data row too),
+    // so the two groups are split by whether the selection is the header.
     let is_header = row == usize::MAX;
     if is_header {
       let grid = cx.entity();
@@ -457,7 +458,7 @@ impl TableDelegate for DataGridDelegate {
   }
 }
 
-/// 树上的「表」节点点击后打开的数据视图。
+/// The data view opened by clicking a table node in the tree.
 pub fn openable_nodes(tree: &DbTree) -> Vec<&DbNode> {
   let mut out = Vec::new();
   for root in &tree.roots {
@@ -475,11 +476,11 @@ fn collect_openable<'a>(node: &'a DbNode, out: &mut Vec<&'a DbNode>) {
   }
 }
 
-/// 用真实字体整形量出一行文本的宽度。
+/// Width of one line of text, shaped with the real font.
 ///
-/// 不用「字数 × 平均字宽」估：中文、emoji、比例字体都会让估算偏小，
-/// 而偏小就是「最右边的值被截断」这个 bug 本身。`layout_line` 内部有
-/// 按文本缓存，同一页重复调用不贵。
+/// Not "char count × average width": CJK, emoji and proportional fonts all make that estimate
+/// too small, and too small *is* the truncated-right-edge bug. `layout_line` caches per text
+/// internally, so repeating it within a page is cheap.
 fn measure_text(text: &str, text_system: &WindowTextSystem) -> Pixels {
   if text.is_empty() {
     return px(0.);

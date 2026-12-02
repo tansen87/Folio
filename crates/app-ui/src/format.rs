@@ -1,19 +1,20 @@
-//! 单元格值格式化（P1-5，替代 `CanvasTable` 的 `fieldFormat` 回调）。
+//! Cell value formatting (P1-5, replacing `CanvasTable`'s `fieldFormat` callback).
 //!
-//! 迁移前这段逻辑跑在 JS 里：
+//! The old logic ran in JS:
 //!
 //! ```js
 //! if (DataType.isDecimal(dataType)) value.toString().padStart(scale+1,'0').replace(/(.{scale})$/, '.$1')
 //! if (DataType.isDate(dataType) && type.includes('datetime')) dayjs(v).format('YYYY-MM-DD HH:mm:ss')
-//! if (DataType.isTimestamp) 无时区 → utc，有时区 → 本地
+//! if (DataType.isTimestamp) no tz -> utc, with tz -> local
 //! if (beautify && DataType.isFloat && precision) value.toFixed(precision)
 //! ```
 //!
-//! 迁移后由 Arrow 的 `ArrayFormatter` 承担基础渲染，只在需要改写成「与旧版
-//! 逐字一致」的三类上做覆盖：浮点精度、日期时间格式、Decimal 补零。
+//! Arrow's `ArrayFormatter` now does the base rendering; only the three cases that must match
+//! the old output character for character are overridden: float precision, date-time format,
+//! decimal padding.
 //!
-//! §5.5 要求「零拷贝」：这里只按可见单元格取值，不预先把整批转成
-//! `Vec<Vec<String>>`。
+//! §5.5 requires zero-copy: values are read per visible cell, never collected into
+//! `Vec<Vec<String>>` up front.
 
 use arrow::array::{
   Array, ArrayRef, Date32Array, Date64Array, Float32Array, Float64Array, TimestampMicrosecondArray,
@@ -22,19 +23,19 @@ use arrow::array::{
 use arrow::datatypes::{DataType, TimeUnit};
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 
-/// 旧版 `dayjs` 的两种输出模板。
+/// The two output templates of the old `dayjs` code.
 const DATE_FMT: &str = "%Y-%m-%d";
 const DATETIME_FMT: &str = "%Y-%m-%d %H:%M:%S";
 
-/// 空值显示。旧版是 `<null>` 且置灰。
+/// Null display. The old version showed a greyed `<null>`.
 pub const NULL_TEXT: &str = "<null>";
 
-/// 格式化选项，来自用户设置（精度 / 美化开关）。
+/// Formatting options, from user settings (precision / beautify).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FormatConfig {
-  /// 浮点小数位；`0` 表示不截断。
+  /// Decimal places for floats; `0` means no truncation.
   pub precision: usize,
-  /// 是否按精度美化浮点。关闭时输出 Arrow 的完整表示。
+  /// Round floats to that precision. Off means Arrow's full representation.
   pub beautify: bool,
 }
 
@@ -47,11 +48,11 @@ impl Default for FormatConfig {
   }
 }
 
-/// 一个单元格的显示文本。
+/// Display text of one cell.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellText {
   pub text: String,
-  /// 空值：UI 用灰色渲染，且复制时空串。
+  /// Null: rendered grey, and copied as an empty string.
   pub is_null: bool,
 }
 
@@ -71,7 +72,7 @@ impl CellText {
   }
 }
 
-/// 判断数据类型是否右对齐（与旧版 `isNumberType` + decimal 判断一致）。
+/// Whether a type is right-aligned (same rule as the old `isNumberType` + decimal check).
 pub fn is_numeric(dtype: &DataType) -> bool {
   matches!(
     dtype,
@@ -93,10 +94,10 @@ pub fn is_numeric(dtype: &DataType) -> bool {
   )
 }
 
-/// 格式化 `array[row]`。
+/// Format `array[row]`.
 ///
-/// 越界或格式化失败都退化成空串而不是 panic——表格渲染路径上 panic
-/// 会直接让整个窗口失去响应。
+/// Out of range or a formatting failure degrades to an empty string instead of panicking:
+/// a panic on the render path takes the whole window down.
 pub fn format_cell(array: &ArrayRef, row: usize, cfg: FormatConfig) -> CellText {
   if row >= array.len() {
     return CellText::null();
@@ -123,7 +124,7 @@ pub fn format_cell(array: &ArrayRef, row: usize, cfg: FormatConfig) -> CellText 
   }
 }
 
-/// 浮点美化：仅当 `beautify` 打开且精度非 0 时截断。
+/// Float beautification: only truncates when `beautify` is on and precision is non-zero.
 fn format_float(array: &ArrayRef, row: usize, cfg: FormatConfig) -> Option<String> {
   if !cfg.beautify || cfg.precision == 0 {
     return None;
@@ -142,10 +143,10 @@ fn format_float(array: &ArrayRef, row: usize, cfg: FormatConfig) -> Option<Strin
   }
 }
 
-/// 日期时间：与旧版 `dayjs` 模板保持一致。
+/// Date-time: matches the old `dayjs` templates.
 ///
-/// 旧版对无时区时间戳先 `.utc()` 再格式化，有则按本地时区；这里沿用同一语义：
-/// 无时区按 UTC 解释，有时区按该时区解释。
+/// The old version applied `.utc()` to timestamps without a zone (and used local time when a
+/// zone was present); the same semantics are kept: no zone means UTC, a zone means that zone.
 fn format_temporal(array: &ArrayRef, row: usize, dtype: &DataType) -> Option<String> {
   match dtype {
     DataType::Date32 => {
@@ -178,7 +179,7 @@ fn format_temporal(array: &ArrayRef, row: usize, dtype: &DataType) -> Option<Str
         }
       };
 
-      // 有时区时先换算到该时区，再套同一条模板。
+      // With a zone, convert into it first, then apply the same template.
       match tz {
         Some(tz) if !tz.as_ref().is_empty() && tz.as_ref() != "UTC" => {
           match tz.parse::<chrono_tz::Tz>() {
@@ -197,7 +198,7 @@ fn format_temporal(array: &ArrayRef, row: usize, dtype: &DataType) -> Option<Str
   }
 }
 
-/// 复制用文本：空值输出空串（与旧版 `getCopyValue` 行为一致）。
+/// Copy text: null becomes an empty string (same as the old `getCopyValue`).
 pub fn cell_copy_text(array: &ArrayRef, row: usize) -> String {
   let cell = format_cell(array, row, FormatConfig::default());
   if cell.is_null {

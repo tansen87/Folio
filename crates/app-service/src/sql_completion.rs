@@ -1,24 +1,24 @@
-//! SQL 补全（P2-2）：把旧版 `completion.ts` + `analyze.ts` 的语义搬成纯 Rust。
+//! SQL completion (P2-2): the semantics of `completion.ts` + `analyze.ts` as pure Rust.
 //!
-//! 迁移前补全链路是：Monaco provider → 在光标处插入 `_` 哨兵 →
-//! `web-tree-sitter` 解析 → `analyzeContext` 找到 `select` / `from` / `where` /
-//! `order_by` / `group_by` / `join_condition` 祖先节点 → `makeSuggestions`。
+//! The old pipeline was: Monaco provider -> insert a `_` sentinel at the caret ->
+//! `web-tree-sitter` parse -> `analyzeContext` finds the `select` / `from` / `where` /
+//! `order_by` / `group_by` / `join_condition` ancestor -> `makeSuggestions`.
 //!
-//! 这里保留同样的判定顺序与降级行为，但**不用 tree-sitter 做上下文分析**：
+//! The same decision order and fallbacks are kept, but **no tree-sitter context analysis**:
 //!
-//! - tree-sitter 只用于高亮（`gpui-kit` 的 `tree-sitter-sql` 特性），它的
-//!   语法树对「光标落在半截标识符上」这种场景需要哨兵 + 容错解析，
-//!   而 `sqlparser` 的 AST 在语法错误时直接不给结果，反而更难用。
-//! - 上下文只需要「最近一个顶层子句 + 该子句里的表引用 + 光标前是否有点号」，
-//!   用一次词法扫描就能得到，且完全可单元测试（不依赖窗口、不依赖 gpui）。
+//! - tree-sitter only highlights here (`gpui-kit`'s `tree-sitter-sql` feature). Its tree
+//!   needs a sentinel and error-tolerant parsing when the caret sits on half an identifier,
+//!   while `sqlparser` simply returns nothing on syntax errors - worse for this job.
+//! - The context only needs "nearest top-level clause + its table refs + is there a dot
+//!   before the caret", which one lexical scan yields and which unit-tests without gpui.
 //!
-//! 与旧版一致的行为要点：
+//! Behaviour kept from the old version:
 //!
-//! 1. `select` / `where` / `order by` / `group by` / `join` 之后给**列**；
-//! 2. `from` / `join` 之后给**表**；
-//! 3. 光标前是 `别名.` 时，列按别名过滤；
-//! 4. `as` 之后（别名位置）不给建议——旧版在 `fieldName == 'alias'` 时返回 `null`；
-//! 5. 没有元数据时返回空列表，而不是回退成关键字。
+//! 1. columns after `select` / `where` / `order by` / `group by` / `join`;
+//! 2. tables after `from` / `join`;
+//! 3. `alias.` before the caret filters columns by that alias;
+//! 4. nothing after `as` (the old version returned `null` when `fieldName == 'alias'`);
+//! 5. no metadata means an empty list, not a fallback to keywords.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +29,7 @@ mod hover;
 
 pub use hover::{HoverInfo, HoverKind};
 
-/// 补全项类别，对应旧版 `ContextType`。
+/// Suggestion category, mirroring the old `ContextType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionKind {
   Table,
@@ -40,7 +40,7 @@ pub enum CompletionKind {
 }
 
 impl CompletionKind {
-  /// 展示用的类型标签（旧版 `detail` 字段承担类似作用）。
+  /// Type label for display (the old `detail` field played this role).
   pub fn label(self) -> &'static str {
     match self {
       Self::Table => "table",
@@ -52,51 +52,51 @@ impl CompletionKind {
   }
 }
 
-/// 补全上下文。
+/// Completion context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionContext {
-  /// 期望表名。
+  /// Expect table names.
   Table,
-  /// 期望列名。
+  /// Expect column names.
   Column,
-  /// 期望关键字（无元数据时的兜底）。
+  /// Expect keywords (fallback when there is no metadata).
   Keyword,
-  /// 期望函数名。
+  /// Expect function names.
   Function,
-  /// 别名位置：不给任何建议。
+  /// Alias position: suggest nothing.
   None,
 }
 
-/// 一条补全建议。
+/// One suggestion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionItem {
   pub label: String,
   pub kind: CompletionKind,
-  /// 插入文本。带空格等特殊字符的列名要加反引号，见 [`normalize_ident`]。
+  /// Text to insert. Names with spaces get backticks, see [`normalize_ident`].
   pub insert_text: String,
-  /// 右侧说明，列类型 / 表所属 schema 等。
+  /// Right-hand annotation: column type, owning schema, etc.
   pub detail: Option<String>,
 }
 
-/// 建议请求：光标处的完整文本 + 字节偏移 + 光标前缀词。
+/// A suggestion request: full text, caret byte offset, and the word before the caret.
 #[derive(Debug, Clone, Copy)]
 pub struct SuggestRequest<'a> {
-  /// 编辑器里的完整 SQL。
+  /// Full SQL text in the editor.
   pub sql: &'a str,
-  /// 光标所在字节偏移。
+  /// Caret byte offset.
   pub offset: usize,
-  /// 光标左侧正在输入的词（由编辑器给出，可为空）。
+  /// Word being typed left of the caret (may be empty; the editor supplies it).
   pub prefix: &'a str,
 }
 
-/// 结构索引：`database -> table -> columns`（旧版 `DBType.meta` 的 Rust 版）。
+/// Schema index: `database -> table -> columns` (Rust version of the old `DBType.meta`).
 pub type SchemaIndex = BTreeMap<String, BTreeMap<String, Columns>>;
 
-/// 把 `all_columns` 的扁平结果折叠成能直接喂给补全的结构。
+/// Fold the flat `all_columns` result into something completion can consume directly.
 ///
-/// 旧版在 `api.ts::convertMeta` 里做同样的事，并把「只有一个 database」时的
-/// 库名记为 `defaultDatabase`。后者决定列补全在 `select |`（还没有 from）
-/// 时能否给出候选，所以一并返回。
+/// The old `api.ts::convertMeta` did the same and recorded the db name as `defaultDatabase`
+/// when there was exactly one. That flag decides whether `select |` (no `from` yet) can
+/// offer columns, so it is returned too.
 pub fn schema_index(columns: &[connector::types::Metadata]) -> (SchemaIndex, Option<String>) {
   let mut index: SchemaIndex = BTreeMap::new();
   for meta in columns {
@@ -108,7 +108,7 @@ pub fn schema_index(columns: &[connector::types::Metadata]) -> (SchemaIndex, Opt
       .extend(meta.columns.iter().cloned());
   }
 
-  // 与旧版一致：只有一个库时它就是默认库。多库时留空，让用户显式写 `db.table`。
+  // As before: a single database is the default one. With several, leave it empty so the user writes `db.table`.
   let databases: Vec<&String> = index.keys().collect();
   let default = if databases.len() == 1 {
     databases.first().map(|name| (*name).clone())
@@ -118,10 +118,10 @@ pub fn schema_index(columns: &[connector::types::Metadata]) -> (SchemaIndex, Opt
   (index, default)
 }
 
-/// 一张表的列：`(列名, 列类型)`。
+/// Columns of one table: `(name, type)`.
 pub type Columns = Vec<(String, String)>;
 
-/// 补全素材。键是 database / schema 名，与旧版 `CompleteMetaType.tables` 同构。
+/// Completion metadata. Keys are database / schema names, like the old `CompleteMetaType.tables`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SqlCompletion {
   pub tables: BTreeMap<String, BTreeMap<String, Columns>>,
@@ -141,15 +141,15 @@ impl SqlCompletion {
     self
   }
 
-  /// 从一次查询结果的列头收集「列名 + 类型」。
+  /// Collect (name, type) pairs from one result's column headers.
   ///
-  /// `QueryResult.titles` 是 `connector` 从 DuckDB 语句元数据里取的，
-  /// 比起再发一条 `information_schema` 查询更省一次往返。
+  /// `QueryResult.titles` come from DuckDB statement metadata in `connector`, which is one
+  /// round-trip cheaper than querying `information_schema` again.
   pub fn columns_from_titles(result: &QueryResult) -> Columns {
     columns_from_titles(result.titles.as_deref())
   }
 
-  /// 计算建议列表。
+  /// Compute the suggestion list.
   pub fn suggest(&self, request: SuggestRequest<'_>) -> Vec<CompletionItem> {
     let scan = scan_context(request.sql, request.offset);
     let prefix = request.prefix.to_lowercase();
@@ -165,7 +165,7 @@ impl SqlCompletion {
     if !prefix.is_empty() {
       items.retain(|item| {
         item.label.to_lowercase().starts_with(&prefix)
-          // 旧版按「插入文本」过滤，带反引号的列名也能用裸名前缀命中。
+          // The old version filtered on the insert text, so backticked names still match a bare prefix.
           || strip_quotes(&item.insert_text)
             .to_lowercase()
             .starts_with(&prefix)
@@ -178,7 +178,7 @@ impl SqlCompletion {
   fn table_items(&self, qualifier: Option<&str>) -> Vec<CompletionItem> {
     let mut items = Vec::new();
     for (db, tables) in &self.tables {
-      // `db.` 前缀已经写出来时只给这个库的表。
+      // A `db.` prefix is already typed: offer only that database's tables.
       if let Some(qualifier) = qualifier
         && !db.eq_ignore_ascii_case(qualifier)
       {
@@ -202,7 +202,7 @@ impl SqlCompletion {
   }
 
   fn column_items(&self, scan: &Scan) -> Vec<CompletionItem> {
-    // 光标前是 `别名.`：只给这个别名对应表的列。
+    // `alias.` before the caret: only columns of that alias's table.
     if let Some(qualifier) = scan.qualifier.as_deref() {
       let columns = self.columns_of_relation(qualifier, &scan.relations);
       return dedupe_columns(columns);
@@ -213,9 +213,9 @@ impl SqlCompletion {
       columns.extend(self.columns_of_relation(&relation.name, &scan.relations));
     }
 
-    // 没有 from / join（例如光标在 `select |`）：给默认库里的全部列。
-    // 旧版在这种场景同样会因为 `tablesInScope` 为空而不返回建议，
-    // 这里补上默认库的列——编辑空语句时用户最需要的就是列名。
+    // No `from` / `join` (e.g. caret in `select |`): offer every column of the default db.
+    // The old version returned nothing here because `tablesInScope` was empty; filling in
+    // the default db helps most when editing an empty statement.
     if columns.is_empty()
       && let Some(default) = self.default_database.as_deref()
       && let Some(tables) = self.tables.get(default)
@@ -228,9 +228,9 @@ impl SqlCompletion {
     dedupe_columns(columns)
   }
 
-  /// 按表名或别名找到列。
+  /// Find columns by table name or alias.
   fn columns_of_relation(&self, name: &str, relations: &[Relation]) -> Columns {
-    // 别名优先：`select u.| from users u`。
+    // Alias wins: `select u.| from users u`.
     let target = relations
       .iter()
       .find(|relation| relation.alias.as_deref() == Some(name))
@@ -258,7 +258,7 @@ impl SqlCompletion {
   }
 }
 
-/// 从 `connector::types::Title` 列表拿列名与类型。空列表也返回空，不 panic。
+/// Name and type pairs from `connector::types::Title`. Empty in, empty out, no panic.
 pub fn columns_from_titles(titles: Option<&[connector::types::Title]>) -> Columns {
   titles
     .map(|titles| {
@@ -284,40 +284,41 @@ fn dedupe_columns(columns: Columns) -> Vec<CompletionItem> {
     .collect()
 }
 
-/// 表引用：`name` 是 `schema.table` 或 `table`，`alias` 是 `as x` / `x`。
+/// A table reference: `name` is `schema.table` or `table`, `alias` comes from `as x` / `x`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relation {
   pub name: String,
   pub alias: Option<String>,
 }
 
-/// 一次光标上下文扫描的结果。
+/// Result of one caret-context scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scan {
   pub kind: CompletionContext,
-  /// 光标前紧邻的 `x.` 里的 `x`。
+  /// The `x` of a `x.` right before the caret.
   pub qualifier: Option<String>,
-  /// 当前语句里出现过的表引用（用于列补全）。
+  /// Table references of the current statement (used for column completion).
   pub relations: Vec<Relation>,
-  /// 光标所在的子句关键字，便于 UI 显示与测试断言。
+  /// Clause keyword at the caret, for UI display and test assertions.
   pub clause: Option<String>,
 }
 
-/// 扫描光标上下文。
+/// Scan the context at the caret.
 ///
-/// 判定顺序刻意与旧版 `analyzeContext` 一致：先看光标是否在别名位置，
-/// 再看最近一个关键子句。字符串与注释里的关键字不参与判定。
+/// The decision order follows the old `analyzeContext`: first check whether the caret is in
+/// an alias position, then look at the nearest clause. Keywords inside strings or comments
+/// do not count.
 pub fn scan_context(sql: &str, offset: usize) -> Scan {
   let offset = offset.min(sql.len());
-  // 子句与点号只看光标之前；表引用要看整句——`select | from users` 时
-  // 光标前还没有 `from`，但列补全必须知道 users 存在。
+  // Clause and dot only look before the caret; table refs scan the whole statement - in
+  // `select | from users` there is no `from` before the caret, yet columns need `users`.
   let before = tokenize(sql, offset);
   let whole = tokenize(sql, sql.len());
 
   let qualifier = dotted_qualifier(&before);
   let clause = last_clause(&before);
 
-  // `as` 之后是别名位置：旧版在这里返回 `None`，不给建议。
+  // After `as` is an alias position: the old version returned `None`, suggesting nothing.
   if matches!(clause.as_deref(), Some("as")) {
     return Scan {
       kind: CompletionContext::None,
@@ -329,7 +330,7 @@ pub fn scan_context(sql: &str, offset: usize) -> Scan {
 
   let kind = match clause.as_deref() {
     Some("from") | Some("join") | Some("into") | Some("update") | Some("table") => {
-      // `main.|` 在 from 里表示「这个库的表」，仍是表；点号只用来收窄范围。
+      // `main.|` inside `from` means "tables of this db"; the dot only narrows the scope.
       CompletionContext::Table
     }
     Some("select") | Some("where") | Some("having") | Some("on") | Some("order by")
@@ -347,12 +348,12 @@ pub fn scan_context(sql: &str, offset: usize) -> Scan {
   }
 }
 
-/// 一个词法单元。只保留判定需要的三要素。
+/// One lexical token; only the three fields the decisions need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Token {
   text: String,
   lower: String,
-  /// 单元结束位置在原文中的字节偏移。
+  /// Byte offset in the source where the token ends.
   end: usize,
 }
 
@@ -366,27 +367,27 @@ impl Token {
   }
 }
 
-/// 把 `sql[..offset]` 切成词法单元，跳过字符串、注释与标点。
+/// Split `sql[..offset]` into tokens, skipping strings, comments and punctuation.
 ///
-/// 只扫到光标为止：光标之后的内容既不影响子句判定，也可能是用户正在编辑的
-/// 半截语句，把它的关键字算进来会产生错误建议。
+/// Only scans up to the caret: text after it cannot change the clause decision and may be
+/// half-typed, so counting its keywords would produce wrong suggestions.
 fn tokenize(sql: &str, offset: usize) -> Vec<Token> {
   let bytes = sql.as_bytes();
   let mut tokens = Vec::new();
   let mut i = 0usize;
-  // 光标处的哨兵：用户正在输入的词（如 `sel|`）也算一个单元，这样
-  // 「最近的子句」判定不会漏掉它前面的关键字。
+  // The sentinel at the caret: the word being typed (`sel|`) counts as a token, so the
+  // "nearest clause" search does not skip the keyword before it.
   while i < offset && i < bytes.len() {
     let c = bytes[i] as char;
 
-    // 单行注释
+    // Line comment
     if c == '-' && bytes.get(i + 1) == Some(&b'-') {
       while i < offset && i < bytes.len() && bytes[i] != b'\n' {
         i += 1;
       }
       continue;
     }
-    // 块注释
+    // Block comment
     if c == '/' && bytes.get(i + 1) == Some(&b'*') {
       i += 2;
       while i + 1 < offset && i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
@@ -395,7 +396,7 @@ fn tokenize(sql: &str, offset: usize) -> Vec<Token> {
       i = (i + 2).min(offset);
       continue;
     }
-    // 字符串
+    // String literal
     if c == '\'' {
       i += 1;
       while i < offset && i < bytes.len() {
@@ -411,7 +412,7 @@ fn tokenize(sql: &str, offset: usize) -> Vec<Token> {
       }
       continue;
     }
-    // 反引号 / 双引号标识符
+    // Backticked / double-quoted identifier
     if c == '`' || c == '"' {
       let quote = bytes[i];
       let start = i;
@@ -459,7 +460,7 @@ fn tokenize(sql: &str, offset: usize) -> Vec<Token> {
   tokens
 }
 
-/// 光标前是否是 `x.`（或 `x.y.`）形式。
+/// Whether the text before the caret ends with `x.` (or `x.y.`).
 fn dotted_qualifier(tokens: &[Token]) -> Option<String> {
   let last = tokens.last()?;
   if last.text != "." {
@@ -473,7 +474,7 @@ fn dotted_qualifier(tokens: &[Token]) -> Option<String> {
     .map(|token| strip_quotes(&token.text).to_string())
 }
 
-/// 最近的顶层子句。多词子句（`order by`）合并成一个键。
+/// Nearest top-level clause. Multi-word clauses (`order by`) collapse into one key.
 fn last_clause(tokens: &[Token]) -> Option<String> {
   for (index, token) in tokens.iter().enumerate().rev() {
     let word = token.lower.as_str();
@@ -504,7 +505,7 @@ fn last_clause(tokens: &[Token]) -> Option<String> {
       "update" => "update",
       "qualify" => "qualify",
       "set" => "set",
-      // 子句边界：遇到前一条语句的分号就停下，避免上一句的 from 影响本句。
+      // Clause boundary: stop at the semicolon of a previous statement so its `from` cannot leak in.
       ";" => return None,
       _ => continue,
     };
@@ -513,10 +514,10 @@ fn last_clause(tokens: &[Token]) -> Option<String> {
   None
 }
 
-/// 从语句里抽取表引用（`from` / `join` 之后的名字与可选别名）。
+/// Extract table references (names and optional aliases after `from` / `join`).
 ///
-/// 旧版用 tree-sitter 的 `relation` 捕获；这里用词法游标，规则保持宽进：
-/// 允许 `schema.table`、带引号的标识符、括号里的子查询（忽略）。
+/// The old version used tree-sitter's `relation` capture; this uses a lexical cursor and stays
+/// permissive: accepts `schema.table`, quoted identifiers and subqueries in parens (ignored).
 fn relations_in(tokens: &[Token]) -> Vec<Relation> {
   let mut out = Vec::new();
   let mut index = 0usize;
@@ -529,9 +530,9 @@ fn relations_in(tokens: &[Token]) -> Vec<Relation> {
     }
     index += 1;
 
-    // 跳过逗号分隔的表清单里的空白（词法层已丢掉）。
+    // Skip whitespace in a comma-separated table list (already dropped by the lexer).
     while let Some(first) = tokens.get(index) {
-      // 子查询 `from (select ...)`：不解析，交给后续的 join 分支。
+      // Subquery `from (select ...)`: not parsed, let the join branch handle it.
       if first.text == "(" {
         break;
       }
@@ -550,7 +551,7 @@ fn relations_in(tokens: &[Token]) -> Vec<Relation> {
         index += 1;
       }
 
-      // 别名：`as x` 或紧跟一个标识符（但不能是关键字）。
+      // Alias: `as x` or a bare identifier (but not a keyword).
       let mut alias = None;
       if tokens.get(index).is_some_and(|t| t.lower == "as") {
         index += 1;
@@ -570,7 +571,7 @@ fn relations_in(tokens: &[Token]) -> Vec<Relation> {
 
       out.push(Relation { name, alias });
 
-      // 逗号继续列表；否则本子句结束。
+      // A comma continues the list; anything else ends the clause.
       if tokens.get(index).is_some_and(|t| t.text == ",") {
         index += 1;
         continue;
@@ -582,7 +583,7 @@ fn relations_in(tokens: &[Token]) -> Vec<Relation> {
   out
 }
 
-/// 出现这些词说明表清单结束了（别名之后紧跟的是下一个子句或连接条件）。
+/// These words end a table list (whatever follows an alias is the next clause or a join condition).
 fn is_reserved_boundary(word: &str) -> bool {
   matches!(
     word,
@@ -612,7 +613,7 @@ fn is_reserved_boundary(word: &str) -> bool {
   )
 }
 
-/// 带空格或关键字的标识符加反引号（与旧版 `normalize` 一致）。
+/// Backtick identifiers with spaces or keywords (same as the old `normalize`).
 pub fn normalize_ident(name: &str) -> String {
   if name.contains(' ') {
     format!("`{name}`")
@@ -705,7 +706,7 @@ mod tests {
 
   #[test]
   fn from_clause_offers_star_of_nothing_else_but_tables() {
-    // 旧版在 from 里只给表；给列会让用户以为表名可以少写 schema。
+    // The old version offered only tables in `from`; columns there would suggest schemas are optional.
     let items = suggest_at("select * from |", '|');
     assert!(!items.iter().any(|item| item.label == "email"));
   }
@@ -757,7 +758,7 @@ mod tests {
 
   #[test]
   fn alias_position_offers_nothing() {
-    // 旧版 `fieldName == 'alias'` 时返回 null。
+    // The old version returned null when `fieldName == 'alias'`.
     let items = suggest_at("select id as | from users", '|');
     assert!(
       items.is_empty(),
@@ -788,7 +789,7 @@ mod tests {
       offset: sql.len(),
       prefix: "em",
     });
-    // 光标在 `users` 之后，子句是 from → 表名过滤；没有以 em 开头的表。
+    // The caret is past `users` and the clause is from -> table names; no table starts with `em`.
     assert!(items.is_empty());
 
     let sql = "select  from users";
@@ -820,7 +821,7 @@ mod tests {
 
   #[test]
   fn keywords_ignore_strings_and_comments() {
-    // 字符串与注释里的关键字不参与子句判定：光标前的真实子句仍是 select。
+    // Keywords inside strings and comments do not take part in clause detection: the real clause before the caret is still select.
     let sql = "select 'from users', 1 /* where id=1 */ -- from t
 ";
     let scan = scan_context(sql, sql.len());
@@ -904,7 +905,7 @@ mod tests {
 
   #[test]
   fn schema_index_leaves_default_empty_for_multiple_databases() {
-    // 旧版：`uniqBy(colMeta, item => item.database).length == 1` 才算默认库。
+    // Old rule: only `uniqBy(colMeta, item => item.database).length == 1` counts as a default database.
     let (index, default) = schema_index(&[
       metadata("a", "t", &[("x", "INTEGER")]),
       metadata("b", "t", &[("x", "INTEGER")]),

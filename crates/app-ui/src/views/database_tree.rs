@@ -1,18 +1,19 @@
-//! 数据库树（v2）：一棵树装下所有数据源。
+//! Database tree (v2): one tree holds every data source.
 //!
-//! 与 v1 的差别是结构性的：数据源不再是树上方的一块列表，而是树的根节点。
-//! 于是「切换数据源」和「展开一个库」变成同一个动作，搜索也能一次覆盖
-//! 文件名、schema、表和列。设计稿见 `docs/design/sidebar.html`。
+//! Structurally different from v1: sources are no longer a list above the tree - they are the
+//! tree roots. "Switch source" and "expand a database" become the same gesture, and one search
+//! covers file names, schemas, tables and columns. See `docs/design/sidebar.html`.
 //!
-//! 三个实现要点：
+//! Three implementation notes:
 //!
-//! 1. **节点 id 要带数据源前缀**。不同库里可能有同名表（`main.t1`），
-//!    路径 id 直接放进同一个 `TreeState` 会撞车。这里用 `db_id + SEP + path`
-//!    作为视图 id，原始 path 仍是查询目标。
-//! 2. **树只负责显示**。过滤、计数都在 [`SourceTree`] 里做（纯函数、可单测），
-//!    本模块只把结果摊平成 `TreeItem` 并渲染。
-//! 3. **点击语义**：点数据源根 = 切换当前数据源（同时由 Kit 负责折叠/展开）；
-//!    双击表 = 打开数据页；右键菜单保留复制路径、打开、新建查询、关闭数据源。
+//! 1. **Node ids carry a source prefix.** Two databases can have the same table (`main.t1`),
+//!    and bare path ids would collide inside one `TreeState`. The view id is
+//!    `db_id + SEP + path`; the raw path stays the query target.
+//! 2. **The tree only renders.** Filtering and counting are pure functions in [`SourceTree`];
+//!    this module just flattens the result into `TreeItem`s.
+//! 3. **Click semantics:** clicking a source root switches the active source (Kit handles
+//!    fold/unfold); double-clicking a table opens it; the context menu keeps copy-path, open,
+//!    new query and close-source.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -34,33 +35,34 @@ use gpui_kit::{
 use crate::state::{AppState, TabKind};
 use crate::tree_data::{DbNode, NodeKind, SourceTree};
 
-/// 视图 id 的分隔符。用控制字符：文件路径与表名里都不会出现它。
+/// Separator for view ids. A control character: paths and table names never contain it.
 const SEP: char = '\u{1f}';
-/// 行高：根 / schema·表 / 列。
+/// Row heights: root / schema·table / column.
 const H_ROOT: f32 = 32.;
 const H_NODE: f32 = 28.;
 const H_COLUMN: f32 = 24.;
-/// 前缀缩进（根 / schema / 表 / 列），步长 12。
+/// Prefix indents (root / schema / table / column), 12px steps.
 ///
-/// 列的 44 是「对齐表名前面的图标左缘」：列行没有折叠箭头和图标，若按再缩
-/// 一级算会落在表名右边，看起来像表名后面拖出来的一列数据。对齐图标之后，
-/// 列名与表名的文字起点差 24（图标 + 间距），层级靠字号与颜色区分。
+/// The column's 44 aligns with the left edge of the table-name icon: column rows have no
+/// chevron and no icon; one more step would put them to the right of the table name, like
+/// data trailing the name. Once aligned, text starts 24px apart (icon + gap), so hierarchy
+/// comes from size and colour instead.
 const INDENT: [f32; 4] = [0., 12., 24., 44.];
 
-/// 树上的交互请求。所有涉及节点的请求都带 `db_id`：树里同时有多个库，
-/// 只给路径无法判断是哪一个。
+/// Interaction requests from the tree. Every node request carries `db_id`: several databases
+/// are visible at once, so a path alone cannot say which one.
 #[derive(Debug, Clone)]
 pub enum TreeRequest {
-  /// 切换当前数据源（点根节点）。
+  /// Switch the active source (click the root).
   Activate {
     db_id: String,
   },
-  /// 打开节点（双击表 / 右键「打开」）。
+  /// Open a node (double-click a table / context-menu open).
   Open {
     db_id: String,
     node: DbNode,
   },
-  /// 右键「打开」：只有路径，交给外层去树里查节点。
+  /// Context-menu "open": only a path; the outer layer resolves it in the tree.
   OpenPath {
     db_id: String,
     path: String,
@@ -69,31 +71,31 @@ pub enum TreeRequest {
   NewQuery {
     db_id: String,
   },
-  /// 关闭数据源（连同它的标签）。
+  /// Close a source (and its tabs).
   CloseSource {
     db_id: String,
   },
-  /// 弹出系统「打开文件」对话框（工具栏的 +）。
+  /// Open the system "Open File" dialog (toolbar +).
   OpenFile,
   LoadCsv,
 }
 
-/// 交互出口。带上 `&mut Window`：打开节点要新建视图实体，而建实体需要窗口。
+/// Interaction outlet. Carries `&mut Window`: opening a node creates a view entity, which needs a window.
 pub type TreeSink = Rc<dyn Fn(TreeRequest, &mut Window, &mut App)>;
 
-/// 节点双击回调。
+/// Double-click callback for a node.
 pub type EntryClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// 侧栏树。
+/// Sidebar tree.
 pub struct DbTreeView {
   app: Entity<AppState>,
   tree_state: Entity<gpui_kit::component::tree::TreeState>,
   search: Entity<InputState>,
-  /// 已打开的数据源，顺序即打开顺序。
+  /// Open sources, in the order they were opened.
   sources: Vec<SourceTree>,
-  /// 视图 id → (db_id, 节点副本)，供渲染与右键菜单取节点信息。
+  /// View id -> (db_id, node copy), for rendering and the context menu.
   index: HashMap<String, (String, DbNode)>,
-  /// 当前过滤命中的节点数；空查询时为 0。
+  /// Number of matches for the current filter; 0 when the query is empty.
   matches: usize,
   sink: Option<TreeSink>,
 }
@@ -106,7 +108,7 @@ impl DbTreeView {
         .clean_on_escape()
     });
 
-    // 过滤是纯内存操作，按键即重建，不做防抖（与 v1 一致）。
+    // Filtering is pure in-memory work; rebuild on each keystroke, no debounce (as in v1).
     cx.subscribe(&search, |this, _, event, cx| {
       if matches!(event, InputEvent::Change) {
         this.rebuild(true, cx);
@@ -139,7 +141,7 @@ impl DbTreeView {
     self.sources.len()
   }
 
-  /// 某个数据源的表数（状态栏用）。
+  /// Table count of a source (status bar).
   pub fn table_count(&self, db_id: &str) -> usize {
     self
       .sources
@@ -149,7 +151,7 @@ impl DbTreeView {
       .unwrap_or(0)
   }
 
-  /// 在某个数据源里按原始 id（`TreeNode.path`）查节点。
+  /// Find a node by its raw id (`TreeNode.path`) inside one source.
   pub fn find(&self, db_id: &str, node_id: &str) -> Option<&DbNode> {
     let source = self.sources.iter().find(|source| source.db_id == db_id)?;
     find_node(&source.roots, node_id).or_else(|| {
@@ -160,7 +162,7 @@ impl DbTreeView {
     })
   }
 
-  /// 加载（或刷新）一个数据源的结构。
+  /// Load (or refresh) the schema of one source.
   pub fn load_source(
     &mut self,
     db_id: &str,
@@ -177,7 +179,7 @@ impl DbTreeView {
     self.rebuild(true, cx);
   }
 
-  /// 移除一个数据源（关闭文件后）。
+  /// Remove a source (after its file is closed).
   pub fn remove_source(&mut self, db_id: &str, cx: &mut Context<Self>) {
     self.sources.retain(|source| source.db_id != db_id);
     self.rebuild(true, cx);
@@ -188,7 +190,7 @@ impl DbTreeView {
     self.rebuild(true, cx);
   }
 
-  /// 全部展开 / 全部折叠。
+  /// Expand all / collapse all.
   pub fn expand_all(&mut self, cx: &mut Context<Self>) {
     self.rebuild(true, cx);
   }
@@ -201,7 +203,7 @@ impl DbTreeView {
     format!("{db_id}{SEP}{node_id}")
   }
 
-  /// 重建 TreeItem 列表。`expand` 为真时根与 schema 都展开。
+  /// Rebuild the `TreeItem` list. With `expand`, roots and schemas are expanded.
   fn rebuild(&mut self, expand: bool, cx: &mut Context<Self>) {
     let query = self.search.read(cx).value().trim().to_lowercase();
 
@@ -215,7 +217,7 @@ impl DbTreeView {
     }
     self.matches = matches;
 
-    // 搜索时强制展开，否则命中的列藏在折叠行里，等于没搜到。
+    // Force expansion while searching: otherwise a matched column hides inside a collapsed row.
     let expand = expand || !query.is_empty();
 
     self.index.clear();
@@ -277,7 +279,7 @@ impl DbTreeView {
     item
   }
 
-  // ------------------------------------------------------------------ 渲染
+  // ------------------------------------------------------------------ rendering
 
   fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
@@ -405,9 +407,10 @@ impl DbTreeView {
       )
   }
 
-  /// 渲染单个树节点。
+  /// Render one tree node.
   ///
-  /// 只借用 `&App`：调用点在 `Tree` 的渲染闭包里，那里已经持有 `&mut App`。
+  /// Only borrows `&App`: the call site is inside `Tree`'s render closure, which already holds
+  /// `&mut App`.
   fn render_item(&self, node_id: &str, entry: &TreeEntry, selected: bool, cx: &App) -> ListItem {
     let theme = cx.theme();
     let ink = theme.sidebar_foreground;
@@ -437,8 +440,8 @@ impl DbTreeView {
       H_NODE
     };
 
-    // 双击打开：表 / 视图 / 文件 / schema。单文件数据源的根自身就是表，
-    // 也响应双击；其余数据源根与列不响应。
+    // Double-click opens: table / view / file / schema. The root of a single-file source is
+    // itself a table and is also clickable; other roots and columns are not.
     let openable_root = if is_source {
       self
         .sources
@@ -466,7 +469,7 @@ impl DbTreeView {
         }) as Rc<dyn Fn(&mut Window, &mut App)>
       });
 
-    // 单击根节点切换当前数据源；Kit 自己负责折叠/展开与选中。
+    // Clicking a root switches the source; Kit handles fold/unfold and selection.
     let activate = if is_source {
       let db_id = db_id.clone();
       let sink = self.sink.clone();
@@ -491,8 +494,8 @@ impl DbTreeView {
       .gap_2()
       .pl(px(INDENT[depth]));
 
-    // 签名细节：当前数据源的根行内留一道 2×16 铜色刻度。所有行都留出这
-    // 2px（含列），切换数据源时整棵树不会横跳。
+    // Detail: the active source's root row carries a 2x16 brass tick. Every row reserves the
+    // 2px (columns included) so switching sources never shifts the tree sideways.
     row = row.child(
       div()
         .w(px(2.))
@@ -502,7 +505,7 @@ impl DbTreeView {
     );
 
     if !is_column {
-      // 折叠箭头由我们画：gpui-base 只提供 entry 状态，不负责视觉。
+      // We draw the chevron ourselves: gpui-base only exposes entry state, not the visuals.
       row = row.child(if entry.is_folder() {
         Icon::new(if entry.is_expanded() {
           IconName::ChevronDown
@@ -598,9 +601,9 @@ impl DbTreeView {
       );
     }
 
-    // 选中态自己画：`ListItem.selected` 走的是 Kit 的 list_active / accent，
-    // 在某些主题下偏冷（浅蓝灰），和「白卡」的设计语言冲突。这里只借它的
-    // 点击与悬停，选中用一层白底 + 细边框表达。
+    // Selection is drawn in-house: `ListItem.selected` uses Kit's list_active / accent, which
+    // reads cold (light blue-grey) in some themes and clashes with the "white card" language.
+    // Only click and hover come from Kit; selection is a white surface plus a hairline border.
     let row = row
       .rounded(px(5.))
       .border_1()
@@ -633,8 +636,8 @@ impl DbTreeView {
 
 impl Render for DbTreeView {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    // 只取色值（`Hsla` 是 Copy）：持有 `&Theme` 会挡住后面 `render_empty(cx)`
-    // 需要的可变借用。
+    // Read colours into values (`Hsla` is `Copy`): holding `&Theme` would block the mutable
+    // borrow `render_empty(cx)` needs below.
     let paper = cx.theme().sidebar;
     let view = cx.entity();
     let sink = self.sink.clone();
@@ -754,7 +757,7 @@ fn emit(sink: &Option<TreeSink>, request: TreeRequest, window: &mut Window, cx: 
   }
 }
 
-/// 根节点图标按文件名后缀猜：`.duckdb` 是库，其余当单文件表格。
+/// Guess the root icon from the file extension: `.duckdb` is a database, others are single-file tables.
 fn source_icon(name: &str) -> IconName {
   let lower = name.to_lowercase();
   if lower.ends_with(".duckdb") || lower.ends_with(".db") {
@@ -778,12 +781,12 @@ fn find_node<'a>(nodes: &'a [DbNode], id: &str) -> Option<&'a DbNode> {
   None
 }
 
-/// 供外层判断节点种类（右键菜单的「打开」是否可用）。
+/// Let the outer layer know whether a node can be opened (context-menu "open").
 pub fn is_openable(node: &DbNode) -> bool {
   node.kind.is_openable()
 }
 
-/// 把标签页类型映射到树节点种类，避免两处各写一遍 match。
+/// Map a tab kind to a tree node kind so the two places do not repeat the same match.
 pub fn tab_kind_for(node: &DbNode) -> TabKind {
   match node.kind {
     NodeKind::Schema => TabKind::Schema,

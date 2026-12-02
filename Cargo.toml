@@ -9,7 +9,7 @@ opt-level = "s"   # Prioritizes small binary size. Use `3` if you prefer speed.
 panic = "abort"   # Higher performance by disabling panic handlers.
 strip = true      # Ensures debug symbols are removed.
 
-# P0/P1 压测用：依赖全优化、自身保持增量编译，避免 debug 下的假阴性
+# P0/P1 压测用: 依赖全优化、自身保持增量编译, 避免 debug 下的假阴性
 [profile.spike]
 inherits = "dev"
 opt-level = 2

@@ -1,28 +1,28 @@
-//! 查询视图（P2-3）：SQL 编辑器 + 执行工具栏 + 结果子标签。
+//! Query view (P2-3): SQL editor + execution toolbar + result subtabs.
 //!
-//! 替代旧版 `pages/editor/index.tsx` + `EditorToolbar.tsx` + `QueryTabs.tsx` +
-//! `components/views/QueryView.tsx` 四者的组合：
+//! Replaces the old `pages/editor/index.tsx` + `EditorToolbar.tsx` + `QueryTabs.tsx` +
+//! `components/views/QueryView.tsx`:
 //!
 //! ```text
-//! ┌───────────────────────────────────────────────────┐
-//! │ 运行 · 在新标签运行 · limit 开关 · 格式化 · 数据源  │ ← 工具栏
-//! ├───────────────────────────────────────────────────┤
-//! │ SQL 编辑器（EditorState + tree-sitter-sql）        │
-//! ├───────────────────────────────────────────────────┤
-//! │ 结果 1 │ 结果 2 │ …                               │ ← 子标签
-//! │ 结果表格（复用 TableView）                          │
-//! └───────────────────────────────────────────────────┘
+//! +--------------------------------------------------+
+//! | Run · Run in new tab · limit · Format · source   | <- toolbar
+//! +--------------------------------------------------+
+//! | SQL editor (EditorState + tree-sitter-sql)       |
+//! +--------------------------------------------------+
+//! | Result 1 | Result 2 | ...                        | <- subtabs
+//! | Result grid (reuses TableView)                   |
+//! +--------------------------------------------------+
 //! ```
 //!
-//! 三个与旧版一致的行为：
+//! Three behaviours kept from the old version:
 //!
-//! 1. 有选区时只执行选区，否则执行全文（旧版 `getStmt`）。
-//! 2. `limit` 开启时用 `paging_query`（带总行数），关闭时用 `query`。
-//! 3. 执行结果落在当前子标签里；「在新标签运行」总是追加一个子标签。
+//! 1. run only the selection when there is one, otherwise the whole text (old `getStmt`);
+//! 2. `paging_query` when limit is on (gives a total), `query` when off;
+//! 3. results land in the current subtab; "run in new tab" always appends one.
 //!
-//! 与旧版的差异：SQL 文本存在 `Tab.sql` 里而不是全局 `docs` map。旧版把
-//! 编辑器内容与「查询结果」拆在两个 store（`docsAtom` / `subTabsAtomFamily`），
-//! 关标签时要手动清 `docs`，漏清就泄漏；现在跟着标签一起释放。
+//! Difference: SQL text lives in `Tab.sql`, not a global `docs` map. The old build split
+//! editor content and results across two stores (`docsAtom` / `subTabsAtomFamily`), so closing
+//! a tab had to clear `docs` manually - missed clears leaked. It is freed with the tab now.
 
 use std::rc::Rc;
 
@@ -43,18 +43,18 @@ use crate::state::{AppState, QueryResultTab};
 use crate::table_data::TableViewState;
 use crate::views::table_view::{TableView, TableViewEvent};
 
-/// 查询视图。一个查询标签对应一个 [`QueryView`]。
+/// Query view. One query tab maps to one [`QueryView`].
 pub struct QueryView {
   app: Entity<AppState>,
   tab_id: String,
   editor: Entity<SqlEditor>,
-  /// 子标签 id → 结果视图。与 `Tab.results` 一一对应，顺序由后者决定。
+  /// Subtab id -> result view. One-to-one with `Tab.results`, which fixes the order.
   results: Vec<(String, Entity<TableView>)>,
-  /// 当前激活的子标签。
+  /// Active subtab.
   active_result: Option<String>,
-  /// 工具栏的 limit 开关（旧版 `hasLimit`，默认开）。
+  /// Toolbar limit switch (the old `hasLimit`, on by default).
   has_limit: bool,
-  /// 正在执行：防止连点重复提交。
+  /// Running: guards against double submission.
   running: bool,
   error: Option<String>,
 }
@@ -77,8 +77,8 @@ impl QueryView {
       )
     };
 
-    // 补全素材按「当前标签的数据源」实时读取：用户可能在另一个标签里
-    // 重新打开了同名库，元数据会变。
+    // Completion metadata is read live from this tab's source: the user might have reopened
+    // a same-named db in another tab, which changes the metadata.
     let meta_source: crate::components::sql_editor::MetaSource = {
       let app = app.clone();
       let db_id = db_id.clone();
@@ -116,10 +116,10 @@ impl QueryView {
     &self.tab_id
   }
 
-  /// 执行 SQL。
+  /// Run the SQL.
   ///
-  /// `new_tab = true` 对应工具栏的「在新标签运行」：无论当前是否有结果，
-  /// 都追加一个子标签；否则覆盖当前子标签（没有则新建第一个）。
+  /// `new_tab = true` is the "run in new tab" button: always append a subtab, whether or not
+  /// one exists; otherwise overwrite the active subtab (or create the first one).
   pub fn run(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
     if self.running {
       return;
@@ -140,15 +140,15 @@ impl QueryView {
         .map(|entry| entry.payload.clone());
       (db_id, payload)
     };
-    // 这里只需要确认数据源还在 `db_list` 里：真正的查询由结果视图发起，
-    // 它自己会按 `db_id` 找到同一个 payload。
+    // Here we only check the source is still in `db_list`: the result view performs the query
+    // and resolves the same payload from `db_id` itself.
     if payload.is_none() {
       self.error = Some("没有可用的数据源".into());
       cx.notify();
       return;
     }
 
-    // 结果子标签的增删走 `AppState`，这样重开标签时能恢复。
+    // Subtab add/remove goes through `AppState`, so tabs can be restored on reopen.
     let target_result = {
       let current = self.active_result.clone();
       let has_limit = self.has_limit;
@@ -177,14 +177,14 @@ impl QueryView {
     self.active_result = Some(result_id.clone());
     cx.notify();
 
-    // 结果视图：已有则复用，没有就新建。
+    // Reuse an existing result view or create a new one.
     if !self.results.iter().any(|(id, _)| id == &result_id) {
       let state = TableViewState::new_query(&db_id, &sql, self.has_limit, "结果");
       let app = self.app.clone();
       let view = cx.new(|cx| TableView::new(app, state, window, cx));
 
-      // 结果视图的 loading 是查询完成的唯一可信信号（它自己管 query_seq）。
-      // 由它驱动本视图的 `running` 与错误文案，不在外层再定时轮询。
+      // The result view's loading is the only reliable completion signal (it owns query_seq).
+      // It drives this view's `running` and error text; no polling in the outer layer.
       cx.subscribe(
         &view,
         |this: &mut Self, _, event: &TableViewEvent, cx| match event {
@@ -207,9 +207,9 @@ impl QueryView {
     view.update(cx, |view, cx| view.set_query(&sql, self.has_limit, cx));
   }
 
-  /// 格式化编辑器内容（旧版工具栏的「格式化」，走 `sqlformat`）。
+  /// Format the editor content (the old toolbar "Format", via `sqlformat`).
   ///
-  /// 与旧版一致：只重写编辑器文本，不自动执行。
+  /// As before: only rewrite the editor text, never auto-run it.
   pub fn format_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let current = self.editor.read(cx).value(cx);
     if current.trim().is_empty() {
@@ -265,7 +265,7 @@ impl QueryView {
       .map(|(_, view)| view.clone())
   }
 
-  /// 切换查询绑定的数据源（旧版工具栏的 Session 下拉）。
+  /// Switch the source bound to this query (the old toolbar Session dropdown).
   fn switch_database(&mut self, db_id: &str, cx: &mut Context<Self>) {
     let tab_id = self.tab_id.clone();
     let db_id = db_id.to_string();
@@ -275,8 +275,8 @@ impl QueryView {
       }
       cx.notify();
     });
-    // 补全素材来自 `AppState`，切换后编辑器下一次请求就会读到新的表结构；
-    // 这里只清掉旧结果，避免用户误以为结果来自新库。
+    // Metadata comes from `AppState`, so the editor sees the new schema on the next request;
+    // old results are cleared here so nobody thinks they came from the new database.
     self.results.clear();
     self.active_result = None;
     cx.notify();
@@ -310,14 +310,14 @@ impl Render for QueryView {
       .id(SharedString::from(format!("query-view-{}", self.tab_id)))
       .size_full()
       .min_h_0()
-      // `Ctrl-Enter` 执行。
+      // `Ctrl-Enter` runs the query.
       //
-      // 挂在查询视图根上即可，焦点在编辑器里也一样生效：Kit 虽然也在
-      // `Input` 上下文把 `ctrl-enter` 绑定成 `Enter { secondary: true }`，
-      // 但 `keymap` 会把**所有**匹配的绑定按上下文深度降序返回，`RunQuery`
-      // 没有上下文谓词（深度 = 栈长，最深）因此先被派发并消费按键。
-      // 见 `tests/ctrl_enter.rs`——那条测试实测的就是这个顺序，不要凭
-      // 「更具体的绑定会覆盖」的直觉去改接线。
+      // Binding on this root works even with editor focus: Kit also binds `ctrl-enter` to
+      // `Enter { secondary: true }` in the `Input` context, but `keymap` returns **all**
+      // matching bindings sorted by context depth, and `RunQuery` has no predicate (depth =
+      // stack length, the deepest), so it dispatches and consumes the key first.
+      // See `tests/ctrl_enter.rs` for the real dispatch; do not move this into the editor on
+      // the intuition that "the more specific binding wins".
       .on_action(cx.listener(|this, _: &crate::RunQuery, window, cx| {
         this.run(false, window, cx);
       }))
@@ -326,12 +326,12 @@ impl Render for QueryView {
       }))
       .child(self.render_toolbar(cx))
       .child(
-        // 上：SQL 编辑器，下：结果区，中间是可拖拽的分割条。
+        // SQL editor above, result area below, with a draggable divider between.
         //
-        // 旧版是 80/20 的 `ResizablePanelGroup`；迁移时为了省事写成固定
-        // 240px，结果是「结果表永远只有半屏」。这里把分割条补回来：
-        // 编辑器初始 240px（与旧观感一致），拖动范围 96px 起，结果区
-        // 最少留 160px（约等于工具栏 + 表头 + 两行数据）。
+        // The old build used an 80/20 `ResizablePanelGroup`; the port fixed the editor at
+        // 240px, leaving the result grid only half the window. The divider is back: editor
+        // starts at 240px (same look as before), result area keeps at least 160px (toolbar
+        // + header + two rows).
         div().flex_1().min_h_0().w_full().child(
           gpui_kit::component::v_resizable(SharedString::from(format!(
             "query-split-{}",
@@ -424,9 +424,9 @@ impl QueryView {
             IconName::CirclePlay
           }))
           .tooltip(if self.has_limit {
-            "当前：limit 分页"
+            "当前: limit 分页"
           } else {
-            "当前：不分页"
+            "当前: 不分页"
           })
           .on_click(cx.listener(|this, _, _, cx| this.toggle_limit(cx))),
       )
@@ -458,9 +458,9 @@ impl QueryView {
           .icon(Icon::new(IconName::Database))
           .label(db_name)
           .dropdown_caret(true)
-          // 旧版是 DropdownMenu + Session 列表；这里用 Kit 的
-          // `DropdownMenu` trait，菜单内容在打开时才构建，数据源列表
-          // 每次都重新读，不会因为标签持有旧快照而失效。
+          // The old build used a DropdownMenu plus a Session list; this uses Kit's
+          // `DropdownMenu` trait, whose content is built only when opened and re-reads the
+          // source list every time, so a tab never keeps a stale snapshot.
           .dropdown_menu(move |menu, _, _cx| {
             let menu = menu.label("数据源").separator();
             dbs.iter().fold(menu, |menu, (id, name)| {
@@ -534,7 +534,7 @@ impl QueryView {
   }
 }
 
-/// 供 `AppState` 构造补全素材时复用（避免每个调用点都写一遍字段访问）。
+/// Shared helper for building completion metadata in `AppState` (avoids repeating field access).
 pub fn completion_meta(app: &AppState, db_id: &str) -> SqlCompletion {
   app.completion_for(db_id)
 }

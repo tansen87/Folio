@@ -1,38 +1,38 @@
-//! SQL 悬停提示（P2-6 补充项），替代 Monaco 内建的 hover。
+//! SQL hover hints (a P2-6 add-on), replacing Monaco's built-in hover.
 //!
-//! 迁移方案 §5.6 把「悬停提示」标为「需自建」：Monaco 自带一套类型/关键字
-//! 文档，Kit 的编辑器只提供 `HoverProvider` 接口（见
-//! `gpui-base::input::editor::lsp::hover`），内容要自己给。
+//! §5.6 of the migration plan marks hover as "build it yourself": Monaco shipped type and
+//! keyword docs, while Kit's editor only offers a `HoverProvider` trait (see
+//! `gpui-base::input::editor::lsp::hover`) and expects the content from us.
 //!
-//! 这里**不引入 LSP 服务端**，而是复用补全已经握在手里的两份数据：
+//! No LSP server here. Instead this reuses the two datasets completion already holds:
 //!
-//! | 光标处 | 提示内容 |
+//! | At the caret | Shown |
 //! | --- | --- |
-//! | `users` / `main.users` | 表的所属库、列清单 |
-//! | `select u.email` 里的 `email` | 列类型、所属表 |
-//! | `count(` | 函数名（DuckDB 内置） |
-//! | `select` | 关键字 |
-//! | 其他（数字、字符串、空白） | 不给提示 |
+//! | `users` / `main.users` | database and columns of the table |
+//! | `email` in `select u.email` | column type and owning table |
+//! | `count(` | function name (DuckDB builtin) |
+//! | `select` | keyword |
+//! | anything else (numbers, strings, whitespace) | nothing |
 //!
-//! 判定全部基于纯文本与 [`SqlCompletion`] 的元数据，不依赖窗口与 gpui，
-//! 因此可以像补全一样写成单元测试。
+//! Every decision is plain text plus [`SqlCompletion`] metadata - no window, no gpui -
+//! so it unit-tests exactly like completion does.
 
 use std::ops::Range;
 
 use super::{Relation, SqlCompletion, data, scan_context, strip_quotes};
 
-/// 一条悬停提示。
+/// One hover hint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoverInfo {
-  /// Markdown 正文，由 `HoverPopover` 直接渲染。
+  /// Markdown body, rendered by `HoverPopover` as-is.
   pub markdown: String,
-  /// 该提示对应的源码区间（字节偏移），编辑器用它给符号加下划线。
+  /// Source range (byte offsets) the hint describes; the editor underlines it.
   pub range: Range<usize>,
-  /// 命中的对象类别，便于测试断言，也方便以后按类别加图标。
+  /// Kind of the matched object: for test assertions and future per-kind icons.
   pub kind: HoverKind,
 }
 
-/// 提示对象的类别。
+/// Kind of the described object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoverKind {
   Column,
@@ -42,12 +42,12 @@ pub enum HoverKind {
 }
 
 impl SqlCompletion {
-  /// 计算光标处的悬停提示。没有可展示的信息时返回 `None`。
+  /// Compute the hover hint at the caret. `None` when there is nothing to show.
   pub fn hover(&self, sql: &str, offset: usize) -> Option<HoverInfo> {
     let ident = ident_at(sql, offset)?;
     let word = sql[ident.range.clone()].to_string();
 
-    // 列优先：`select u.|` 这类写法里，词本身不是表名，但确实是列名。
+    // Columns first: in `select u.|` the word is not a table name but it is a column.
     if let Some(info) = self.column_hover(sql, offset, &ident, &word) {
       return Some(info);
     }
@@ -61,7 +61,7 @@ impl SqlCompletion {
   }
 
   fn column_hover(&self, sql: &str, offset: usize, ident: &Ident, word: &str) -> Option<HoverInfo> {
-    // 用补全的上下文扫描拿到「当前语句里出现过哪些表」，再按限定符过滤。
+    // Reuse completion's context scan to learn which tables the statement mentions, then filter by qualifier.
     let scan = scan_context(sql, offset);
     let candidates: Vec<&Relation> = match ident.qualifier.as_deref() {
       Some(qualifier) => scan
@@ -74,8 +74,8 @@ impl SqlCompletion {
       None => scan.relations.iter().collect(),
     };
 
-    // 没有 from / join 时（例如 `select id from` 之前）退回默认库的全部列，
-    // 与补全的降级规则一致。
+    // No `from` / `join` yet (e.g. before `from` in `select id from`): fall back to every
+    // column of the default db, mirroring completion's degradation rule.
     let mut owners: Vec<(String, String)> = Vec::new();
     for relation in &candidates {
       for (table, columns) in self.tables_named(&relation.name) {
@@ -127,7 +127,7 @@ impl SqlCompletion {
     })
   }
 
-  /// `name` 可能是 `schema.table`，也可能是裸表名。
+  /// `name` may be `schema.table` or a bare table name.
   fn tables_named(&self, name: &str) -> Vec<(String, Vec<(String, String)>)> {
     let (db_hint, table) = match name.rsplit_once('.') {
       Some((db, table)) => (Some(db), table),
@@ -196,20 +196,20 @@ fn keyword_hover(ident: &Ident, word: &str) -> Option<HoverInfo> {
     })
 }
 
-/// 光标所在标识符，以及它前面 `x.` 里的 `x`。
+/// The identifier at the caret, plus the `x` of a preceding `x.`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Ident {
   range: Range<usize>,
   qualifier: Option<String>,
 }
 
-/// 取 `offset` 处的标识符。
+/// Identifier at `offset`.
 ///
-/// 两个边界情况：
+/// Two edge cases:
 ///
-/// 1. 光标停在标识符的**末尾**（鼠标划过 `users` 时常见）——此时
-///    `sql[offset..]` 是空白，必须允许「向左吸附」。
-/// 2. 偏移落在多字节字符中间——先夹到字符边界，不能 `panic`。
+/// 1. the caret sits at the **end** of an identifier (common when the mouse sweeps over
+///    `users`) - `sql[offset..]` is whitespace, so snapping left is required;
+/// 2. the offset lands inside a multi-byte character - clamp to a char boundary, never panic.
 fn ident_at(sql: &str, offset: usize) -> Option<Ident> {
   let offset = clamp_to_char_boundary(sql, offset);
 
@@ -235,7 +235,7 @@ fn ident_at(sql: &str, offset: usize) -> Option<Ident> {
     return None;
   }
 
-  // 限定符：`u.email` 里 `email` 前面的 `u`。
+  // Qualifier: the `u` before `email` in `u.email`.
   let qualifier = sql[..start]
     .strip_suffix('.')
     .and_then(|head| {
@@ -293,7 +293,7 @@ mod tests {
     SqlCompletion::new(tables).with_default_database("main")
   }
 
-  /// `|` 标记光标位置。
+  /// `|` marks the caret position.
   fn hover_at(sql: &str) -> Option<HoverInfo> {
     let offset = sql.find('|').expect("marker");
     let sql = sql.replace('|', "");
@@ -338,8 +338,8 @@ mod tests {
   fn hover_returns_none_on_punctuation_and_literals() {
     assert!(hover_at("select 1,| 2").is_none());
     assert!(hover_at("select 'abc' |, 1").is_none());
-    // 落在两个词之间的空白上：与编辑器自己的 `word_range` 一致，不吸附到
-    // 前一个词，避免提示内容与下划线范围对不上。
+    // Whitespace between two words: match the editor's own `word_range` and do not snap to the
+    // previous word, or the hint body and the underline would disagree.
     assert!(hover_at("select * from users | where 1=1").is_none());
   }
 
@@ -352,7 +352,7 @@ mod tests {
 
   #[test]
   fn hover_survives_multibyte_and_offset_past_end() {
-    // 中文注释：偏移落在多字节字符中间时夹到边界，不 panic。
+    // Clamp an offset sitting inside a multi-byte character; never panic.
     let sql = "-- 查询\nselect 1";
     let completion = meta();
     assert!(completion.hover(sql, 2).is_none());
@@ -362,12 +362,12 @@ mod tests {
   #[test]
   fn ident_at_works_at_word_end_and_rejects_surrounding_space() {
     let sql = "select * from users ";
-    // 正好停在标识符末尾（下一个字符是空白）：仍然命中该词。
+    // Exactly at the end of an identifier (next char is whitespace): still a hit.
     let ident = ident_at(sql, 19).expect("offset at word end should still attach");
     assert_eq!(&sql[ident.range], "users");
-    // 停在空白中间：与编辑器自己的 `word_range` 一致，不给标识符。
+    // In the middle of whitespace: no identifier, same as the editor's `word_range`.
     assert!(ident_at(sql, 20).is_none());
-    // 在词的中间命中。
+    // In the middle of a word: hit.
     let ident = ident_at(sql, 16).expect("offset inside word");
     assert_eq!(&sql[ident.range], "users");
   }

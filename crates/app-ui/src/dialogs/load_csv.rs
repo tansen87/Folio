@@ -1,20 +1,22 @@
-//! CSV 导入对话框（P2-5）。
+//! CSV import dialog (P2-5).
 //!
-//! 替代旧版 `LoadCsvDialog.tsx`。旧链路是：
+//! Replaces the old `LoadCsvDialog.tsx`. The old chain was:
 //!
 //! ```text
-//! 表单（path / quote / tableName / allVarchar / chunkSize）
+//! form (path / quote / tableName / allVarchar / chunkSize)
 //!   → invoke('load_csv')
-//!   → csv2duckdb_with_options  （写同目录同名 .duckdb）
-//!   → getDB(新 .duckdb)        （前端再拉一次结构树）
-//!   → appendDB                 （塞进 dbList）
+//!   → csv2duckdb_with_options  (writes a same-named .duckdb in the same dir)
+//!   → getDB(new .duckdb)       (frontend re-fetches the structure tree)
+//!   → appendDB                 (pushes into dbList)
 //! ```
 //!
-//! 现在前三步由 [`DbService::load_csv`] 承担，后两步复用「打开数据源」的
-//! 既有路径（`AppRoot::open_payload`），不需要为「刷新并追加」再写一条命令。
+//! Now the first three steps are handled by [`DbService::load_csv`], and the
+//! last two reuse the existing "open data source" path (`AppRoot::open_payload`),
+//! so no extra command is needed to "refresh and append".
 //!
-//! 与旧版的差异：旧版 `chunkSize` 允许留空，但后端把空串当 10,000,000；
-//! 这里明确成「0 / 留空 = 不切块」，只有一种解释。
+//! Difference from the old version: it allowed `chunkSize` to be empty while
+//! the backend treated an empty string as 10,000,000; here it is explicitly
+//! "0 / empty = no chunking", a single interpretation.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -33,10 +35,11 @@ use gpui_kit::{
   Styled as _, Window, div, px,
 };
 
-/// CSV 导入对话框的状态。
+/// CSV import dialog state.
 ///
-/// 持有在根视图里而不是每次弹窗新建：关掉再打开能保留上次的填写内容，
-/// 这也符合 `WindowExt::open_dialog` 对「实体应在打开前创建」的要求。
+/// Held in the root view rather than recreated per popup: closing and reopening
+/// keeps the previous input, and it matches `WindowExt::open_dialog`'s rule that
+/// the entity be created before opening.
 pub struct LoadCsvDialog {
   path: Entity<InputState>,
   quote: Entity<InputState>,
@@ -76,7 +79,7 @@ impl LoadCsvDialog {
     }
   }
 
-  /// 读取当前表单值。非数字的切块大小按「不切块」处理（旧版同样宽容）。
+  /// Read current form values. A non-numeric chunk size means "no chunking".
   pub fn options(&self, cx: &App) -> LoadCsvOptions {
     LoadCsvOptions {
       path: self.path.read(cx).value().to_string(),
@@ -106,10 +109,10 @@ impl LoadCsvDialog {
   }
 }
 
-/// 打开展示对话框。
+/// Open and show the dialog.
 ///
-/// `on_done` 在导入成功后收到新生成的 `.duckdb` 路径，由调用方打开它
-/// （这样树、列元数据、补全素材全部走同一条加载路径）。
+/// On success `on_done` receives the new `.duckdb` path; the caller opens it,
+/// so the tree, column metadata and completion source share one load path.
 pub fn open_load_csv(
   state: Entity<LoadCsvDialog>,
   service: Arc<DbService>,
@@ -117,9 +120,9 @@ pub fn open_load_csv(
   cx: &mut App,
   on_done: impl Fn(&str, &mut App) + 'static,
 ) {
-  /// 导入成功后的回调：参数是新生成的 `.duckdb` 路径。
+  /// Callback after a successful import: receives the new `.duckdb` path.
   type Done = Rc<dyn Fn(&str, &mut App)>;
-  // 一次性焦点：builder 是 `Fn`，只在第一次构建时聚焦输入框。
+  // Focus once: the builder is `Fn`, so focus the input only on the first build.
   let focus_once = Rc::new(Cell::new(true));
   let on_done: Done = Rc::new(on_done);
 
@@ -129,7 +132,7 @@ pub fn open_load_csv(
       path.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    // 每帧生成一份句柄副本：builder 是 `Fn`，不能把捕获值 move 出闭包。
+    // Clone handles each frame: the builder is `Fn`, so captures cannot be moved out.
     let s = state.clone();
     let content_state = state.clone();
     let service_for_ok = service.clone();
@@ -202,7 +205,7 @@ pub fn open_load_csv(
                   .child(SharedString::from(preview)),
               )
               .when(running, |this| {
-                this.child(div().text_xs().text_color(muted).child("导入中，请稍候…"))
+                this.child(div().text_xs().text_color(muted).child("导入中, 请稍候…"))
               }),
           )
       })
@@ -290,12 +293,12 @@ fn label(text: &'static str, color: Hsla) -> impl IntoElement {
   div().text_xs().text_color(color).child(text)
 }
 
-/// 「将写入 xxx.duckdb」的提示文案。空路径时给出占位说明。
+/// "Will write to xxx.duckdb" hint. Shows a placeholder when the path is empty.
 fn duckdb_preview(options: &LoadCsvOptions) -> String {
   let path = options.path.trim();
   if path.is_empty() {
-    return "目标库：与 CSV 同目录的同名 .duckdb".to_string();
+    return "目标库: 与 CSV 同目录的同名 .duckdb".to_string();
   }
   let path = std::path::Path::new(path);
-  format!("目标库：{}", options.duckdb_path(path).to_string_lossy())
+  format!("目标库: {}", options.duckdb_path(path).to_string_lossy())
 }

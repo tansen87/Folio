@@ -1,21 +1,21 @@
-//! DuckDB 补全词表（P2-2），从旧版 `src/sql/duckdb/duckdb.ts` 的 Monarch
-//! 定义中提取。
+//! DuckDB completion vocabulary (P2-2), extracted from the Monarch definition in the
+//! old `src/sql/duckdb/duckdb.ts`.
 //!
-//! 为什么单独成文件：这份数据有 308 个关键字 + 482 个函数，
-//! 内联进逻辑会让 `sql_completion.rs` 无法阅读。词表本身不需要单元测试，
-//! 需要测试的是「怎么用它们」（见上级模块）。
+//! Why a separate file: 308 keywords + 482 functions inlined into the logic would make
+//! `sql_completion.rs` unreadable. The word lists need no tests; how they are used does
+//! (see the parent module).
 //!
-//! 提取规则（可复核）：
+//! Extraction rules (reproducible):
 //!
-//! 1. `keywords` 取 Monarch 的 `keywords` + `operators` + `typeKeywords` +
-//!    `scopeKeywords` 四个数组的并集去重（旧版 Monarch 用它们区分高亮色，
-//!    但补全时用户需要的是「所有能打出来的词」）。
-//! 2. `FUNCTIONS` 取 `builtinFunctions` 去重。
-//! 3. 全部按不区分大小写排序，便于人工比对增删。
-//! 4. Monarch 里混进了少数非 DuckDB 的函数名（GEOMETRY 系列与 MySQL 兼容函数），
-//!    保持原样：补全多给几条无害，漏给才会让人觉得「补全坏了」。
+//! 1. `keywords` is the deduplicated union of Monarch's `keywords` + `operators` +
+//!    `typeKeywords` + `scopeKeywords` (Monarch used them to colour tokens, but during
+//!    completion users want every word they can type).
+//! 2. `FUNCTIONS` is `builtinFunctions`, deduplicated.
+//! 3. Everything is sorted case-insensitively so manual diffs stay readable.
+//! 4. A few non-DuckDB names leaked in (GEOMETRY family, MySQL-compatible functions); they
+//!    are kept: offering a few extra suggestions is harmless, missing ones look broken.
 
-/// SQL 关键字 / 类型名 / 作用域词。
+/// SQL keywords / type names / scope words.
 pub const KEYWORDS: [&str; 308] = [
   "ACCESSIBLE",
   "ADD",
@@ -327,7 +327,7 @@ pub const KEYWORDS: [&str; 308] = [
   "ZEROFILL",
 ];
 
-/// 内置函数名（不含括号）。
+/// Builtin function names (without parentheses).
 pub const FUNCTIONS: [&str; 482] = [
   "ABS",
   "ACOS",

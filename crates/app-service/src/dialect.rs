@@ -1,4 +1,4 @@
-//! 数据源描述与连接构造（迁移 `cmd.rs::get_dialect`）。
+//! Data-source descriptor and connection construction (port of `cmd.rs::get_dialect`).
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, ServiceError};
 
-/// 数据源标识。迁移前它是 Tauri 命令的入参，现在同时用于连接缓存键。
+/// Identifies a data source
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DialectPayload {
   pub dialect: String,
@@ -48,7 +48,7 @@ impl DialectPayload {
     self
   }
 
-  /// 缓存键：同一条「方言 + 路径 + 工作目录」只建一次连接对象。
+  /// Cache key: one connection object per (dialect, path, cwd) triple.
   pub fn key(&self) -> String {
     format!(
       "{}|{}|{}",
@@ -59,7 +59,7 @@ impl DialectPayload {
   }
 }
 
-/// 按 payload 构造连接。迁移前返回 `Option`，现在把「不支持」显式建模成错误。
+/// Build a connection from a payload. The old version returned `Option`; "unsupported" is now an explicit error.
 pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>> {
   let conn: Arc<dyn Connection> = match payload.dialect.as_str() {
     "folder" => Arc::new(FolderConnection {

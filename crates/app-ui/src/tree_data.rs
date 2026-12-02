@@ -1,23 +1,23 @@
-//! 数据库树的纯数据层（P1-4）。
+//! Pure data layer of the database tree (P1-4).
 //!
-//! 拆分理由：`connector::types::TreeNode` 是给 IPC 序列化设计的（`node_type`
-//! 是字符串、`comment` 存列类型），而 Kit 的 `TreeItem` 需要稳定的 `id` 和
-//! 层级折叠状态。中间加一层 [`DbTree`] 之后：
+//! Why a separate layer: `connector::types::TreeNode` is shaped for IPC (`node_type` is a
+//! string and `comment` carries column types), while Kit's `TreeItem` needs stable ids and
+//! expanded state. Inserting [`DbTree`] means:
 //!
-//! - 搜索过滤可以在这个层做单元测试，不需要窗口；
-//! - `TreeItem` 的构造不依赖 `gpui`，避免 UI 层直接拼字符串路径。
+//! - search filtering unit-tests without a window;
+//! - `TreeItem` construction does not depend on `gpui`, so the UI never concatenates paths.
 //!
-//! `id` 的形成规则沿用旧版 `TreeNode.path`（`db.schema.table.column`），
-//! 这样「展开状态」在重新加载树之后还能对上同一个节点。
+//! The `id` rule follows the old `TreeNode.path` (`db.schema.table.column`), so expanded
+//! state still matches the same node after a tree reload.
 
 use connector::types::TreeNode;
 
-/// 节点种类。旧版用 `node_type` 字符串（`root` / `database` / `schema` /
-/// `table` / `view` / `column` / `csv` / `parquet` / `xlsx` / `path`），
-/// 这里把最常见的几类建模成枚举，其余保留原始字符串。
+/// Node kind. The old build kept a `node_type` string (`root` / `database` / `schema` /
+/// `table` / `view` / `column` / `csv` / `parquet` / `xlsx` / `path`); the common kinds are
+/// an enum here and everything else keeps its raw string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeKind {
-  /// 侧栏树的根：一个「数据源」。它不对应库里的对象，只承载显示名与图标。
+  /// Root of the sidebar tree: a data source, not a database object; carries the display name and icon.
   Source,
   Root,
   Database,
@@ -26,7 +26,7 @@ pub enum NodeKind {
   View,
   Column,
   Folder,
-  /// 文件（csv / parquet / xlsx），保留扩展名用于图标选择。
+  /// A file (csv / parquet / xlsx); the extension is kept for icon selection.
   File(String),
 }
 
@@ -44,7 +44,7 @@ impl NodeKind {
     }
   }
 
-  /// 是否是「打开后产出数据视图」的节点（表格/视图/文件）。
+  /// Whether opening this node produces a data view (table / view / file).
   pub fn is_openable(&self) -> bool {
     matches!(
       self,
@@ -52,9 +52,9 @@ impl NodeKind {
     )
   }
 
-  /// `gpui-component` 的 `IconName` 只重导出默认组件图标子集（106 个），
-  /// 树需要的 `database` / `table` 不在其中；完整 Lucide 集在
-  /// `gpui_kit_assets::IconName`，用它才能拿到全部 1,600+ 图标。
+  /// `gpui-component`'s `IconName` only re-exports the default component subset (106 icons),
+  /// which lacks the `database` / `table` icons this tree needs; the complete Lucide set is
+  /// `gpui_kit_assets::IconName`, with 1,600+ icons.
   pub fn icon(&self) -> gpui_kit::assets::IconName {
     use gpui_kit::assets::IconName;
     match self {
@@ -62,7 +62,7 @@ impl NodeKind {
       NodeKind::Schema => IconName::Braces,
       NodeKind::Table => IconName::Table2,
       NodeKind::View => IconName::Eye,
-      // 列不再给图标：v2 里列只保留名字与类型，星号是纯噪音。
+      // Columns have no icon: in v2 they only show name and type; the asterisk was noise.
       NodeKind::Column => IconName::Asterisk,
       NodeKind::Folder => IconName::Folder,
       NodeKind::File(_) => IconName::FileSpreadsheet,
@@ -70,13 +70,13 @@ impl NodeKind {
   }
 }
 
-/// 树的扁平静态结构。折叠状态由 Kit 的 `TreeState` 持有，这里只描述数据。
+/// Flat static structure of a tree. Expanded state lives in Kit's `TreeState`; this is data only.
 #[derive(Debug, Clone)]
 pub struct DbNode {
   pub id: String,
   pub name: String,
   pub kind: NodeKind,
-  /// 列类型（仅列节点有值），显示在行尾。
+  /// Column type (column nodes only), shown at the end of the row.
   pub detail: Option<String>,
   pub children: Vec<DbNode>,
 }
@@ -87,7 +87,7 @@ pub struct DbTree {
 }
 
 impl DbTree {
-  /// 从 connector 的 `TreeNode` 转换。根节点本身不进入树，其 `children` 才是。
+  /// Convert from a connector `TreeNode`. The root itself is skipped; its children form the tree.
   pub fn from_tree_node(root: &TreeNode) -> Self {
     Self {
       roots: root
@@ -98,10 +98,10 @@ impl DbTree {
     }
   }
 
-  /// 按关键字过滤，返回保留匹配节点的子树。
+  /// Filter by keyword, returning a subtree that keeps the matching nodes.
   ///
-  /// 规则与旧版 `TreeView` 的搜索一致：命中节点自身，或其某个后代命中，
-  /// 都保留该节点；祖先自动展开（由调用方设置展开态）。
+  /// Same rule as the old `TreeView` search: a node is kept if it matches or any descendant
+  /// matches; ancestors are expanded by the caller.
   pub fn filter(&self, query: &str) -> Self {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -117,7 +117,7 @@ impl DbTree {
     }
   }
 
-  /// 收集所有节点 id，用于「全部展开」。
+  /// Collect every node id, for "expand all".
   pub fn all_ids(&self) -> Vec<String> {
     let mut out = Vec::new();
     for root in &self.roots {
@@ -131,18 +131,18 @@ impl DbTree {
   }
 }
 
-/// 侧栏里的一棵「数据源树」：根是一个已打开的文件 / 库，下面是它的结构。
+/// One "source tree" in the sidebar: the root is an open file / database, with its schema below.
 ///
-/// v2 把数据源列表并进了树，于是侧栏不再有「当前库」这个概念——
-/// 每个数据源都常驻在树里，根节点自己就是切换入口。
+/// v2 merged the source list into the tree, so there is no longer a "current database" - every
+/// source stays in the tree and its root is the switch entry point.
 #[derive(Debug, Clone)]
 pub struct SourceTree {
   pub db_id: String,
   pub display_name: String,
-  /// `duckdb` / `folder` / `file`：决定根图标与 meta 文案。
+  /// `duckdb` / `folder` / `file`: decides the root icon and meta text.
   pub dialect: String,
   pub roots: Vec<DbNode>,
-  /// 单文件数据源没有子节点：根自己就是那张表，双击根即可打开。
+  /// A single-file source has no children: the root is that table, double-click to open it.
   pub openable_root: Option<DbNode>,
 }
 
@@ -156,8 +156,8 @@ impl SourceTree {
     let dialect = dialect.into();
     let mut children = root.children.as_deref().unwrap_or_default();
 
-    // DuckDB 的返回是 root → database → schema。数据源根已经承担了 database
-    // 的显示职责，再保留那一层会得到「G10.duckdb > G10」的重复。
+    // DuckDB returns root -> database -> schema. The source root already stands for the
+    // database, so keeping that level would duplicate it ("G10.duckdb > G10").
     if children.len() == 1
       && matches!(
         NodeKind::from_type(&children[0].node_type),
@@ -168,8 +168,8 @@ impl SourceTree {
     }
 
     let (roots, openable_root) = if children.is_empty() && dialect == "file" {
-      // 单文件数据源：connector 只返回文件自身（没有 children）。根就是那张表，
-      // 双击根打开它，不再塞一个同名的子节点。
+      // Single-file source: connector returns only the file (no children). The root is the
+      // table; double-click opens it, and no same-named child is invented.
       (Vec::new(), Some(convert(root)))
     } else {
       (children.iter().map(convert).collect(), None)
@@ -200,10 +200,11 @@ impl SourceTree {
     count_where(&self.roots, |kind| matches!(kind, NodeKind::Column))
   }
 
-  /// 根行右侧的说明：库给表数，文件夹给文件数，单文件给列数。
+  /// Text on the right of the root row: table count for db, file count for folder, column count
+  /// for a single file.
   ///
-  /// 单文件的列数只有 connector 返回了列节点才有意义（当前的 `FileConnection`
-  /// 只返回文件本身），拿不到就不显示，而不是写「0 列」。
+  /// The column count only means something if connector returned column nodes (the current
+  /// `FileConnection` returns only the file); when unavailable, show nothing rather than "0 columns".
   pub fn meta(&self) -> Option<String> {
     match self.dialect.as_str() {
       "file" => {
@@ -215,7 +216,7 @@ impl SourceTree {
     }
   }
 
-  /// 按关键字过滤。根名命中时整棵保留（方便直接展开看），否则只留命中分支。
+  /// Filter by keyword: a root-name hit keeps the whole tree, otherwise keep only matching branches.
   pub fn filtered(&self, query: &str) -> Option<Self> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -236,7 +237,7 @@ impl SourceTree {
     }
   }
 
-  /// 命中的节点数（根名命中算 1）。
+  /// Number of matches (a root-name hit counts as one).
   pub fn count_matches(&self, query: &str) -> usize {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -263,7 +264,7 @@ fn count_matches(nodes: &[DbNode], query: &str) -> usize {
     .sum()
 }
 
-/// 过滤一组根节点，保留命中节点及其祖先。
+/// Filter a set of root nodes, keeping matches and their ancestors.
 pub fn filter_roots(roots: &[DbNode], query: &str) -> Vec<DbNode> {
   let query = query.trim().to_lowercase();
   if query.is_empty() {
@@ -280,7 +281,7 @@ fn convert(node: &TreeNode) -> DbNode {
     id: node.path.clone(),
     name: node.name.clone(),
     kind: NodeKind::from_type(&node.node_type),
-    // 旧版把列类型塞在 `comment` 里（见 connector 的 build_tree）。
+    // The old build put column types in `comment` (see connector's build_tree).
     detail: node.comment.clone(),
     children: node
       .children
@@ -405,7 +406,7 @@ mod tests {
     assert!(tree().filter("nope").is_empty());
   }
 
-  // ------------------------------------------------------- v2 多数据源
+  // ------------------------------------------------------- v2 multi-source
 
   fn db_root() -> TreeNode {
     TreeNode {
@@ -455,8 +456,8 @@ mod tests {
     }
   }
 
-  /// 单文件数据源：connector 只给文件自身，根就是那张表（双击根打开），
-  /// 不再塞一个同名的子节点；`table_count` 也要把它算进去。
+  /// Single-file source: connector returns only the file, so the root is the table (double-click
+  /// to open); no same-named child is invented, and `table_count` must count this root.
   #[test]
   fn file_source_uses_the_file_as_its_only_node() {
     let source = SourceTree::new("db-1", "a.csv", "file", &file_root());
@@ -476,7 +477,7 @@ mod tests {
     assert_eq!(file.meta(), None, "没有列信息时不写 0 列");
   }
 
-  /// 命中子节点时保留它的数据源根；根名命中时整棵保留。
+  /// A child hit keeps its source root; a root-name hit keeps the whole tree.
   #[test]
   fn filtered_keeps_source_root_and_whole_tree_on_name_match() {
     let source = SourceTree::new("db-1", "a.duckdb", "duckdb", &db_root());

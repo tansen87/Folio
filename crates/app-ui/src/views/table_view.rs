@@ -1,13 +1,13 @@
-//! 表格视图（P1-6）：分页、工具栏、单元格值查看器。
+//! Table view (P1-6): paging, toolbar, cell formatting.
 //!
-//! 对应旧版 `TableView.tsx` + `DataViewToolbar.tsx` + `ValueViewer.tsx` 三者
-//! 的组合。旧版把「查询参数」存在 zustand store 里由 `useEffect` 触发，
-//! 这里改成显式方法：`refresh()` 是唯一的查询入口，参数从自身字段读取。
+//! Combines the old `TableView.tsx` + `DataViewToolbar.tsx`. The old build kept query
+//! parameters in a zustand store and triggered queries from `useEffect`; here `refresh()` is
+//! the single entry point and reads the parameters from its own fields.
 //!
-//! 工具栏按 §5.5 的决定**不含**转置 / 交叉表两个按钮。
+//! Per §5.5 the toolbar has **no** transpose / pivot buttons.
 //!
-//! 查询必须卸载到后台执行器（§8.1.1）：`connector` 的 `async fn` 内部是同步
-//! DuckDB 调用，在主线程 `.await` 会冻结窗口。
+//! Queries must be moved to the background executor (§8.1.1): `connector`'s `async fn`s wrap
+//! synchronous DuckDB calls, so awaiting them on the main thread freezes the window.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,22 +31,22 @@ use crate::components::data_grid::{DataGridDelegate, GridRequest, PinSide};
 use crate::state::AppState;
 use crate::table_data::{QuerySource, TableData, TableViewState};
 
-/// 表格视图对外广播的事件。
+/// Events broadcast by the table view.
 ///
-/// 只有一处用途：查询视图需要知道结果是否已经回来（决定工具栏的
-/// 「执行中…」何时消失），而它不能读别人的私有字段。用 `EventEmitter`
-/// 比让外层轮询 `is_loading()` 更可靠——轮询拿不到「刚好完成」的那一帧。
+/// One purpose only: the query view needs to know when a result came back (to clear its
+/// "running…" state) and cannot read another view's private fields. An `EventEmitter` beats
+/// polling `is_loading()`: polling misses the exact frame a query finishes.
 #[derive(Debug, Clone)]
 pub enum TableViewEvent {
-  /// 一次查询结束（成功或失败）。
+  /// A query finished (successfully or not).
   Loaded { error: Option<String> },
 }
 
-/// 表格视图。持有一个 `TableState<DataGridDelegate>` 与自身的查询参数。
+/// Table view. Owns a `TableState<DataGridDelegate>` and its query parameters.
 pub struct TableView {
   pub view: TableViewState,
   state: Entity<TableState<DataGridDelegate>>,
-  /// 上一次查询的耗时与 SQL，工具栏展示用。
+  /// Last query's duration and SQL, shown in the toolbar.
   app: Entity<AppState>,
   query_seq: u64,
 }
@@ -64,7 +64,7 @@ impl TableView {
     let state = cx.new(|cx| {
       TableState::new(delegate, window, cx)
         .cell_selectable(true)
-        // 行号列由 Kit 提供，旧版是 vtable 的 rowSeriesNumber。
+        // Kit supplies the row-number column; the old build used vtable's rowSeriesNumber.
         .row_header(true)
         .col_resizable(true)
         .col_movable(true)
@@ -82,7 +82,7 @@ impl TableView {
     this
   }
 
-  /// 把表格交互接回本视图。
+  /// Wire grid interactions back into this view.
   fn wire_grid_sink(&self, cx: &mut Context<Self>) {
     let weak = cx.entity().downgrade();
 
@@ -92,8 +92,8 @@ impl TableView {
         .delegate_mut()
         .set_sink(std::rc::Rc::new(move |request, cx| {
           let weak = weak.clone();
-          // 延迟到下一帧执行：此刻正处在 `TableState` 的更新过程中，
-          // 直接回头改它会撞上借用冲突。
+          // Defer to the next frame: we are inside a `TableState` update, and mutating it
+          // again right here would hit a borrow conflict.
           cx.defer(move |cx| {
             let _ = weak.update(cx, |this, cx| this.on_grid_request(request, cx));
           });
@@ -104,8 +104,8 @@ impl TableView {
   fn on_grid_request(&mut self, request: GridRequest, cx: &mut Context<Self>) {
     match request {
       GridRequest::SortChanged(order) => {
-        // 列头排序是唯一的排序入口（手写 order by 输入框已随工具栏精简移除），
-        // 排序要回数据库执行，所以这里只改状态并重新查询。
+        // Header click is the only sort entry point (the hand-written order by box is gone);
+        // sorting runs in the database, so just update state and re-query.
         if self.view.order_by != order {
           self.view.order_by = order;
           self.refresh(cx);
@@ -133,13 +133,13 @@ impl TableView {
     }
   }
 
-  /// 重新查询当前页。所有参数都从 `self.view` 读取。
+  /// Re-query the current page. All parameters come from `self.view`.
   ///
-  /// 两条数据来源共用同一段代码：表视图调 `query_table`，查询视图调
-  /// `query` / `paging_query`。差异只在「怎么把参数拼成一次 service 调用」，
-  /// 所以放进闭包里由 `refresh` 统一驱动。
+  /// Both data sources share this code: table views call `query_table`, query views call
+  /// `query` / `paging_query`. Only the parameter assembly differs, so that is a closure and
+  /// `refresh` drives everything.
   pub fn refresh(&mut self, cx: &mut Context<Self>) {
-    // 表视图用「打开该表的那个数据源」；查询视图用标签绑定的数据源。
+    // Table views use the source the table was opened from; query views use the tab's source.
     let payload = self
       .app
       .read(cx)
@@ -170,7 +170,7 @@ impl TableView {
     let order_by = self.view.effective_order_by();
 
     cx.spawn(async move |this, cx| {
-      // 同步阻塞调用必须离开 UI 线程，否则查询期间窗口完全冻结（§8.1.1）。
+      // Blocking calls must leave the UI thread, or the window freezes for the whole query (§8.1.1).
       let result: app_service::Result<QueryResult> = cx
         .background_executor()
         .spawn(async move {
@@ -186,12 +186,12 @@ impl TableView {
                 if has_limit {
                   service.paging_query(sql, limit, offset, &payload).await
                 } else {
-                  // 「不限制」：沿用旧版语义，整段结果一次取回，`total` 即行数。
-                  // `DuckDbConnection::query` 忽略 limit/offset，所以这里传 0 与
-                  // 传 per_page 等价——差别只在意图表达。
+                  // "No limit": old semantics, fetch the whole result at once; `total` is its row count.
+                  // `DuckDbConnection::query` ignores limit/offset, so passing 0 and passing per_page
+                  // are equivalent - only the intent differs.
                   //
-                  // 已知风险（与旧版一致，非本次引入）：超大结果集会一次性
-                  // 进内存。这是用户显式关掉 limit 的后果，不做静默截断。
+                  // Known risk (same as before, not introduced here): a huge result set lands in
+                  // memory at once. That is what turning the limit off means; no silent truncation.
                   service.query(sql, 0, 0, &payload).await
                 }
               }
@@ -201,7 +201,7 @@ impl TableView {
         .await;
 
       let _ = this.update(cx, |this, cx| {
-        // 用户可能已经切页或切表，丢弃过期的响应。
+        // The user may have paged or switched tables; drop stale responses.
         if this.query_seq != seq {
           return;
         }
@@ -242,7 +242,7 @@ impl TableView {
     self.view.loading
   }
 
-  /// 查询视图用：换一段 SQL 并把分页复位到第一页。
+  /// Query view only: replace the SQL and reset paging to page 1.
   pub fn set_query(&mut self, sql: &str, has_limit: bool, cx: &mut Context<Self>) {
     self.view.source = QuerySource::Sql {
       sql: sql.to_string(),
@@ -272,8 +272,8 @@ impl gpui_kit::EventEmitter<TableViewEvent> for TableView {}
 
 impl Render for TableView {
   fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    // 先取成值再渲染：`cx.theme()` 借用 `cx`，而下面的 `cx.listener`
-    // 需要可变借用，两者不能同时存在。
+    // Read colours into values first: `cx.theme()` borrows `cx`, and the `cx.listener` calls
+    // below need it mutably - the two cannot coexist.
     let danger = cx.theme().danger;
     let total_pages = self.view.pagination.total_pages();
     let (start, end) = self.view.pagination.range();
@@ -283,10 +283,10 @@ impl Render for TableView {
       .min_h_0()
       .child(self.render_toolbar(start, end, total_pages, cx))
       .child(
-        // 这里必须是**默认交叉轴**的容器，不能用 `h_flex()`：后者会在交叉轴
-        // 居中子元素（见 gpui-base `styled.rs` 的注释），表格因此只拿到表头
-        // 高度，数据行一行都画不出来——这正是「查到 100 行但界面空白」的原因。
-        // `tests/query_grid_render.rs` 钉住了这个行为。
+        // This must be a **default cross-axis** container, not `h_flex()`: the latter centres
+        // its children on the cross axis (see gpui-base `styled.rs`), leaving the table with the
+        // header height only and not a single data row - exactly the "100 rows but blank screen"
+        // bug. `tests/query_grid_render.rs` pins this.
         div()
           .flex_1()
           .min_h_0()
@@ -316,11 +316,11 @@ impl TableView {
     let elapsed = self.view.data.elapsed_ms;
     let loading = self.view.loading;
 
-    // 行数信息说人话：不做数学题的 `0–100 / 100` 看不出是「第几行」还是「几页」。
+    // Say it in words: `0-100 / 100` reads as neither "which rows" nor "which page".
     let range = if total == 0 {
       "共 0 行".to_string()
     } else {
-      format!("第 {}–{} 行 · 共 {total} 行", start + 1, end)
+      format!("第 {}-{} 行 · 共 {total} 行", start + 1, end)
     };
 
     gpui_kit::component::h_flex()
@@ -332,7 +332,7 @@ impl TableView {
       .items_center()
       .border_b_1()
       .border_color(border)
-      // 只有一页时不显示翻页器：两个永远点不动的箭头只是噪音。
+      // No pager on a single page: two arrows that never respond are just noise.
       .when(total_pages > 1, |this| {
         this.child(
           PaginationBar::new("table-pagination")
@@ -348,7 +348,7 @@ impl TableView {
           .gap_1()
           .child(div().text_xs().text_color(muted).child("每页"))
           .children([100usize, 500, 1000].map(|n| {
-            // 当前档位必须有选中态，否则三个按钮看起来一模一样。
+            // The active page size needs a selected state, or all three buttons look the same.
             let button = Button::new(SharedString::from(format!("per-page-{n}")))
               .small()
               .label(SharedString::from(n.to_string()))
@@ -373,9 +373,9 @@ impl TableView {
           .ghost()
           .icon(Icon::new(IconName::Sigma))
           .tooltip(if self.view.beautify {
-            "浮点精度：已按设置截断"
+            "浮点精度: 已按设置截断"
           } else {
-            "浮点精度：显示原始值"
+            "浮点精度: 显示原始值"
           })
           .on_click(cx.listener(|this, _, _, cx| {
             this.view.beautify = !this.view.beautify;
@@ -397,8 +397,8 @@ impl TableView {
           .disabled(loading)
           .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
       )
-      // SQL：旧版是 hover card 里展示，这里改为按钮弹出只读编辑器，
-      // 顺手解决了「SQL 太长时 hover card 被截断」的老问题。
+      // SQL: the old build used a hover card; a button opening a read-only editor also fixes
+      // the old problem of long SQL being clipped inside the card.
       .child(
         Button::new("show-sql")
           .small()
@@ -421,11 +421,11 @@ impl TableView {
       })
   }
 
-  /// 打开「查看 SQL」对话框。
+  /// Open the "view SQL" dialog.
   ///
-  /// 用 `WindowExt::open_dialog` 而非新建窗口：内容是一次性展示，不需要
-  /// 独立生命周期。builder 是 `Fn`（对话框重绘时可能再跑），因此里面只能
-  /// 借用捕获值，真正要 move 进子闭包的东西必须每帧重新 clone。
+  /// Uses `WindowExt::open_dialog` rather than a new window: the content is one-shot and needs
+  /// no lifecycle. The builder is an `Fn` (it may re-run when the dialog repaints), so it can
+  /// only borrow captured values; anything moved into a child closure must be cloned per frame.
   fn open_sql_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     use gpui_kit::component::WindowExt as _;
 
@@ -471,15 +471,15 @@ impl TableView {
     });
   }
 
-  /// 打开导出对话框（P2-4）。
+  /// Open the export dialog (P2-4).
   ///
-  /// 迁移前是 `ExportFileDialog.tsx`（react-hook-form + zod）。这里用 Kit 的
-  /// `Dialog` + `InputState` / `TextareaState` / `SelectState`：表单校验退化
-  /// 成「点确定时逐项检查」，不需要额外框架（§8.4 的建议做法）。
+  /// The old `ExportFileDialog.tsx` used react-hook-form + zod. This uses Kit's `Dialog` with
+  /// `InputState` / `TextareaState` / `SelectState`, and validation degrades to checking each
+  /// field on confirm - no extra framework needed (§8.4's recommendation).
   ///
-  /// 关键点（见 `WindowExt::open_dialog` 的文档）：**实体必须在打开前创建**。
-  /// 在 builder 里 `cx.new` 会让每次重绘都换一个 `InputState`，用户的输入会丢。
-  /// 所以下面先建好状态，再把它 move 进闭包。
+  /// Key point (see `WindowExt::open_dialog`): **entities must exist before opening**. Calling
+  /// `cx.new` inside the builder would hand out a new `InputState` on every repaint and lose
+  /// what the user typed, so the state is built first and moved into the closure.
   fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     use app_service::{ExportFormat, SEPARATORS};
     use gpui_kit::component::WindowExt as _;
@@ -500,7 +500,7 @@ impl TableView {
 
     let path_input = cx.new(|cx| {
       InputState::new(window, cx)
-        .placeholder("导出文件路径，例如 C:/tmp/out.csv")
+        .placeholder("导出文件路径, 例如 C:/tmp/out.csv")
         .default_value(suggested)
     });
     let sql_input = cx.new(|cx| {
@@ -528,7 +528,7 @@ impl TableView {
       SelectState::new(items, None, window, cx)
     });
 
-    // 一次性焦点：只在第一次构建时聚焦路径输入框。
+    // Focus once: only the first build focuses the path input.
     let focus_once = Rc::new(Cell::new(true));
     let service = self.app.read(cx).service.clone();
     let app = self.app.clone();
@@ -545,8 +545,8 @@ impl TableView {
         path_input.update(cx, |state, cx| state.focus(window, cx));
       }
 
-      // 每帧为内容与按钮准备独立的句柄副本：builder 是 `Fn`，不能把捕获值
-      // move 出去；实体句柄是廉价的 `Entity` clone。
+      // Hand each frame its own handle copies: the builder is an `Fn` and cannot move captured
+      // values out; `Entity` clones are cheap.
       let (p, s, f, sep) = (
         path_input.clone(),
         sql_input.clone(),
@@ -571,7 +571,7 @@ impl TableView {
               gpui_kit::component::v_flex()
                 .gap_2()
                 .w_full()
-                .child(field_label("SQL（可选，留空用当前结果）", muted))
+                .child(field_label("SQL（可选, 留空用当前结果）", muted))
                 .child(gpui_kit::component::input::Textarea::new(&s)),
             )
             .child(
@@ -681,7 +681,7 @@ impl TableView {
   }
 }
 
-/// 方便其它视图构造请求（例如树节点双击）。
+/// Convenience constructor for other views (e.g. a tree node double-click).
 pub fn open_table(
   app: Entity<AppState>,
   db_id: &str,
@@ -708,7 +708,7 @@ fn field_label(text: &'static str, color: gpui_kit::Hsla) -> impl IntoElement {
   div().text_xs().text_color(color).child(text)
 }
 
-/// 用显示名做默认文件名：去掉路径分隔符与 Windows 非法字符。
+/// Default file name from the display name: strip path separators and Windows-illegal characters.
 fn sanitize_file_stem(display_name: &str) -> String {
   let stem: String = display_name
     .chars()
@@ -725,10 +725,11 @@ fn sanitize_file_stem(display_name: &str) -> String {
   }
 }
 
-/// `csv` / `parquet` / `xlsx` 路径要包成表函数，否则 SQL 会把路径当标识符。
+/// `csv` / `parquet` / `xlsx` paths must be wrapped in table functions, or SQL reads them as
+/// identifiers.
 ///
-/// 与 [`TableViewState::table_expression`] 同一规则，抽出来是为了让
-/// `refresh` 的闭包不依赖 `&self`。
+/// Same rule as [`TableViewState::table_expression`]; extracted so `refresh`'s closure does
+/// not need `&self`.
 fn table_expression_for(table: &str) -> String {
   let lower = table.to_lowercase();
   if lower.ends_with(".csv") {
@@ -742,14 +743,14 @@ fn table_expression_for(table: &str) -> String {
   }
 }
 
-/// 排序请求的来源标记，用于让外层区分「列头点击」与「工具栏按钮」。
+/// Origin marker for sort requests, so the outer layer can tell header clicks from toolbar buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortSource {
   Header,
   Toolbar,
 }
 
-/// 固定列操作的入口（工具栏 / 右键菜单共用）。
+/// Entry point for pin operations (shared by toolbar and context menu).
 pub fn apply_pin(delegate: &mut DataGridDelegate, column: &str, side: PinSide) {
   delegate.toggle_pin(column, side);
 }

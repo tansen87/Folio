@@ -1,20 +1,21 @@
-//! 根视图（P1-3 / P2-6）：ASide + Sidebar + 标签栏 + Content + StatusBar。
+//! Root view (P1-3 / P2-6): ASide + Sidebar + tab bar + Content + StatusBar.
 //!
-//! 对应迁移前 `Home.tsx` + `Layout.tsx` + `sidebar/index.tsx` +
-//! `components/PageTabs.tsx` 的骨架：
+//! Skeleton of `Home.tsx` + `Layout.tsx` + `sidebar/index.tsx` +
+//! `components/PageTabs.tsx` before the migration:
 //!
 //! ```text
-//! ┌────┬───────────────────┬──────────────────────────────┐
-//! │ 36 │ Sidebar（数据源树）│ TabBar：表 / 查询标签          │
-//! │    │                   ├──────────────────────────────┤
-//! │    │                   │ Content（当前标签的视图）      │
-//! └────┴───────────────────┴──────────────────────────────┘
-//! │ StatusBar：数据源 / 行数 / 耗时 / 主题                    │
+//! ┌────┬───────────────────────┬───────────────────────────────┐
+//! │ 36 │ Sidebar (source tree) │ TabBar: table / query tabs    │
+//! │    │                       ├───────────────────────────────┤
+//! │    │                       │ Content (current tab view)    │
+//! └────┴───────────────────────┴───────────────────────────────┘
+//! │ StatusBar: source / rows / elapsed / theme                  │
 //! ```
 //!
-//! **标签内容的分派**：`tabs.tabs` 是唯一的事实来源（顺序、激活项、查询文本
-//! 都在里面），这里只维护 `tab id -> Entity` 的映射。这样关闭标签、重排标签
-//! 都只需要改 `TabManager`，视图实体按需创建、随标签一起丢弃。
+//! **Tab content dispatch**: `tabs.tabs` is the single source of truth (order,
+//! active item, query text all live there); here we only maintain the
+//! `tab id -> Entity` map. Closing or reordering tabs thus only touches `TabManager`,
+//! while view entities are created on demand and dropped with their tab.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -41,10 +42,11 @@ use crate::views::database_tree::{DbTreeView, TreeRequest};
 use crate::views::query_view::QueryView;
 use crate::views::table_view::TableView;
 
-/// 标签页的内容视图。
+/// Content view of a tab.
 ///
-/// 两种视图的实体类型不同，`AnyView` 让它们能放进同一个映射；具体类型的
-/// 操作在创建时就完成（见 `open_node` / `open_query_tab`），渲染期只 clone。
+/// The two view types differ, so `AnyView` lets them share one map; concrete
+/// type-specific work happens at creation (see `open_node` / `open_query_tab`),
+/// and render time only clones.
 #[derive(Clone)]
 enum TabView {
   Table(Entity<TableView>),
@@ -60,18 +62,19 @@ impl TabView {
   }
 }
 
-/// 标签拖拽的载荷（P2-6）。
+/// Payload for tab dragging (P2-6).
 ///
-/// 只带 id 和标签文案：源下标在拖拽开始时可能已经过期（拖拽期间用户
-/// 仍可触发「新建查询」），落点也用不到它——重排请求只关心「拖到哪个
-/// 位置」，位置由接收方决定。
+/// Carries only the id and label: the source index may be stale when a drag
+/// starts (the user can still trigger "new query" mid-drag), and the drop site
+/// doesn't need it either-the reorder request only cares about the target
+/// position, which the receiver decides.
 #[derive(Clone)]
 struct TabDrag {
   id: String,
   label: SharedString,
 }
 
-/// 跟随指针的拖拽浮层。
+/// Drag preview that follows the pointer.
 struct TabDragPreview {
   label: SharedString,
 }
@@ -92,21 +95,22 @@ impl Render for TabDragPreview {
   }
 }
 
-/// 根视图。
+/// Root view.
 pub struct AppRoot {
   app: Entity<AppState>,
   tree: Entity<DbTreeView>,
-  /// 标签 id → 视图实体。
+  /// Tab id -> view entity.
   views: HashMap<String, TabView>,
-  /// CSV 导入对话框的状态。持久存在，关掉再打开保留上次填写内容。
+  /// State of the CSV import dialog. Persistent; reopening keeps the last input.
   load_csv: Entity<LoadCsvDialog>,
-  /// 恢复出来但还没取数的标签。启动时只查激活的那个，其余等用户点开——
-  /// 否则一次启动会并发 N 条 SQL，窗口要等最慢的一条才「能用」。
+  /// Restored tabs that haven't fetched data yet. Only the active one is queried at
+  /// startup; the rest wait until opened-otherwise startup runs N SQL queries at once
+  /// and the window waits on the slowest one before it's usable.
   pending_refresh: HashSet<String>,
-  /// `AppState` 的可观察订阅。持有它是为了让状态栏随状态变化重绘；
-  /// drop 掉订阅就失效了，所以即使不直接读取也要保留字段。
+  /// Observable subscription on `AppState`. Kept so the status bar repaints on state
+  /// changes; dropping it cancels the subscription, so keep it even if unused.
   _status: Subscription,
-  /// 退出 / 关窗时刷会话的订阅。同样必须持有，drop 即解除。
+  /// Subscription that flushes the session on quit / close. Also must be held; drop cancels it.
   _quit_guard: Subscription,
   _window_guard: Subscription,
 }
@@ -115,14 +119,14 @@ impl AppRoot {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     let app = cx.new(AppState::new);
 
-    // 已保存的主题偏好在启动时应用一次。
+    // Apply the saved theme preference once at startup.
     let preference = app.read(cx).settings.theme;
     theme::apply(preference, Some(window), cx);
 
     let tree = cx.new(|cx| DbTreeView::new(app.clone(), window, cx));
 
-    // 树的交互接回根视图。v2 的树同时装着所有数据源，所以每个请求都要带
-    // db_id；根节点的点击（Activate）只切当前数据源，不重查库。
+    // Wire tree interactions back to the root. The v2 tree holds all sources, so
+    // each request carries a db_id; root clicks (Activate) only switch source, no re-query.
     let weak = cx.entity().downgrade();
     tree.update(cx, |tree, _| {
       tree.set_sink(std::rc::Rc::new(move |request, window, cx| {
@@ -151,11 +155,11 @@ impl AppRoot {
 
     let load_csv = cx.new(|cx| LoadCsvDialog::new(window, cx));
 
-    // 状态栏跟随 AppState 变化刷新。
+    // Repaint the status bar when AppState changes.
     let status = cx.observe(&app, |_, _, cx| cx.notify());
 
-    // 退出 / 关窗前补一次会话写入：标签里的 SQL 只在编辑时改内存，
-    // 靠「事件驱动写盘」拿不到最后一次编辑。
+    // Flush the session once before quit / close: tab SQL lives only in memory
+    // while editing, so event-driven persistence misses the last edit.
     let quit_guard = cx.on_app_quit(|root, cx| {
       root.app.update(cx, |state, _| state.persist_session());
       async {}
@@ -181,28 +185,28 @@ impl AppRoot {
       _window_guard: window_guard,
     };
 
-    // 必须在 `views` / `tree` 都就位之后：恢复过程会建标签实体、加载结构树。
+    // Must come after both `views` / `tree` are in place: restore creates tab entities and loads the tree.
     root.restore_session(window, cx);
     root
   }
 
-  // ------------------------------------------------------------ 会话恢复
+  // ------------------------------------------------------------ session restore
 
-  /// 恢复上次会话：重新打开数据源，再按原顺序重建标签。
+  /// Restore the last session: reopen sources, then rebuild tabs in their original order.
   ///
-  /// 失败处理原则：
-  /// - 文件不在了 → 从会话里摘掉、静默跳过，不逐条弹「打开失败」；
-  /// - 表被删 / SQL 里引用的对象没了 → 标签照样重建，查询时由该标签自己报错。
+  /// Failure policy:
+  /// - File gone -> drop it from the session and skip silently, no per-item "open failed" popups;
+  /// - Table deleted / SQL references missing objects -> still rebuild the tab, which reports the error on query.
   ///
-  /// 只恢复「配置」，不恢复查询结果：结果是一次性的，重启后重查更便宜，
-  /// 也避免把几十万行塞进设置文件。
+  /// Restore only "configuration", never query results: results are one-off, and re-querying
+  /// after restart is cheaper and avoids stuffing hundreds of thousands of rows into settings.
   fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let mut session = self.app.read(cx).settings.session.clone().normalized();
     let missing = session.retain_existing();
     if !missing.is_empty() {
-      log::info!("上次会话有 {} 个数据源已不存在，已跳过", missing.len());
-      // 直接写盘而不是走 `persist_session`：那一刻 `db_list` 还是空的，
-      // 按快照回写会把「还剩几个有效数据源」一起抹掉。
+      log::info!("上次会话有 {} 个数据源已不存在, 已跳过", missing.len());
+      // Write to disk directly instead of via `persist_session`: at that moment
+      // `db_list` is still empty, so snapshotting back would also wipe the remaining valid sources.
       self.app.update(cx, |state, _| {
         state.settings.session = session.clone();
         if let Err(err) = state.settings_service.save(&state.settings) {
@@ -215,14 +219,14 @@ impl AppRoot {
     }
 
     log::info!(
-      "恢复上次会话：{} 个数据源、{} 个标签",
+      "恢复上次会话: {} 个数据源、{} 个标签",
       session.sources.len(),
       session.tabs.len()
     );
 
     let mut source_ids: Vec<String> = Vec::with_capacity(session.sources.len());
     for payload in &session.sources {
-      // `persist = false`：这批数据源本来就在设置文件里，不必回写。
+      // `persist = false`: these sources are already in the settings file, no need to rewrite.
       source_ids.push(self.open_payload_inner(payload.clone(), false, cx));
     }
 
@@ -240,7 +244,7 @@ impl AppRoot {
     let mut tab_ids: Vec<Option<String>> = Vec::with_capacity(session.tabs.len());
     for tab in &session.tabs {
       let Some(db_id) = source_ids.get(tab.source).cloned() else {
-        // `normalized()` 已经丢掉这种标签；这里只是防呆，保持下标对齐。
+        // `normalized()` already drops such tabs; this is just a guard to keep indices aligned.
         tab_ids.push(None);
         continue;
       };
@@ -250,14 +254,14 @@ impl AppRoot {
         SessionTabKind::Query => self.restore_query_tab(&db_id, tab, window, cx),
       };
 
-      // 一律先记为「待取数」，包括激活的那个：紧接着的 `select_tab` 会把
-      // 激活标签从集合里取走并查一次，其余留到用户第一次点开。
+      // Mark all as "pending fetch" first, including the active one: the following
+      // `select_tab` removes the active tab from the set and queries it once, leaving the rest for the first open.
       self.pending_refresh.insert(tab_id.clone());
       tab_ids.push(Some(tab_id));
     }
 
-    // 激活项交给 `select_tab`：它会顺带把「待刷新」的激活标签查出来。
-    // 会话里没记激活项时退回 `open_table` / `open_query` 产生的当前标签。
+    // Active item is left to `select_tab`: it also queries the active "pending refresh" tab.
+    // If the session recorded no active item, fall back to the current tab left by `open_table` / `open_query`.
     let active = session
       .active_tab
       .and_then(|index| tab_ids.get(index).cloned())
@@ -284,7 +288,7 @@ impl AppRoot {
       id
     });
 
-    // 同一张表可能已在另一个标签里打开（`open_table` 去重），那就复用视图。
+    // The same table may already be open in another tab (`open_table` dedups); reuse that view.
     if !self.views.contains_key(&tab_id) {
       let view_state = crate::table_data::TableViewState::new_table(
         db_id,
@@ -309,7 +313,7 @@ impl AppRoot {
     let app = self.app.clone();
     let tab_id = app.update(cx, |state, cx| {
       let id = state.tabs.open_query(db_id, &tab.sql);
-      // `open_query` 按当前数量生成「查询 N」，恢复时要还原用户看到的标题。
+      // `open_query` names tabs "Query N" by count; restore must reproduce the title the user saw.
       if let Some(restored) = state.tabs.tab_mut(&id) {
         restored.display_name = tab.display_name.clone();
       }
@@ -323,12 +327,12 @@ impl AppRoot {
     tab_id
   }
 
-  // ------------------------------------------------------------ 数据源切换
+  // ------------------------------------------------------------ source switching
 
-  /// 切换当前数据源：侧栏改显示它的结构树，内容区切到它最近用过的标签。
+  /// Switch the current source: the sidebar shows its tree, the content area switches to its most recent tab.
   ///
-  /// 多文件场景的唯一入口（侧栏顶部的列表）。tree 与内容都跟着走，避免
-  /// 「树是 A 的表是 B」这种错位。
+  /// The single entry point for multi-file scenarios (the list at the top of the sidebar). Both tree
+  /// and content follow along, avoiding a "tree is A, table is B" mismatch.
   pub fn activate_source(&mut self, db_id: &str, cx: &mut Context<Self>) {
     let entry = self.app.update(cx, |state, cx| {
       if !state.db_list.activate(db_id) {
@@ -342,7 +346,7 @@ impl AppRoot {
       return;
     };
 
-    // 侧栏现在同时展示所有数据源，切换只需把内容区对到该库最近用过的标签。
+    // The sidebar now shows all sources at once; switching just points the content area at that db's most recent tab.
     let last = self
       .app
       .read(cx)
@@ -365,10 +369,10 @@ impl AppRoot {
     }
   }
 
-  /// 关闭数据源：连带关掉它的标签，驱逐连接与表缓存，侧栏移除它的根。
+  /// Close a source: close its tabs, evict its connection and table cache, and remove its root from the sidebar.
   ///
-  /// 不提供「保留标签但关闭数据源」的中间态：标签绑死 `db_id`，数据源没了
-  /// 之后再执行查询只会得到「未打开任何数据源」，不如一起关掉。
+  /// No intermediate state of "keep tabs but close source": tabs are bound to `db_id`, and once the
+  /// source is gone a query would only yield "no source open", so close them together.
   pub fn close_source(&mut self, db_id: &str, cx: &mut Context<Self>) {
     let name = self
       .app
@@ -402,7 +406,7 @@ impl AppRoot {
         state.service.evict(&payload);
       }
       state.db_list.remove(db_id);
-      // 表数据缓存按 `db_id::target` 命名，整段删掉。
+      // Table data cache is keyed `db_id::target`; drop the whole prefix.
       let prefix = format!("{db_id}::");
       state.cache.retain(|key, _| !key.starts_with(&prefix));
       state.persist_session();
@@ -436,10 +440,10 @@ impl AppRoot {
     cx.notify();
   }
 
-  /// 打开「导入 CSV」对话框（P2-5）。
+  /// Open the "import CSV" dialog (P2-5).
   ///
-  /// 导入成功后会拿到新的 `.duckdb` 路径，直接复用 `open_payload`：
-  /// 结构树、列元数据、补全素材一次到位，不需要专门的「刷新」路径。
+  /// A successful import yields a new `.duckdb` path, reused directly via `open_payload`:
+  /// tree, column metadata and completion data all land at once, no dedicated "refresh" path needed.
   pub fn open_load_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let service = self.app.read(cx).service.clone();
     let this = cx.entity().downgrade();
@@ -452,27 +456,27 @@ impl AppRoot {
     });
   }
 
-  // ------------------------------------------------------------ 打开数据源
+  // ------------------------------------------------------------ open source
 
-  /// 打开 `.duckdb` 文件。路径由调用方给出（P4 才接系统文件对话框）。
+  /// Open a `.duckdb` file. The path is supplied by the caller (system file dialog comes in P4).
   pub fn open_duckdb(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
     self.open_payload(DialectPayload::duckdb(path), cx);
   }
 
-  /// 打开文件夹。
+  /// Open a folder.
   pub fn open_folder(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
     self.open_payload(DialectPayload::folder(path), cx);
   }
 
-  /// 打开单个文件（csv / parquet / xlsx）。
+  /// Open a single file (csv / parquet / xlsx).
   pub fn open_file(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
     self.open_payload(DialectPayload::file(path), cx);
   }
 
-  /// 弹出系统的「打开文件」对话框。
+  /// Open the system "open file" dialog.
   ///
-  /// §5.1 提醒 `blocking_*` 在 GPUI 主线程会死锁，所以走 `prompt_for_paths`
-  /// 的 oneshot 通道，在后台等待结果。
+  /// §5.1 warns that `blocking_*` deadlocks on the GPUI main thread, so go through the
+  /// `prompt_for_paths` oneshot channel and await the result in the background.
   pub fn pick_source(&mut self, folders: bool, _window: &mut Window, cx: &mut Context<Self>) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {
       files: !folders,
@@ -513,7 +517,7 @@ impl AppRoot {
     self.open_payload_inner(payload, true, cx)
   }
 
-  /// 打开数据源的实现。`persist = false` 只用于启动恢复（见 [`Self::restore_session`]）。
+  /// Implementation of opening a source. `persist = false` is only used for startup restore (see [`Self::restore_session`]).
   fn open_payload_inner(
     &mut self,
     payload: DialectPayload,
@@ -528,8 +532,8 @@ impl AppRoot {
       self.app.update(cx, |state, _| state.persist_session());
     }
 
-    // 新打开（或重新激活）的数据源要把内容区切到它自己的标签上；
-    // 它还没开过标签就清空激活项，让内容区显示空状态而不是别的库的表。
+    // A newly opened (or reactivated) source should point the content area at its own tabs;
+    // if it has none yet, clear the active item so the content area shows the empty state, not another db's table.
     self.app.update(cx, |state, cx| {
       state.tabs.active_id = state
         .tabs
@@ -554,15 +558,15 @@ impl AppRoot {
     let service = self.app.read(cx).service.clone();
     let tree = self.tree.clone();
     let payload_for_meta = payload.clone();
-    // 加载任务里还要用一次 id；方法本身也要把它返回给调用方（恢复流程要按
-    // 顺序拿到 id 才能重建标签），所以这里留一份克隆。
+    // The load task needs the id once more; the method also returns it to the caller (restore
+    // needs ids in order to rebuild tabs), so keep a clone here.
     let db_id_for_load = db_id.clone();
 
     cx.spawn(async move |this, cx| {
       let payload_for_tree = payload_for_meta.clone();
-      // 结构树和列元数据一起取：`get_db` 只给表名，补全需要列名与类型。
-      // 两次调用都在同一个后台任务里串行，避免出现「树有了、补全还是空」
-      // 的中间态。
+      // Fetch the tree and column metadata together: `get_db` only returns table names, while
+      // completion needs column names and types. Both calls run serially in one background task
+      // to avoid an intermediate state of "tree present, completion still empty".
       let result = cx
         .background_executor()
         .spawn(async move {
@@ -588,7 +592,7 @@ impl AppRoot {
             .unwrap_or_else(|| db_id_for_load.clone());
           let dialect = payload_for_meta.dialect.clone();
 
-          // 所有源都进同一棵树：侧栏不再需要「只显示当前库」的取舍。
+          // All sources go into one tree: the sidebar no longer needs to "show only the current db".
           tree.update(cx, |view, cx| {
             view.load_source(&db_id_for_load, &display_name, &dialect, &node, cx)
           });
@@ -621,19 +625,19 @@ impl AppRoot {
     db_id
   }
 
-  // ---------------------------------------------------------------- 标签页
+  // ---------------------------------------------------------------- tabs
 
   fn open_node(&mut self, db_id: &str, node: &DbNode, window: &mut Window, cx: &mut Context<Self>) {
     if !node.kind.is_openable() {
       return;
     }
 
-    // 打开别处数据源里的表时先把它切成当前源：后续查询、补全、状态栏都
-    // 按 `db_list.active` 走，否则会出现「表是 B 的、当前源还是 A」。
+    // When opening a table from another source, switch to it first: later queries, completion and
+    // the status bar follow `db_list.active`, otherwise "table is B's, current source still A" happens.
     self.activate_source(db_id, cx);
 
-    // 旧版对 schema 节点打开的是 information_schema 表格视图；
-    // P1 直接按 `schema.` 前缀查树下的表，避免为一个视图再写一条命令。
+    // The old version opened an information_schema table view for schema nodes;
+    // P1 queries tables under the tree by the `schema.` prefix directly, avoiding another command for a view.
     let (target, display) = match node.kind {
       NodeKind::Schema => (format!("{}.*", node.id), format!("{} （结构）", node.name)),
       _ => (node.id.clone(), node.name.clone()),
@@ -656,12 +660,12 @@ impl AppRoot {
     entity.update(cx, |view, cx| view.refresh(cx));
 
     self.views.insert(tab_id, TabView::Table(entity));
-    // 新标签本身就是「会话变化」，即时落盘：进程被杀也还能恢复。
+    // A new tab is itself a "session change", so persist immediately: still recoverable if the process is killed.
     self.app.update(cx, |state, _| state.persist_session());
     cx.notify();
   }
 
-  /// 新建查询标签（`Ctrl-N` / 侧栏按钮 / 右键菜单）。
+  /// Create a new query tab (`Ctrl-N` / sidebar button / context menu).
   pub fn open_query_tab(
     &mut self,
     db_id: &str,
@@ -696,7 +700,7 @@ impl AppRoot {
     cx.notify();
   }
 
-  /// 关闭标签。当前标签被关掉时按「左邻居优先」激活下一个。
+  /// Close a tab. When the current tab closes, activate the next one with "left neighbor first".
   pub fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
     self.views.remove(tab_id);
     self.pending_refresh.remove(tab_id);
@@ -718,8 +722,8 @@ impl AppRoot {
 
     self.app.update(cx, |state, cx| {
       state.tabs.active_id = Some(tab_id.to_string());
-      // 标签绑定数据源：点标签时当前源跟着走，侧栏的铜色刻度才知道该标在
-      // 哪一行（v2 里所有源同时可见，不存在「换一棵树」的动作）。
+      // Tabs bind to a source: clicking a tab moves the current source along, so the sidebar's copper
+      // marker knows which row to mark (in v2 all sources are visible at once, there's no "swap tree" action).
       if let Some(db_id) = &db_id {
         state.db_list.activate(db_id);
       }
@@ -727,7 +731,7 @@ impl AppRoot {
       cx.notify();
     });
 
-    // 恢复时只查激活标签，其余在这里补查（见 `restore_session`）。
+    // On restore only the active tab is queried; the rest are caught up here (see `restore_session`).
     if self.pending_refresh.remove(tab_id)
       && let Some(TabView::Table(view)) = self.views.get(tab_id).cloned()
     {
@@ -737,12 +741,12 @@ impl AppRoot {
     cx.notify();
   }
 
-  /// 重排标签（拖拽或右键「左移 / 右移」）。
+  /// Reorder tabs (drag, or the "move left / right" context menu).
   pub fn move_tab(&mut self, tab_id: &str, to: usize, cx: &mut Context<Self>) {
     let changed = self.app.update(cx, |state, cx| {
       let changed = state.tabs.move_tab(tab_id, to);
       if changed {
-        // 标签顺序是会话的一部分：不保存的话重启后顺序会退回打开顺序。
+        // Tab order is part of the session: without saving it, order reverts to open order after restart.
         state.persist_session();
         cx.notify();
       }
@@ -758,12 +762,12 @@ impl AppRoot {
     self.views.get(&active_id).cloned()
   }
 
-  /// 供其它模块（以及测试）检查已打开的标签。
+  /// For other modules (and tests) to inspect open tabs.
   pub fn tab_count(&self) -> usize {
     self.views.len()
   }
 
-  // ---------------------------------------------------------------- 主题
+  // ---------------------------------------------------------------- theme
 
   fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let next = match self.app.read(cx).settings.theme {
@@ -815,15 +819,15 @@ impl Render for AppRoot {
       .id("app-root")
       .size_full()
       .min_h_0()
-      // 全局动作：Ctrl-N 新建查询、Ctrl-W 关闭当前标签。
+      // Global actions: Ctrl-N new query, Ctrl-W close current tab.
       //
-      // `.id()` 是必需的：`on_action` 属于 `InteractiveElement`，只有
-      // `Stateful` 元素才提供。没有 id 的 `Div` 只实现样式与层叠。
+      // `.id()` is required: `on_action` belongs to `InteractiveElement`, which only
+      // `Stateful` elements provide. A `Div` without an id only implements style and layout.
       //
-      // 绑在根视图上而不是 `cx.bind_keys` 的全局 scope：`Ctrl-W` 在很多
-      // 输入框里有「删除前一个词」的默认绑定（Kit 的 Input 用
-      // `alt-backspace`/`ctrl-backspace`，此处不冲突），但把标签级动作
-      // 限定在应用根上更安全——将来接入编辑器时不会和编辑器自己的键冲突。
+      // Bound on the root view rather than `cx.bind_keys`'s global scope: `Ctrl-W` has a
+      // "delete previous word" default binding in many inputs (Kit's Input uses
+      // `alt-backspace`/`ctrl-backspace`, no conflict here), but scoping tab actions to
+      // the app root is safer-future editor integration won't clash with the editor's own keys.
       .on_action(
         cx.listener(|this: &mut AppRoot, _: &crate::NewQuery, window, cx| {
           this.open_query_tab("", "", window, cx);
@@ -841,10 +845,10 @@ impl Render for AppRoot {
           .flex_1()
           .min_h_0()
           .w_full()
-          // ASide：36px 图标列，替代旧版侧栏顶部的折叠按钮组。
+          // ASide: a 36px icon column, replacing the old sidebar's collapse button group.
           .child(
-            // 用 `justify_between` 分两组，而不是 `flex_1` 占位：
-            // 占位块在没有确定高度的父容器里会把底部按钮顶出可视区。
+            // Use `justify_between` for two groups instead of a `flex_1` spacer:
+            // a spacer would push the bottom button out of view in a parent without a definite height.
             gpui_kit::component::v_flex()
               .w(px(36.))
               .h_full()
@@ -905,7 +909,7 @@ impl Render for AppRoot {
                   .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
               ),
           )
-          // Sidebar：一棵树装下所有数据源（搜索、列表头、空状态都在树视图里）。
+          // Sidebar: one tree holds all sources (search, list header and empty state all live in the tree view).
           .child(
             div()
               .w(px(272.))
@@ -915,7 +919,7 @@ impl Render for AppRoot {
               .border_color(cx.theme().sidebar_border)
               .child(self.tree.clone()),
           )
-          // Content：标签栏 + 当前视图。
+          // Content: tab bar + current view.
           .child(
             gpui_kit::component::v_flex()
               .flex_1()
@@ -928,8 +932,8 @@ impl Render for AppRoot {
                   .min_h_0()
                   .w_full()
                   .when_some(active, |this, view| this.child(view.into_any()))
-                  // 没有激活标签就显示空状态：多数据源下「有标签但没选中」
-                  // 是正常状态（刚切到一个还没开过标签的库）。
+                  // No active tab shows the empty state: with multiple sources, "tabs exist but none selected"
+                  // is normal (just switched to a db that has no tabs yet).
                   .when(!has_active, |this| {
                     this.child(self.render_empty_state(muted, has_source))
                   }),
@@ -974,7 +978,7 @@ impl AppRoot {
       .unwrap_or(0);
 
     let items = tabs.iter().map(|tab| {
-      // 图标区分表 / 查询，与旧版 `tabTypeIcon` 一致。
+      // Icon distinguishes table / query, matching the old `tabTypeIcon`.
       let icon = match tab.kind {
         TabKind::Query => IconName::SquareTerminal,
         _ => IconName::Table2,
@@ -991,9 +995,9 @@ impl AppRoot {
       let drop_id = tab.id.clone();
       item
         .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
-        // 拖拽重排（§P2-6）：`Tab` 实现了 `InteractiveElement`，可以直接挂
-        // `on_drag` / `on_drop`。`TabBar` 自己会覆盖 `on_click`，但拖拽走的是
-        // 鼠标移动路径，两者互不干扰。
+        // Drag reorder (§P2-6): `Tab` implements `InteractiveElement`, so `on_drag` / `on_drop`
+        // can attach directly. `TabBar` overrides `on_click`, but dragging goes through the
+        // mouse-move path, so the two don't interfere.
         .on_drag(
           TabDrag {
             id: drag_id,
@@ -1005,9 +1009,9 @@ impl AppRoot {
             })
           },
         )
-        // 拖到某个标签上：占据它的位置（等价于把源标签插到该下标）。
-        // `move_tab` 内部是「先删后插」，因此插入下标就是最终下标，
-        // 无论源在目标左侧还是右侧都成立。
+        // Drop onto a tab: take its position (equivalent to inserting the source tab at that index).
+        // `move_tab` is "remove then insert", so the insert index is the final index,
+        // whether the source is left or right of the target.
         .drag_over::<TabDrag>(|style, _, _, cx| {
           style.bg(cx.theme().drop_target).rounded(cx.theme().radius)
         })
@@ -1045,8 +1049,8 @@ impl AppRoot {
       .border_color(border)
       .px_1()
       .child(
-        // `TabBar` 自身不设宽度上限，交给它 `flex_1` 吃掉除尾部占位区以外
-        // 的空间；标签溢出时它内部横向滚动。
+        // `TabBar` sets no width cap itself; give it `flex_1` to consume the space beyond
+        // the trailing spacer area; it scrolls horizontally when tabs overflow.
         div().flex_1().min_w_0().h_full().child(
           TabBar::new("main-tabs")
             .small()
@@ -1067,12 +1071,12 @@ impl AppRoot {
             })),
         ),
       )
-      // 「拖到末尾」的落点。
+      // Drop target for "drag to the end".
       //
-      // 这里刻意**不用** `TabBar::last_empty_space`：它只在 `suffix` 或
-      // `menu` 存在时才被渲染（`tab_bar.rs` 里 `has_suffix_or_menu` 的
-      // `then`），我们两者都没设，放进去的落点会被静默丢弃。柱子外侧
-      // 一个真实的占位块既能让拖动有地方落，也让「末尾」在视觉上留白。
+      // Deliberately **not** using `TabBar::last_empty_space`: it's only rendered when `suffix`
+      // or `menu` exists (`has_suffix_or_menu`'s `then` in `tab_bar.rs`), and we set neither, so
+      // a drop target placed there would be silently dropped. A real spacer block outside the
+      // bar gives dragging somewhere to land and leaves visual whitespace at "the end".
       .child(
         div()
           .id("tab-bar-tail")
@@ -1093,8 +1097,8 @@ impl AppRoot {
   }
 
   fn render_empty_state(&self, muted: gpui_kit::Hsla, has_source: bool) -> impl IntoElement {
-    // 已恢复数据源但没有标签时，别再提示「打开一个数据源」——那会让人以为
-    // 上次的会话没恢复成功。
+    // With a source restored but no tabs, don't prompt "open a source" again-that makes it look
+    // like the previous session failed to restore.
     let (title, hint) = if has_source {
       (
         "从左侧选择一个表开始浏览",
@@ -1119,11 +1123,11 @@ impl AppRoot {
   }
 }
 
-/// `app-service` 的索引类型与 UI 的类型是同一个（`BTreeMap<String, ...>`），
-/// 这里只做一次显式转换，避免两边定义漂移时静默通过。
+/// The `app-service` index type is the same as the UI's (`BTreeMap<String, ...>`);
+/// do a single explicit conversion here so drifting definitions don't pass silently.
 fn to_schema_map(index: app_service::SchemaIndex) -> SchemaMap {
   index
 }
 
-/// `Arc` 引入仅为保持与 `AppState` 的字段类型一致；此处显式标注避免告警。
+/// `Arc` is imported only to match `AppState`'s field type; annotated explicitly here to avoid a warning.
 const _: Option<Arc<AppState>> = None;

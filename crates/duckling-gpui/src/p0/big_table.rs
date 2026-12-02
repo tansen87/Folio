@@ -1,7 +1,7 @@
-//! P0-2 验证：DataTable 渲染 10 万行的滚动表现。
+//! P0-2: scrolling performance of `DataTable` with 100k rows.
 //!
-//! 数据刻意用「程序生成」而非真实查询，目的是把变量收敛到渲染层：
-//! 若这一层就达不到 60 FPS，接上 DuckDB 只会更差。
+//! The data is generated instead of queried on purpose: it isolates the render layer. If this
+//! layer cannot hit 60 FPS, adding DuckDB will only make it worse.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -12,27 +12,28 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// 每行 12 列，模拟真实宽表的横向滚动压力。
+/// 12 columns per row, to stress horizontal scrolling like a real wide table.
 const COLUMNS: usize = 12;
 
 pub struct BigTable {
   rows: usize,
   state: Entity<TableState<BigTableDelegate>>,
-  /// 压测状态：当前滚动到的行、已采集帧间隔、是否已开始。
+  /// Benchmark state: current row, collected frame intervals, whether it started.
   bench: Option<Bench>,
 }
 
-/// 可复现的滚动压测：定时器驱动固定行位移，记录每 tick 的实际耗时。
+/// Reproducible scrolling benchmark: a timer drives fixed row jumps and records the real cost
+/// of each tick.
 ///
-/// 不用「每帧推进」是因为窗口被遮挡时平台会停止请求帧，
-/// 那样的样本测的是窗口可见性，不是渲染性能。
+/// Not "advance per frame", because the platform stops requesting frames when the window is
+/// occluded - such samples would measure window visibility, not rendering.
 struct Bench {
   row: usize,
-  /// 定时器发起的滚动次数（不依赖窗口可见性）。
+  /// Number of timer-driven scrolls (independent of window visibility).
   ticks: usize,
-  /// 真实发生的相邻渲染帧间隔。
+  /// Real intervals between adjacent rendered frames.
   frame_dt: Vec<f32>,
-  /// 每帧构建视图树的纯 CPU 耗时。
+  /// Pure CPU time spent building the view tree per frame.
   cpu: Vec<f32>,
   last_frame: Option<Instant>,
   target_ticks: usize,
@@ -58,7 +59,7 @@ impl TableDelegate for BigTableDelegate {
       .width(px(140.))
       .resizable(true);
 
-    // 数值列右对齐，与 DuckDB 的数值类型显示习惯一致。
+    // Numeric columns are right-aligned, as DuckDB shows numbers.
     if col_ix % 3 == 1 {
       col.text_right()
     } else {
@@ -75,7 +76,7 @@ impl TableDelegate for BigTableDelegate {
   ) -> impl IntoElement {
     let text = self.cell_text(row_ix, col_ix, cx);
 
-    // 隔行变暗，用于直观确认虚拟滚动时行索引没有错位。
+    // Alternating rows make it obvious when virtual scrolling misaligns row indices.
     let muted = cx.theme().muted_foreground;
     div()
       .when(row_ix % 2 == 1, |d| d.text_color(muted))
@@ -139,7 +140,7 @@ impl BigTable {
     let this = Self { rows, state, bench };
 
     if this.bench.is_some() {
-      // 16ms 定时器：不依赖窗口是否可见，始终按固定节奏驱动。
+      // A 16ms timer is independent of window visibility, so scrolling advances at a fixed pace.
       cx.spawn(async move |this, cx| {
         loop {
           cx.background_executor()
@@ -212,7 +213,7 @@ fn report(bench: &Bench) {
 
   if v.is_empty() {
     log::warn!(
-      "P0-2 BENCH ticks={} frames=0 coverage={:.0}% —— 窗口未被呈现，无法测量渲染性能",
+      "P0-2 BENCH ticks={} frames=0 coverage={:.0}% -- 窗口未被呈现, 无法测量渲染性能",
       bench.ticks,
       coverage * 100.
     );
@@ -277,7 +278,7 @@ impl Render for BigTable {
           .child(format!("P0-2 DataTable · rows={} · {}", self.rows, mode)),
       )
       .child(div().flex_1().min_h_0().child(DataTable::new(&self.state)))
-      // 记录「构建视图树」本身的 CPU 耗时（不含 GPUI 的布局/绘制/呈现）。
+      // CPU time for building the view tree only (no GPUI layout / paint / presentation).
       .child({
         if let Some(bench) = self.bench.as_mut() {
           bench.cpu.push(render_started.elapsed().as_secs_f32());

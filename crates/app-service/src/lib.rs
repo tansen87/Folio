@@ -1,14 +1,14 @@
-//! `app-service`：把 Tauri 时代的 14 个 `#[tauri::command]` 改造为普通异步方法。
+//! `app-service`: the 14 Tauri `#[tauri::command]`s turned into plain async methods.
 //!
-//! 这一层刻意不依赖 `gpui`：
+//! This layer deliberately does not depend on `gpui`:
 //!
-//! - UI 层只通过这里暴露的 DTO 取数据，从而可以做 headless 快照测试；
-//! - 这里可以独立写单元测试，不需要窗口、不需要事件循环。
+//! - the UI reads data only through the DTOs exposed here, so it can be snapshot-tested;
+//! - unit tests run without a window or an event loop.
 //!
-//! 与 Tauri 版的对应关系见 `docs/tauri-to-gpui-migration.md` §5.2。
+//! See `docs/tauri-to-gpui-migration.md` §5.2 for the mapping to the Tauri version.
 //!
-//! P2 补齐了写入侧的两个命令：`export`（CSV / Parquet / XLSX）与
-//! `load_csv`，以及 SQL 编辑器需要的补全素材 [`sql_completion`]。
+//! P2 added the write path (`export` for CSV / Parquet / XLSX, plus `load_csv`)
+//! and the completion data the SQL editor needs ([`sql_completion`]).
 
 pub mod db_service;
 pub mod dialect;

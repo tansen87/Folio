@@ -1,10 +1,10 @@
-//! P0-3 验证：中文输入法（IME）可用性。
+//! P0-3: Chinese IME usability probe.
 //!
-//! 这是整个迁移的**一票否决项**。SQL 编辑器与全局搜索都是必经路径，
-//! 若输入法不可用且无 workaround，迁移必须暂停。
+//! This is a **veto item** for the whole migration: the SQL editor and global search are on
+//! the critical path, so if IME does not work and has no workaround, the port must stop.
 //!
-//! 需要人工操作：在输入框中用中文输入法输入任意中文，观察候选词框位置
-//! 与上屏结果，然后点击「记录结果」按钮把输入内容写入日志。
+//! Manual step: type any Chinese text with an IME in the input, watch the candidate window
+//! and committed result, then press "record result" to write the input to the log.
 
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::ActiveTheme as _;
@@ -13,9 +13,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::*;
 
 pub struct ImeProbe {
-  /// 单行输入：验证普通文本框的中文输入。
+  /// Single-line input: IME in an ordinary text field.
   single: Entity<InputState>,
-  /// 多行输入：验证 SQL 编辑器所处的多行场景。
+  /// Multi-line input: the SQL editor's scenario.
   multi: Entity<TextareaState>,
   single_events: Vec<String>,
   multi_events: Vec<String>,
@@ -25,10 +25,10 @@ pub struct ImeProbe {
 impl ImeProbe {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
     let single = cx
-      .new(|cx| InputState::new(window, cx).placeholder("单行：用中文输入法输入，例如 数据库查询"));
+      .new(|cx| InputState::new(window, cx).placeholder("单行: 用中文输入法输入, 例如 数据库查询"));
 
     let multi = cx.new(|cx| {
-      TextareaState::new(window, cx).placeholder("多行：粘贴或输入一段 SQL，可含中文注释")
+      TextareaState::new(window, cx).placeholder("多行: 粘贴或输入一段 SQL, 可含中文注释")
     });
 
     cx.subscribe(&single, |this: &mut Self, _, event: &InputEvent, _| {
@@ -68,7 +68,7 @@ impl Render for ImeProbe {
         div()
           .text_sm()
           .text_color(muted)
-          .child("1) 用中文输入法在下面两个框里各打一句中文  2) 确认候选框跟着光标  3) 点「记录结果」，日志会输出提交内容"),
+          .child("1) 用中文输入法在下面两个框里各打一句中文  2) 确认候选框跟着光标  3) 点「记录结果」, 日志会输出提交内容"),
       )
       .child(
         v_flex()
@@ -112,11 +112,11 @@ impl Render for ImeProbe {
           ))),
       )
       .child(div().text_sm().child(format!(
-        "最近提交长度：{} 字符",
+        "最近提交长度: {} 字符",
         self.last_committed.chars().count()
       )))
       .child(div().text_xs().text_color(muted).child(format!(
-        "change 事件：single={} multi={}",
+        "change 事件: single={} multi={}",
         self.single_events.len(),
         self.multi_events.len()
       )))
