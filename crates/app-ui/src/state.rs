@@ -19,7 +19,9 @@ use std::sync::Arc;
 
 use app_service::DbService;
 use app_service::dialect::DialectPayload;
-use app_service::settings::{AppSettings, SettingsService};
+use app_service::settings::{
+  AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService,
+};
 use gpui_kit::prelude::*;
 
 use crate::tree_data::DbTree;
@@ -61,6 +63,12 @@ impl DatabaseEntry {
 pub struct DbList {
   pub items: Vec<DatabaseEntry>,
   pub active_id: Option<String>,
+  /// 数据源 id 的自增计数器。
+  ///
+  /// 早先用 `items.len() + 1` 生成 id，一旦支持关闭数据源就会撞车：
+  /// 打开 A、B 后关掉 A，再打开 C 会得到 `db-2`——与 B 重复，标签与缓存
+  /// 全会指错库。计数器只增不减，id 永远唯一。
+  next_id: u64,
 }
 
 impl DbList {
@@ -68,7 +76,14 @@ impl DbList {
     Self {
       items: Vec::new(),
       active_id: None,
+      next_id: 0,
     }
+  }
+
+  /// 生成一个新的数据源 id。
+  pub fn new_id(&mut self) -> String {
+    self.next_id += 1;
+    format!("db-{}", self.next_id)
   }
 
   pub fn active(&self) -> Option<&DatabaseEntry> {
@@ -417,7 +432,7 @@ impl AppState {
       })
       .unwrap_or_else(|| payload.dialect.clone());
 
-    let id = format!("db-{}", self.db_list.items.len() + 1);
+    let id = self.db_list.new_id();
     self.db_list.add(DatabaseEntry {
       id: id.clone(),
       payload,
@@ -439,6 +454,21 @@ impl AppState {
     cx.notify();
   }
 
+  /// 把当前会话（数据源 + 标签）写进设置文件。
+  ///
+  /// 与 [`Self::save_settings`] 的差别：会话是高频写入（切标签、开关标签都会触发），
+  /// 因此 (1) 内容没变就不落盘，(2) 失败只记日志，不打断用户。
+  pub fn persist_session(&mut self) {
+    let snapshot = session_snapshot(&self.db_list, &self.tabs);
+    if snapshot == self.settings.session {
+      return;
+    }
+    self.settings.session = snapshot;
+    if let Err(err) = self.settings_service.save(&self.settings) {
+      log::warn!("保存会话失败: {err}");
+    }
+  }
+
   pub fn cache_key(db_id: &str, target: &str) -> String {
     format!("{db_id}::{target}")
   }
@@ -450,6 +480,57 @@ impl AppState {
       .entry(db_id)
       .map(DatabaseEntry::completion_meta)
       .unwrap_or_default()
+  }
+}
+
+/// 把 UI 状态压成可持久化的会话。
+///
+/// 标签用「数据源下标」而不是 `db_id`：`db_id` 是按打开顺序生成的运行期标识，
+/// 重启后数据源会重新编号，只有下标能跟恢复后的顺序对上。
+///
+/// 找不到所属数据源的标签直接丢弃——数据源被关掉后残留的标签本来就不该恢复。
+pub fn session_snapshot(db_list: &DbList, tab_manager: &TabManager) -> SessionState {
+  let source_of = |db_id: &str| db_list.items.iter().position(|entry| entry.id == db_id);
+
+  let mut tab_remap: Vec<Option<usize>> = Vec::with_capacity(tab_manager.tabs.len());
+  let mut tabs: Vec<SessionTab> = Vec::with_capacity(tab_manager.tabs.len());
+
+  for tab in &tab_manager.tabs {
+    match source_of(&tab.db_id) {
+      Some(source) => {
+        tab_remap.push(Some(tabs.len()));
+        tabs.push(SessionTab {
+          kind: match tab.kind {
+            TabKind::Query => SessionTabKind::Query,
+            // 结构标签（`schema.*`）按表标签恢复：重新执行一次同样的表表达式即可。
+            TabKind::Table | TabKind::Schema => SessionTabKind::Table,
+          },
+          source,
+          target: tab.target.clone(),
+          schema: tab.schema.clone(),
+          display_name: tab.display_name.clone(),
+          sql: tab.sql.clone(),
+        });
+      }
+      None => tab_remap.push(None),
+    }
+  }
+
+  let active_tab = tab_manager
+    .active_id
+    .as_deref()
+    .and_then(|id| tab_manager.tabs.iter().position(|tab| tab.id == id))
+    .and_then(|index| tab_remap.get(index).copied().flatten());
+
+  SessionState {
+    sources: db_list
+      .items
+      .iter()
+      .map(|entry| entry.payload.clone())
+      .collect(),
+    active_source: db_list.active_id.as_deref().and_then(source_of),
+    tabs,
+    active_tab,
   }
 }
 
@@ -496,6 +577,37 @@ mod tests {
     list.activate("db-2");
     list.remove("db-2");
     assert_eq!(list.active_id.as_deref(), Some("db-1"));
+  }
+
+  /// 关闭中间的数据源后再打开新的，id 不能与仍然存在的条目重复。
+  #[test]
+  fn source_ids_stay_unique_after_removal() {
+    let mut list = DbList::new();
+    let a = list.new_id();
+    let b = list.new_id();
+    assert_ne!(a, b);
+
+    list.add(DatabaseEntry {
+      id: a.clone(),
+      payload: DialectPayload::folder("/a"),
+      display_name: "a".into(),
+      tree: None,
+      schema_map: Arc::new(SchemaMap::new()),
+      default_database: None,
+    });
+    list.add(DatabaseEntry {
+      id: b.clone(),
+      payload: DialectPayload::folder("/b"),
+      display_name: "b".into(),
+      tree: None,
+      schema_map: Arc::new(SchemaMap::new()),
+      default_database: None,
+    });
+
+    list.remove(&a);
+    let c = list.new_id();
+    assert_ne!(c, b, "关掉 a 后新 id 不能退回到 b 的编号");
+    assert!(list.items.iter().all(|entry| entry.id != c));
   }
 
   #[test]
@@ -568,5 +680,52 @@ mod tests {
 
   fn order(tabs: &TabManager) -> Vec<String> {
     tabs.tabs.iter().map(|tab| tab.id.clone()).collect()
+  }
+
+  /// 会话快照：标签要落到「数据源下标」而不是运行期 `db_id`，
+  /// 并且指向已关闭数据源的标签必须被丢掉（否则恢复时会指向错库）。
+  #[test]
+  fn session_snapshot_maps_tabs_to_source_indices() {
+    let mut list = DbList::new();
+    for (id, path) in [("db-1", "/a.duckdb"), ("db-2", "/b.duckdb")] {
+      list.add(DatabaseEntry {
+        id: id.into(),
+        payload: DialectPayload::duckdb(path),
+        display_name: id.into(),
+        tree: None,
+        schema_map: Arc::new(SchemaMap::new()),
+        default_database: None,
+      });
+    }
+    list.activate("db-2");
+
+    let mut tab_manager = TabManager::new();
+    tab_manager.open_table("db-2", "main.t", Some("main"), "t");
+    let query = tab_manager.open_query("db-1", "select 1");
+    // 常见中间态：数据源被移除但标签还在。
+    tab_manager.open_table("db-9", "main.x", None, "x");
+    tab_manager.active_id = Some(query);
+
+    let session = session_snapshot(&list, &tab_manager);
+
+    assert_eq!(session.sources.len(), 2);
+    assert_eq!(session.active_source, Some(1));
+    assert_eq!(session.tabs.len(), 2, "指向 db-9 的标签应被丢弃");
+    assert_eq!(session.tabs[0].source, 1);
+    assert_eq!(session.tabs[0].target, "main.t");
+    assert_eq!(session.tabs[0].schema.as_deref(), Some("main"));
+    assert_eq!(session.tabs[1].kind, SessionTabKind::Query);
+    assert_eq!(session.tabs[1].source, 0);
+    assert_eq!(session.tabs[1].sql, "select 1");
+    assert_eq!(session.active_tab, Some(1));
+  }
+
+  /// 没有打开任何数据源时快照为空——启动流程据此跳过恢复。
+  #[test]
+  fn empty_session_snapshot_is_empty() {
+    let session = session_snapshot(&DbList::new(), &TabManager::new());
+    assert!(session.is_empty());
+    assert_eq!(session.active_source, None);
+    assert_eq!(session.active_tab, None);
   }
 }

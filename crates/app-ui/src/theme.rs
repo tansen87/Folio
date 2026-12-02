@@ -45,7 +45,8 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   let mut c = *gpui_kit::component::ThemeColor::light();
 
   c.background = hsl(0., 0., 100.);
-  c.foreground = hsl(240., 10., 3.9);
+  // 石墨字偏暖（设计稿 v2：米白纸 + 石墨 + 铜色）
+  c.foreground = hsl(44., 12., 11.6);
 
   // 浮层表面（旧版 card / popover）
   c.popover = hsl(0., 0., 100.);
@@ -80,51 +81,51 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.info = hsl(217., 91., 60.);
   c.info_foreground = hsl(0., 0., 100.);
 
-  c.border = hsl(240., 5.9, 90.);
-  c.input = hsl(240., 5.9, 90.);
-  c.ring = hsl(240., 5.9, 10.);
-  c.caret = hsl(240., 5.9, 10.);
+  c.border = hsl(40., 24., 88.);
+  c.input = hsl(40., 24., 88.);
+  c.ring = hsl(34., 53., 39.);
+  c.caret = hsl(44., 12., 11.6);
 
-  c.selection = hsl(0., 0., 80.39);
-  c.skeleton = hsl(240., 4.8, 95.9);
+  c.selection = hsl(40., 30., 84.);
+  c.skeleton = hsl(40., 32., 92.5);
 
-  // 侧栏：旧版 --sidebar-background / -foreground / -border
-  c.sidebar = hsl(0., 0., 98.);
-  c.sidebar_foreground = hsl(240., 5.3, 26.1);
-  c.sidebar_accent = hsl(240., 4.8, 95.9);
-  c.sidebar_accent_foreground = hsl(240., 5.9, 10.);
-  c.sidebar_border = hsl(220., 13., 91.);
-  c.sidebar_primary = hsl(240., 5.9, 10.);
-  c.sidebar_primary_foreground = hsl(0., 0., 98.);
+  // 侧栏：暖纸色 + 一处铜色（设计稿 v2）
+  c.sidebar = hsl(43., 41., 96.7);
+  c.sidebar_foreground = hsl(44., 12., 11.6);
+  c.sidebar_accent = hsl(40., 32., 92.5);
+  c.sidebar_accent_foreground = hsl(44., 12., 11.6);
+  c.sidebar_border = hsl(40., 27., 87.1);
+  c.sidebar_primary = hsl(34., 53., 39.);
+  c.sidebar_primary_foreground = hsl(43., 41., 96.7);
 
   // 表格：旧版由 makeTableTheme 用 background/border 派生
   c.table = hsl(0., 0., 100.);
-  c.table_head = hsl(240., 4.8, 97.);
-  c.table_head_foreground = hsl(240., 5.3, 26.1);
-  c.table_even = hsl(240., 4.8, 99.);
-  c.table_hover = hsl(240., 4.8, 96.);
-  c.table_active = hsl(240., 4.8, 92.);
-  c.table_active_border = hsl(240., 5.9, 10.);
-  c.table_row_border = hsl(240., 5.9, 93.);
-  c.table_foot = hsl(240., 4.8, 97.);
+  c.table_head = hsl(43., 41., 98.);
+  c.table_head_foreground = hsl(41., 9., 40.);
+  c.table_even = hsl(0., 0., 100.);
+  c.table_hover = hsl(43., 40., 97.);
+  c.table_active = hsl(40., 32., 93.);
+  c.table_active_border = hsl(34., 53., 39.);
+  c.table_row_border = hsl(40., 28., 93.);
+  c.table_foot = hsl(43., 41., 98.);
 
-  c.tab = hsl(240., 4.8, 95.9);
-  c.tab_bar = hsl(0., 0., 100.);
+  c.tab = hsl(43., 41., 96.7);
+  c.tab_bar = hsl(43., 41., 96.7);
   c.tab_active = hsl(0., 0., 100.);
-  c.tab_active_foreground = hsl(240., 5.9, 10.);
-  c.tab_foreground = hsl(240., 3.8, 46.1);
+  c.tab_active_foreground = hsl(44., 12., 11.6);
+  c.tab_foreground = hsl(41., 9., 40.);
 
   c.list = hsl(0., 0., 100.);
-  c.list_hover = hsl(240., 4.8, 95.9);
-  c.list_active = hsl(240., 4.8, 93.);
-  c.list_active_border = hsl(240., 5.9, 10.);
-  c.list_even = hsl(240., 4.8, 99.);
-  c.list_head = hsl(240., 4.8, 97.);
+  c.list_hover = hsl(40., 32., 92.5);
+  c.list_active = hsl(0., 0., 100.);
+  c.list_active_border = hsl(34., 53., 39.);
+  c.list_even = hsl(0., 0., 100.);
+  c.list_head = hsl(43., 41., 96.7);
 
-  c.title_bar = hsl(240., 4.8, 97.);
-  c.title_bar_border = hsl(240., 5.9, 90.);
-  c.status_bar = hsl(240., 4.8, 97.);
-  c.status_bar_border = hsl(240., 5.9, 90.);
+  c.title_bar = hsl(43., 41., 96.7);
+  c.title_bar_border = hsl(40., 27., 87.1);
+  c.status_bar = hsl(0., 0., 100.);
+  c.status_bar_border = hsl(40., 27., 87.1);
 
   c.button = hsl(0., 0., 100.);
   c.button_foreground = hsl(240., 5.9, 10.);
@@ -189,13 +190,17 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c.selection = hsl(0., 0., 28.39);
   c.skeleton = hsl(240., 3.7, 18.);
 
-  c.sidebar = hsl(240., 5.9, 10.);
-  c.sidebar_foreground = hsl(240., 4.8, 95.9);
-  c.sidebar_accent = hsl(240., 3.7, 15.9);
-  c.sidebar_accent_foreground = hsl(240., 4.8, 95.9);
-  c.sidebar_border = hsl(240., 3.7, 15.9);
-  c.sidebar_primary = hsl(224., 76.3, 48.);
-  c.sidebar_primary_foreground = hsl(0., 0., 100.);
+  // 深色也保留暖侧栏与铜色刻度：与亮色同一套结构，只是纸变成深木色
+  c.sidebar = hsl(40., 8., 12.);
+  c.sidebar_foreground = hsl(40., 10., 90.);
+  c.sidebar_accent = hsl(40., 8., 18.);
+  c.sidebar_accent_foreground = hsl(40., 10., 96.);
+  c.sidebar_border = hsl(40., 8., 22.);
+  c.sidebar_primary = hsl(36., 60., 55.);
+  c.sidebar_primary_foreground = hsl(40., 8., 12.);
+
+  c.list_hover = hsl(40., 8., 18.);
+  c.list_active = hsl(40., 8., 16.);
 
   c.table = hsl(216., 5., 18.);
   c.table_head = hsl(240., 5.9, 14.);
@@ -302,6 +307,21 @@ fn colors_to_config(
   cfg.sidebar_border = Some(css(colors.sidebar_border));
   cfg.sidebar_accent = Some(css(colors.sidebar_accent));
   cfg.sidebar_accent_foreground = Some(css(colors.sidebar_accent_foreground));
+  cfg.sidebar_primary = Some(css(colors.sidebar_primary));
+  cfg.sidebar_primary_foreground = Some(css(colors.sidebar_primary_foreground));
+  // 列表 / 标签栏 / 状态栏：侧栏改暖之后这几处也要跟着走，否则深色下
+  // 会出现「暖侧栏 + 冷列表」的断层。
+  cfg.list_hover = Some(css(colors.list_hover));
+  cfg.list_active = Some(css(colors.list_active));
+  cfg.tab = Some(css(colors.tab));
+  cfg.tab_bar = Some(css(colors.tab_bar));
+  cfg.tab_active = Some(css(colors.tab_active));
+  cfg.tab_foreground = Some(css(colors.tab_foreground));
+  cfg.tab_active_foreground = Some(css(colors.tab_active_foreground));
+  cfg.status_bar = Some(css(colors.status_bar));
+  cfg.status_bar_border = Some(css(colors.status_bar_border));
+  cfg.table_row_border = Some(css(colors.table_row_border));
+  cfg.table_head_foreground = Some(css(colors.table_head_foreground));
   cfg.danger = Some(css(colors.danger));
   cfg.danger_foreground = Some(css(colors.danger_foreground));
   cfg.success = Some(css(colors.success));
@@ -365,10 +385,20 @@ mod tests {
   }
 
   #[test]
-  fn light_foreground_matches_legacy_css() {
-    // 旧版 --foreground: hsl(240 10% 3.9%)
+  fn light_foreground_is_warm_graphite() {
+    // v2：正文从旧版的 hsl(240 10% 3.9%) 换成偏暖的石墨色（#211F1A）
     let fg = light_colors().foreground;
-    assert!((fg.l * 100. - 3.9).abs() < 0.5);
+    assert!((fg.h * 360. - 44.).abs() < 1.);
+    assert!((fg.l * 100. - 11.6).abs() < 0.5);
+    assert!((fg.s * 100. - 12.).abs() < 1.);
+  }
+
+  #[test]
+  fn sidebar_is_warm_paper_with_brass_primary() {
+    let colors = light_colors();
+    assert!((colors.sidebar.l * 100. - 96.7).abs() < 0.5);
+    // 侧栏主色是铜色：色相 34°，不能是蓝紫
+    assert!((colors.sidebar_primary.h * 360. - 34.).abs() < 1.);
   }
 
   #[test]

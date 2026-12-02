@@ -3,7 +3,9 @@
 面向 AI 编码代理的项目说明书。人类读者请看 [README.md](./README.md)，设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md)。
 
-> 校准时间：2026-12-02 · 基线提交 `d206a88`（P2 收尾）· 工作区干净、`cargo check --workspace --all-targets` 通过。
+> 校准时间：2026-12-02 · 基线提交 `d206a88`（P2 收尾）+ 未提交的「会话恢复」改动 ·
+> `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`cargo test --workspace` 均已本地跑通
+> （`tests/tab_drag.rs` 有 2 条 `#[ignore]`，原因见 §9）。
 > 修改本文件时请同步更新这两行，否则下次阅读者会按过期信息动手。
 
 ## 1. 这是什么
@@ -37,7 +39,9 @@ README 仍停留在"P0 脚手架"的描述，属于已知过期文档——**以
 
 `app-ui` 内部：`state.rs` 是状态中心（`AppState` / `DbList` / `TabManager`），`table_data.rs` 管
 `RecordBatch` 与分页簿记，`tree_data.rs` 是树的数据模型（可无窗口单测），
-`components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件。
+`components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件；
+`app.rs` 里侧栏 = 数据源列表（`render_source_list`）+ 结构树，切换逻辑在
+`activate_source` / `close_source` / `show_tree_for`。
 
 ## 3. 硬约束（违反即返工）
 
@@ -153,6 +157,24 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **快捷键**：action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`，`init()` 里 `cx.bind_keys`。
   根元素上的无谓词绑定优先级高于 `Input` 内部的绑定——`Ctrl-Enter` 靠这一点抢在编辑器换行之前执行，
   `tests/ctrl_enter.rs` 钉住了该顺序，别把它挪进编辑器内部。
+- **会话只存配置，不存结果**：`AppSettings.session`（`SessionState`）记数据源与标签，
+  标签用「数据源下标」而不是 `db_id`（后者是运行期编号，重启会重排）。写盘点是打开数据源、
+  开关/重排/切换标签、以及 `on_app_quit` / `on_window_closed` 的兜底；启动时
+  `AppRoot::restore_session` 先 `normalized()` 再 `retain_existing()`，缺文件的条目静默剔除。
+  恢复出来的非激活标签不立即查询，交给 `pending_refresh` 在首次选中时补查。
+- **侧栏是一棵多源合并树（v2）**：数据源列表已并入树，每个文件的根节点就是切换入口。
+  `DbTreeView` 持有 `Vec<SourceTree>`，节点在 `TreeState` 里的 id 是 `db_id + \u{1f} + TreeNode.path`
+  （不同库可能有同名表，直接用 path 会撞）；渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查。
+  点根 = `activate_source`（切当前源 + 展开），双击表 = `open_node(db_id, node)`（先激活源再开标签），
+  点标签 = `select_tab` 里把 `db_list.active` 跟着改。**新增的切换入口必须维持这三条的一致性**。
+- **搜索与过滤是纯数据层**：`SourceTree::filtered` / `count_matches`（根名命中保留整棵，否则留命中分支），
+  `DbTreeView::rebuild` 只负责摊平成 `TreeItem`。列表头的「N 个数据源 / N 个匹配」来自这两个数。
+- **单文件数据源没有子节点**：`SourceTree.openable_root` 存文件自身（`File(ext)`），双击根打开；
+  不要为了「有子节点」再造一个同名节点。
+- **dash 层级在数据层拍平**：DuckDB 的 connector 返回 `root → database → schema`，数据源根已经代表
+  那个 database，`SourceTree::new` 会跳过这一层，否则侧栏出现「G10.duckdb > G10」的重复。
+- **数据源 id 必须是自增计数器**（`DbList::new_id`）：支持关闭数据源后，`items.len() + 1`
+  会产生重复 id，标签与表缓存都会指错库。
 
 ## 6. 常见改动配方
 
@@ -166,6 +188,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 改配色 | `app-ui/src/theme.rs`，只改 `light_colors()` / `dark_colors()` | 色值必须逐条抄旧版 `globals.css`，不做"凭感觉重设计" |
 | 改表结构索引/补全 | `app-service/src/sql_completion.rs`（纯函数，先写测试） | `SchemaMap` 用 `BTreeMap` 是为补全顺序稳定，别换成 `HashMap` |
 | 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4，校验先于执行 |
+| 改「上次会话」 | `settings.rs::SessionState`（DTO + 归一化）· `state.rs::session_snapshot`（快照）· `app.rs::restore_session`（恢复） | 三处字段要一起加；下标语义见 §5 |
+| 改侧栏树 / 多数据源 | `views/database_tree.rs`（面板、行、搜索、右键）· `tree_data.rs::SourceTree`（过滤与计数）· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀，别退回裸 path |
 
 ## 7. 陷阱清单（都真实踩过）
 
@@ -186,6 +210,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 8. **`QueryResult::total` 不等于 `batch.num_rows()`**：分页时是满足条件的总行数，UI 分页依赖它。
 9. **无头窗口测试只能覆盖"派发顺序"这类东西**：真实帧交互（拖拽重排、hover 弹层）仍需手工冒烟，
    按文档 §11.1 逐条确认。
+10. **`persist_session` 是按「当前界面快照」回写的**：在 `db_list` 还空着的时候调用它，
+    会把刚修剪好的会话抹成空。启动恢复阶段修剪缺失文件后要直接 `settings_service.save(...)`，
+    不要走 `persist_session`。
 
 ## 8. 文档地图（按需读，不要通读 1300 行）
 
@@ -204,12 +231,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 ## 9. 当前进度与已知缺口
 
 **已完成**：P0 四项验证、P1（数据源树、表格、分页、排序、列宽、主题）、P2（SQL 编辑与执行、
-补全与悬停、格式化、导出 CSV/Parquet/XLSX、CSV 分块导入、多标签与拖拽重排）。
+补全与悬停、格式化、导出 CSV/Parquet/XLSX、CSV 分块导入、多标签与拖拽重排）、
+会话恢复（重开上次的数据源与标签，SQL 文本一并带回；结果不恢复）、
+侧栏 v2（数据源并入树根：多库结构同屏、搜索跨源、点根切换、X 关库连带标签、`+` 打开文件；
+暖纸色 + 铜色刻度的主题令牌）。
 
 **未实现（文档已规划，代码里没有，别以为是自己漏看）**：
 
 - `schema_view`（独立 Schema 视图，P3）
-- 关闭数据源 / 断开连接的入口（`DbService::evict` 与 `AppState.cache` 的清理只能手工调用）
 - AI 助手面板（旧 Tauri 版有，GPUI 版未移植；`AppSettings.ai` 字段已保留）
 - 通知历史列表（当前只弹 toast，历史是 P3）
 - 值查看器 `value_viewer`
@@ -220,6 +249,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 **已知脏点**：`README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`；
 `app-ui` 对 `connector` 有一处类型级依赖（见 3.1）；`connector` 曾有 11 处历史 clippy 告警，
 已在 P2 收尾时清零——新增告警不要靠 `allow` 压掉，修掉或用 `#[expect]` 并写明原因。
+`tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`：`gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
+并用自己的 `Integer(i)` 当元素 id，`debug_selector` 不再注册，`drag_to("a-tab", …)` 定位不到。
+拖拽语义本身有 `state.rs::move_tab` 的单测兜底，丢掉的是「真实指针派发」这一层验证。
 
 ## 10. 提交与自检
 

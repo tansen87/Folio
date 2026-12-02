@@ -24,7 +24,7 @@ pub use db_service::{
 pub use dialect::DialectPayload;
 pub use error::{Result, ServiceError};
 pub use export::{ExportFormat, SEPARATORS, normalize_separator};
-pub use settings::{AppSettings, SettingsService};
+pub use settings::{AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService};
 pub use sql_completion::{
   Columns, CompletionContext, CompletionItem, CompletionKind, SchemaIndex, SqlCompletion,
   SuggestRequest, schema_index,

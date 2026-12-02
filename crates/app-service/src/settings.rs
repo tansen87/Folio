@@ -7,10 +7,12 @@
 //! - 文件损坏 → 记日志后回退默认值，不阻塞启动（用户还能从界面里改回来）；
 //! - 字段缺省 → `serde(default)` 逐字段兜底，旧版本文件可直接反序列化。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dialect::DialectPayload;
 use crate::error::{Result, ServiceError};
 
 /// 主题偏好。`System` 需要 UI 层订阅平台外观变化。
@@ -70,6 +72,156 @@ impl Default for AiSettings {
   }
 }
 
+/// 标签页种类。与 UI 的 `TabKind` 一一对应，但**不含** `Schema`：结构标签
+/// 在重启后没有稳定的打开目标（schema 可能被删），恢复成普通表标签即可，
+/// 因此这里只区分「表」与「查询」。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionTabKind {
+  #[default]
+  Table,
+  Query,
+}
+
+/// 一个被记住的标签（不含查询结果）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionTab {
+  pub kind: SessionTabKind,
+  /// `SessionState::sources` 的下标。
+  ///
+  /// 刻意不存 `db_id`：它是运行期按打开顺序生成的（`db-1` / `db-2`），
+  /// 重启后会重排，只有下标能跟着恢复后的顺序对上。
+  pub source: usize,
+  /// 表名 / schema 前缀（`main.*`）/ 空（查询标签）。
+  pub target: String,
+  pub schema: Option<String>,
+  pub display_name: String,
+  /// 查询标签的 SQL 文本。表标签为空。
+  pub sql: String,
+}
+
+/// 上次会话：启动时恢复「打开过哪些数据源、开了哪些标签」。
+///
+/// 只保存**配置**，不保存查询结果与滚动位置——结果是一次性的，重启后重查
+/// 更便宜，也避免把几十万行数据写进配置文件。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionState {
+  /// 按打开顺序记录的数据源。
+  pub sources: Vec<DialectPayload>,
+  /// 启动后激活哪个数据源（`sources` 下标）。
+  pub active_source: Option<usize>,
+  pub tabs: Vec<SessionTab>,
+  /// 启动后激活哪个标签（`tabs` 下标）。
+  pub active_tab: Option<usize>,
+}
+
+impl SessionState {
+  pub fn is_empty(&self) -> bool {
+    self.sources.is_empty()
+  }
+
+  /// 清理脏数据：丢掉没有路径 / 重复的数据源，修正越界的下标，
+  /// 并丢弃指向已失效数据源的标签。
+  ///
+  /// 配置文件可能被手改、被旧版本写入、或指向已删除的文件，这些情况都
+  /// 不能让启动流程 panic 或打开一个空壳数据源。
+  pub fn normalized(mut self) -> Self {
+    let mut index_of: HashMap<String, usize> = HashMap::new();
+    let mut remap: Vec<Option<usize>> = Vec::with_capacity(self.sources.len());
+    let mut sources: Vec<DialectPayload> = Vec::with_capacity(self.sources.len());
+
+    for payload in std::mem::take(&mut self.sources) {
+      if payload
+        .path
+        .as_deref()
+        .map(str::trim)
+        .is_none_or(str::is_empty)
+      {
+        // 无路径 = `:memory:`。记住它没有意义：重启后是另一个空库。
+        remap.push(None);
+        continue;
+      }
+      let key = payload.key();
+      if let Some(&existing) = index_of.get(&key) {
+        remap.push(Some(existing));
+        continue;
+      }
+      index_of.insert(key, sources.len());
+      remap.push(Some(sources.len()));
+      sources.push(payload);
+    }
+
+    self.reindex(sources, remap);
+    self
+  }
+
+  /// 丢掉磁盘上已经不存在的条目，返回被丢弃的路径。
+  ///
+  /// 文件被删 / 被移到别处 / 网络驱动器未挂载都属于这种情况。静默跳过比
+  /// 启动后逐个弹「打开失败」要好，调用方可以用返回值在状态栏说明一句。
+  pub fn retain_existing(&mut self) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut remap: Vec<Option<usize>> = Vec::with_capacity(self.sources.len());
+    let mut sources: Vec<DialectPayload> = Vec::with_capacity(self.sources.len());
+
+    for payload in std::mem::take(&mut self.sources) {
+      let exists = payload
+        .path
+        .as_deref()
+        .map(|path| Path::new(path).exists())
+        .unwrap_or(false);
+      if exists {
+        remap.push(Some(sources.len()));
+        sources.push(payload);
+      } else {
+        remap.push(None);
+        if let Some(path) = payload.path {
+          missing.push(path);
+        }
+      }
+    }
+
+    if !missing.is_empty() {
+      self.reindex(sources, remap);
+    } else {
+      // 没有丢弃项时把刚 take 走的原样放回，避免无谓的重建。
+      self.sources = sources;
+    }
+    missing
+  }
+
+  /// 按 `remap`（旧下标 → 新下标）重建数据源与标签。
+  fn reindex(&mut self, sources: Vec<DialectPayload>, remap: Vec<Option<usize>>) {
+    let active_source = self
+      .active_source
+      .and_then(|index| remap.get(index).copied().flatten());
+
+    let mut tab_remap: Vec<Option<usize>> = Vec::with_capacity(self.tabs.len());
+    let mut tabs: Vec<SessionTab> = Vec::with_capacity(self.tabs.len());
+    for mut tab in std::mem::take(&mut self.tabs) {
+      match remap.get(tab.source).copied().flatten() {
+        Some(source) => {
+          tab.source = source;
+          tab_remap.push(Some(tabs.len()));
+          tabs.push(tab);
+        }
+        None => tab_remap.push(None),
+      }
+    }
+
+    let active_tab = self
+      .active_tab
+      .and_then(|index| tab_remap.get(index).copied().flatten());
+
+    self.sources = sources;
+    self.active_source = active_source;
+    self.tabs = tabs;
+    self.active_tab = active_tab;
+  }
+}
+
 /// 应用设置。字段与迁移前 `stores/setting.ts` 的 `defaultSettings` 一一对应。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,6 +242,8 @@ pub struct AppSettings {
   pub beautify: bool,
   /// 每页行数上限，与 Tauri 版 `perPage` 默认值一致。
   pub per_page: usize,
+  /// 上次会话。字段缺省（旧配置文件）时是空会话，等价于「不恢复」。
+  pub session: SessionState,
 }
 
 impl Default for AppSettings {
@@ -108,6 +262,7 @@ impl Default for AppSettings {
       theme: ThemePreference::default(),
       beautify: true,
       per_page: 500,
+      session: SessionState::default(),
     }
   }
 }
@@ -245,6 +400,134 @@ mod tests {
     assert_eq!(settings.precision, 6);
     assert_eq!(settings.per_page, AppSettings::default().per_page);
     assert_eq!(settings.ai.model, AppSettings::default().ai.model);
+    // 旧配置文件没有 `session` 字段：等价于「不恢复上次会话」，而不是解析失败。
+    assert!(settings.session.is_empty());
+  }
+
+  #[test]
+  fn session_survives_round_trip() {
+    let svc = SettingsService::at(temp_path("session.json"));
+    let settings = AppSettings {
+      session: SessionState {
+        sources: vec![
+          DialectPayload::duckdb("/data/a.duckdb"),
+          DialectPayload::folder("/data/csv"),
+        ],
+        active_source: Some(1),
+        tabs: vec![SessionTab {
+          kind: SessionTabKind::Table,
+          source: 0,
+          target: "main.t".into(),
+          schema: Some("main".into()),
+          display_name: "t".into(),
+          sql: String::new(),
+        }],
+        active_tab: Some(0),
+      },
+      ..AppSettings::default()
+    };
+    svc.save(&settings).unwrap();
+    assert_eq!(svc.load(), settings);
+  }
+
+  #[test]
+  fn session_normalization_drops_memory_and_duplicates() {
+    let memory = DialectPayload {
+      dialect: "duckdb".into(),
+      path: None,
+      cwd: None,
+    };
+    let a = DialectPayload::duckdb("/a.duckdb");
+    let b = DialectPayload::folder("/dir");
+
+    let session = SessionState {
+      sources: vec![memory, a.clone(), a.clone(), b.clone()],
+      active_source: Some(3),
+      tabs: vec![
+        // 指向被丢弃的 `:memory:`，整条丢。
+        SessionTab {
+          source: 0,
+          target: "ghost".into(),
+          ..SessionTab::default()
+        },
+        // 指向重复项，重映射到第一次出现的下标。
+        SessionTab {
+          source: 2,
+          target: "main.t".into(),
+          ..SessionTab::default()
+        },
+      ],
+      active_tab: Some(1),
+    }
+    .normalized();
+
+    assert_eq!(session.sources, vec![a, b]);
+    assert_eq!(session.active_source, Some(1));
+    assert_eq!(session.tabs.len(), 1);
+    assert_eq!(session.tabs[0].source, 0);
+    assert_eq!(session.tabs[0].target, "main.t");
+    assert_eq!(session.active_tab, Some(0));
+  }
+
+  #[test]
+  fn session_drops_missing_paths_and_remaps_tabs() {
+    let existing = temp_path("session-exists.duckdb");
+    std::fs::write(&existing, b"").unwrap();
+    let gone = temp_path("session-gone.duckdb");
+    let existing = existing.to_string_lossy().to_string();
+    let gone = gone.to_string_lossy().to_string();
+
+    let mut session = SessionState {
+      sources: vec![
+        DialectPayload::duckdb(existing.clone()),
+        DialectPayload::duckdb(gone.clone()),
+      ],
+      active_source: Some(1),
+      tabs: vec![
+        SessionTab {
+          source: 1,
+          target: "gone_table".into(),
+          ..SessionTab::default()
+        },
+        SessionTab {
+          kind: SessionTabKind::Query,
+          source: 0,
+          target: String::new(),
+          sql: "select 1".into(),
+          ..SessionTab::default()
+        },
+      ],
+      active_tab: Some(0),
+    };
+
+    let dropped = session.retain_existing();
+    assert_eq!(dropped, vec![gone]);
+    assert_eq!(session.sources.len(), 1);
+    assert_eq!(session.sources[0].path.as_deref(), Some(existing.as_str()));
+    assert_eq!(session.active_source, None);
+    assert_eq!(session.tabs.len(), 1);
+    assert_eq!(session.tabs[0].source, 0);
+    assert_eq!(session.tabs[0].sql, "select 1");
+    assert_eq!(session.active_tab, None);
+  }
+
+  #[test]
+  fn session_with_all_paths_present_keeps_indices() {
+    let existing = temp_path("session-kept.duckdb");
+    std::fs::write(&existing, b"").unwrap();
+
+    let mut session = SessionState {
+      sources: vec![DialectPayload::duckdb(
+        existing.to_string_lossy().to_string(),
+      )],
+      active_source: Some(0),
+      tabs: vec![SessionTab::default()],
+      active_tab: Some(0),
+    };
+    assert!(session.retain_existing().is_empty());
+    assert_eq!(session.active_source, Some(0));
+    assert_eq!(session.active_tab, Some(0));
+    assert_eq!(session.tabs[0].source, 0);
   }
 
   #[test]

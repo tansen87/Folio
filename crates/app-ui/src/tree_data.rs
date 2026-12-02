@@ -17,6 +17,8 @@ use connector::types::TreeNode;
 /// 这里把最常见的几类建模成枚举，其余保留原始字符串。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeKind {
+  /// 侧栏树的根：一个「数据源」。它不对应库里的对象，只承载显示名与图标。
+  Source,
   Root,
   Database,
   Schema,
@@ -51,19 +53,19 @@ impl NodeKind {
   }
 
   /// `gpui-component` 的 `IconName` 只重导出默认组件图标子集（106 个），
-  /// 树需要的 `database` / `table` / `asterisk` 不在其中；完整 Lucide 集在
+  /// 树需要的 `database` / `table` 不在其中；完整 Lucide 集在
   /// `gpui_kit_assets::IconName`，用它才能拿到全部 1,600+ 图标。
   pub fn icon(&self) -> gpui_kit::assets::IconName {
     use gpui_kit::assets::IconName;
     match self {
-      NodeKind::Root => IconName::Database,
-      NodeKind::Database => IconName::Database,
-      NodeKind::Schema => IconName::FolderTree,
-      NodeKind::Table => IconName::Table,
+      NodeKind::Source | NodeKind::Root | NodeKind::Database => IconName::Database,
+      NodeKind::Schema => IconName::Braces,
+      NodeKind::Table => IconName::Table2,
       NodeKind::View => IconName::Eye,
+      // 列不再给图标：v2 里列只保留名字与类型，星号是纯噪音。
       NodeKind::Column => IconName::Asterisk,
       NodeKind::Folder => IconName::Folder,
-      NodeKind::File(_) => IconName::File,
+      NodeKind::File(_) => IconName::FileSpreadsheet,
     }
   }
 }
@@ -127,6 +129,150 @@ impl DbTree {
   pub fn is_empty(&self) -> bool {
     self.roots.is_empty()
   }
+}
+
+/// 侧栏里的一棵「数据源树」：根是一个已打开的文件 / 库，下面是它的结构。
+///
+/// v2 把数据源列表并进了树，于是侧栏不再有「当前库」这个概念——
+/// 每个数据源都常驻在树里，根节点自己就是切换入口。
+#[derive(Debug, Clone)]
+pub struct SourceTree {
+  pub db_id: String,
+  pub display_name: String,
+  /// `duckdb` / `folder` / `file`：决定根图标与 meta 文案。
+  pub dialect: String,
+  pub roots: Vec<DbNode>,
+  /// 单文件数据源没有子节点：根自己就是那张表，双击根即可打开。
+  pub openable_root: Option<DbNode>,
+}
+
+impl SourceTree {
+  pub fn new(
+    db_id: impl Into<String>,
+    display_name: impl Into<String>,
+    dialect: impl Into<String>,
+    root: &TreeNode,
+  ) -> Self {
+    let dialect = dialect.into();
+    let mut children = root.children.as_deref().unwrap_or_default();
+
+    // DuckDB 的返回是 root → database → schema。数据源根已经承担了 database
+    // 的显示职责，再保留那一层会得到「G10.duckdb > G10」的重复。
+    if children.len() == 1
+      && matches!(
+        NodeKind::from_type(&children[0].node_type),
+        NodeKind::Database
+      )
+    {
+      children = children[0].children.as_deref().unwrap_or_default();
+    }
+
+    let (roots, openable_root) = if children.is_empty() && dialect == "file" {
+      // 单文件数据源：connector 只返回文件自身（没有 children）。根就是那张表，
+      // 双击根打开它，不再塞一个同名的子节点。
+      (Vec::new(), Some(convert(root)))
+    } else {
+      (children.iter().map(convert).collect(), None)
+    };
+
+    Self {
+      db_id: db_id.into(),
+      display_name: display_name.into(),
+      dialect,
+      roots,
+      openable_root,
+    }
+  }
+
+  pub fn table_count(&self) -> usize {
+    let single_file = usize::from(self.openable_root.is_some());
+    single_file
+      + count_where(&self.roots, |kind| {
+        matches!(kind, NodeKind::Table | NodeKind::View | NodeKind::File(_))
+      })
+  }
+
+  pub fn file_count(&self) -> usize {
+    count_where(&self.roots, |kind| matches!(kind, NodeKind::File(_)))
+  }
+
+  pub fn column_count(&self) -> usize {
+    count_where(&self.roots, |kind| matches!(kind, NodeKind::Column))
+  }
+
+  /// 根行右侧的说明：库给表数，文件夹给文件数，单文件给列数。
+  ///
+  /// 单文件的列数只有 connector 返回了列节点才有意义（当前的 `FileConnection`
+  /// 只返回文件本身），拿不到就不显示，而不是写「0 列」。
+  pub fn meta(&self) -> Option<String> {
+    match self.dialect.as_str() {
+      "file" => {
+        let columns = self.column_count();
+        (columns > 0).then(|| format!("{columns} 列"))
+      }
+      "folder" => Some(format!("{} 文件", self.file_count())),
+      _ => Some(format!("{} 表", self.table_count())),
+    }
+  }
+
+  /// 按关键字过滤。根名命中时整棵保留（方便直接展开看），否则只留命中分支。
+  pub fn filtered(&self, query: &str) -> Option<Self> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+      return Some(self.clone());
+    }
+    if self.display_name.to_lowercase().contains(&query) {
+      return Some(self.clone());
+    }
+
+    let roots = filter_roots(&self.roots, &query);
+    if roots.is_empty() {
+      None
+    } else {
+      Some(Self {
+        roots,
+        ..self.clone()
+      })
+    }
+  }
+
+  /// 命中的节点数（根名命中算 1）。
+  pub fn count_matches(&self, query: &str) -> usize {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+      return 0;
+    }
+    let own = usize::from(self.display_name.to_lowercase().contains(&query));
+    own + count_matches(&self.roots, &query)
+  }
+}
+
+fn count_where(nodes: &[DbNode], pred: impl Fn(&NodeKind) -> bool + Copy) -> usize {
+  nodes
+    .iter()
+    .map(|node| usize::from(pred(&node.kind)) + count_where(&node.children, pred))
+    .sum()
+}
+
+fn count_matches(nodes: &[DbNode], query: &str) -> usize {
+  nodes
+    .iter()
+    .map(|node| {
+      usize::from(node.name.to_lowercase().contains(query)) + count_matches(&node.children, query)
+    })
+    .sum()
+}
+
+/// 过滤一组根节点，保留命中节点及其祖先。
+pub fn filter_roots(roots: &[DbNode], query: &str) -> Vec<DbNode> {
+  let query = query.trim().to_lowercase();
+  if query.is_empty() {
+    return roots.to_vec();
+  }
+  roots
+    .iter()
+    .filter_map(|node| filter_node(node, &query))
+    .collect()
 }
 
 fn convert(node: &TreeNode) -> DbNode {
@@ -257,6 +403,102 @@ mod tests {
   #[test]
   fn filter_without_match_is_empty() {
     assert!(tree().filter("nope").is_empty());
+  }
+
+  // ------------------------------------------------------- v2 多数据源
+
+  fn db_root() -> TreeNode {
+    TreeNode {
+      name: "a.duckdb".into(),
+      path: "/tmp/a.duckdb".into(),
+      node_type: "root".into(),
+      schema: None,
+      size: None,
+      comment: None,
+      children: Some(vec![TreeNode {
+        name: "main".into(),
+        path: "a.main".into(),
+        node_type: "schema".into(),
+        schema: Some("main".into()),
+        size: None,
+        comment: None,
+        children: Some(vec![TreeNode {
+          name: "users".into(),
+          path: "a.main.users".into(),
+          node_type: "table".into(),
+          schema: Some("main".into()),
+          size: None,
+          comment: None,
+          children: Some(vec![TreeNode {
+            name: "email".into(),
+            path: "a.main.users.email".into(),
+            node_type: "column".into(),
+            schema: Some("main".into()),
+            size: None,
+            comment: Some("VARCHAR".into()),
+            children: None,
+          }]),
+        }]),
+      }]),
+    }
+  }
+
+  fn file_root() -> TreeNode {
+    TreeNode {
+      name: "a.csv".into(),
+      path: "/tmp/a.csv".into(),
+      node_type: "csv".into(),
+      schema: None,
+      size: None,
+      comment: None,
+      children: None,
+    }
+  }
+
+  /// 单文件数据源：connector 只给文件自身，根就是那张表（双击根打开），
+  /// 不再塞一个同名的子节点；`table_count` 也要把它算进去。
+  #[test]
+  fn file_source_uses_the_file_as_its_only_node() {
+    let source = SourceTree::new("db-1", "a.csv", "file", &file_root());
+    assert!(source.roots.is_empty(), "不再复制一份同名子节点");
+    let root = source.openable_root.as_ref().expect("根自身应可打开");
+    assert!(matches!(root.kind, NodeKind::File(_)));
+    assert!(root.kind.is_openable());
+    assert_eq!(source.table_count(), 1);
+  }
+
+  #[test]
+  fn source_meta_depends_on_dialect() {
+    let db = SourceTree::new("db-1", "a.duckdb", "duckdb", &db_root());
+    assert_eq!(db.meta().as_deref(), Some("1 表"));
+
+    let file = SourceTree::new("db-2", "a.csv", "file", &file_root());
+    assert_eq!(file.meta(), None, "没有列信息时不写 0 列");
+  }
+
+  /// 命中子节点时保留它的数据源根；根名命中时整棵保留。
+  #[test]
+  fn filtered_keeps_source_root_and_whole_tree_on_name_match() {
+    let source = SourceTree::new("db-1", "a.duckdb", "duckdb", &db_root());
+
+    let by_child = source.filtered("users").expect("命中表应保留根");
+    assert_eq!(by_child.display_name, "a.duckdb");
+    assert_eq!(by_child.roots.len(), 1);
+    assert_eq!(by_child.roots[0].children.len(), 1);
+
+    let by_name = source.filtered("a.duck").expect("命中根名");
+    assert_eq!(by_name.roots.len(), source.roots.len());
+
+    assert!(source.filtered("nope").is_none());
+  }
+
+  #[test]
+  fn counts_report_matches_and_tables() {
+    let source = SourceTree::new("db-1", "a.duckdb", "duckdb", &db_root());
+    assert_eq!(source.table_count(), 1);
+    assert_eq!(source.count_matches("users"), 1);
+    assert_eq!(source.count_matches("a.duck"), 1, "根名命中算一条");
+    assert_eq!(source.count_matches(""), 0);
   }
 
   #[test]
