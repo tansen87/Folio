@@ -46,8 +46,9 @@ use gpui_kit::{
   Styled as _, Subscription, Task, Window, div, px,
 };
 use lsp_types::{
-  CompletionContext as LspContext, CompletionItem, CompletionItemKind, CompletionResponse, Hover,
-  HoverContents, MarkupContent, MarkupKind, Position, Range as LspRange,
+  CompletionContext as LspContext, CompletionItem, CompletionItemKind, CompletionResponse,
+  CompletionTextEdit, Hover, HoverContents, MarkupContent, MarkupKind, Position, Range as LspRange,
+  TextEdit,
 };
 
 /// Source of completion data, read on every request so DB/table switches apply immediately.
@@ -165,6 +166,12 @@ impl SqlEditor {
   pub fn meta(&self, cx: &App) -> SqlCompletion {
     (self.meta)(cx)
   }
+
+  /// Whether the completion menu is open. Tab uses this to decide between
+  /// accepting a suggestion and inserting indentation.
+  pub fn is_completion_open(&self, cx: &App) -> bool {
+    self.state.read(cx).completion_menu_state().open
+  }
 }
 
 impl Render for SqlEditor {
@@ -226,7 +233,10 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
       prefix: &prefix,
     });
 
-    let items: Vec<CompletionItem> = items.into_iter().map(to_lsp_item).collect();
+    let items: Vec<CompletionItem> = items
+      .into_iter()
+      .map(|item| to_lsp_item(item, text, offset, prefix.len()))
+      .collect();
 
     gpui_kit::Task::ready(Ok(CompletionResponse::Array(items)))
   }
@@ -314,12 +324,26 @@ fn position_of(text: &Rope, offset: usize) -> Position {
   text.offset_to_position(offset)
 }
 
-fn to_lsp_item(item: SqlItem) -> CompletionItem {
+/// Build an LSP item with an explicit replacement range.
+///
+/// Kit's `insert_completion` ignores `insert_text` when deciding what to replace
+/// and inserts at the caret, which would leave `selSELECT` after accepting
+/// `SELECT`. A `text_edit` carries the exact word range to overwrite.
+fn to_lsp_item(item: SqlItem, text: &Rope, offset: usize, prefix_len: usize) -> CompletionItem {
+  let start = offset.saturating_sub(prefix_len);
+  let edit = TextEdit {
+    range: LspRange {
+      start: position_of(text, start),
+      end: position_of(text, offset),
+    },
+    new_text: item.insert_text.clone(),
+  };
   CompletionItem {
     label: item.label,
     kind: Some(lsp_kind(item.kind)),
     detail: item.detail,
     insert_text: Some(item.insert_text),
+    text_edit: Some(CompletionTextEdit::Edit(edit)),
     ..Default::default()
   }
 }
@@ -418,12 +442,18 @@ mod tests {
   fn insert_text_is_preserved_for_replacement() {
     // The replacement range comes from Kit's `trigger_start_offset` (the query
     // the provider returned); here we only ensure insert_text is not rewritten.
-    let item = to_lsp_item(SqlItem {
-      label: "email".into(),
-      kind: CompletionKind::Column,
-      insert_text: "email".into(),
-      detail: Some("VARCHAR".into()),
-    });
+    let text = Rope::from("em");
+    let item = to_lsp_item(
+      SqlItem {
+        label: "email".into(),
+        kind: CompletionKind::Column,
+        insert_text: "email".into(),
+        detail: Some("VARCHAR".into()),
+      },
+      &text,
+      2,
+      2,
+    );
     assert_eq!(item.label, "email");
     assert_eq!(item.insert_text.as_deref(), Some("email"));
     assert_eq!(item.detail.as_deref(), Some("VARCHAR"));

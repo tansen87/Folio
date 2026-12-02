@@ -116,6 +116,11 @@ impl QueryView {
     &self.tab_id
   }
 
+  /// Editor handle, exposed for keyboard tests.
+  pub fn editor(&self) -> &Entity<SqlEditor> {
+    &self.editor
+  }
+
   /// Run the SQL.
   ///
   /// `new_tab = true` is the "run in new tab" button: always append a subtab, whether or not
@@ -324,6 +329,24 @@ impl Render for QueryView {
       .on_action(cx.listener(|this, _: &crate::FormatSql, window, cx| {
         this.format_sql(window, cx);
       }))
+      // Tab accepts the selected completion. Kit's menu only listens for Enter,
+      // while Tab is bound to IndentInline; the global binding above is deeper,
+      // so this handler runs first and either forwards an Enter or propagates.
+      .on_action(
+        cx.listener(|this, _: &crate::AcceptCompletion, window, cx| {
+          if this.editor.read(cx).is_completion_open(cx) {
+            window.dispatch_action(
+              Box::new(gpui_kit::component::input::Enter {
+                secondary: false,
+                shift: false,
+              }),
+              cx,
+            );
+          } else {
+            cx.propagate();
+          }
+        }),
+      )
       .child(self.render_toolbar(cx))
       .child(
         // SQL editor above, result area below, with a draggable divider between.

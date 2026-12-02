@@ -162,6 +162,23 @@ impl SqlCompletion {
       CompletionContext::Function => function_items(),
     };
 
+    // `last_clause` reports the clause *before* the word being typed, so `select fro|`
+    // is still "select" (a column context) and `from users wh|` is still "from".
+    // Without this, only the very first keyword can ever be suggested. Add keywords
+    // only when the prefix really looks like a clause keyword — an arbitrary
+    // identifier prefix must keep returning just columns / tables.
+    if !prefix.is_empty()
+      && !matches!(
+        &scan.kind,
+        CompletionContext::Keyword | CompletionContext::Function
+      )
+      && CLAUSE_KEYWORDS
+        .iter()
+        .any(|keyword| keyword.starts_with(&prefix))
+    {
+      items.extend(keyword_items());
+    }
+
     if !prefix.is_empty() {
       items.retain(|item| {
         item.label.to_lowercase().starts_with(&prefix)
@@ -626,6 +643,14 @@ fn strip_quotes(text: &str) -> &str {
   text.trim_matches(|c| c == '`' || c == '"')
 }
 
+/// Clause keywords that may follow another clause, e.g. `select ... from`,
+/// `from ... where`, `group by ... order by`. Used to keep keyword suggestions
+/// available after the first clause while not polluting plain identifier completion.
+const CLAUSE_KEYWORDS: &[&str] = &[
+  "select", "from", "where", "group", "order", "having", "join", "union", "limit", "offset",
+  "qualify", "on", "by", "set", "into", "update", "table", "as",
+];
+
 fn keyword_items() -> Vec<CompletionItem> {
   data::KEYWORDS
     .iter()
@@ -862,6 +887,32 @@ mod tests {
     let scan = scan_context(&sql, offset);
     let names: Vec<&str> = scan.relations.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, vec!["a", "b", "c"]);
+  }
+
+  #[test]
+  fn keywords_are_suggested_after_the_first_clause() {
+    // `last_clause` still reports `select` / `from` while the next keyword is
+    // being typed, but the user must still get FROM / WHERE / ORDER BY.
+    for (sql, prefix, expected) in [
+      ("select fro", "fro", "FROM"),
+      ("select * from users wh", "wh", "WHERE"),
+      ("select id from users ord", "ord", "ORDER"),
+      ("select * from users group by na", "na", "name"),
+    ] {
+      let items = meta().suggest(SuggestRequest {
+        sql,
+        offset: sql.len(),
+        prefix,
+      });
+      assert!(
+        items.iter().any(|item| item.label == expected),
+        "{sql:?} with prefix {prefix:?} should suggest {expected}, got {:?}",
+        items
+          .iter()
+          .map(|item| item.label.as_str())
+          .collect::<Vec<_>>()
+      );
+    }
   }
 
   #[test]

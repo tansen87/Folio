@@ -50,6 +50,12 @@ gpui_kit::actions!(
     RunQuery,
     /// Format the SQL of the query tab.
     FormatSql,
+    /// Accept the selected completion in the SQL editor (Tab).
+    ///
+    /// Bound globally so it outranks Kit's `IndentInline`; the handler forwards
+    /// it to the editor only while its completion menu is open, and propagates
+    /// otherwise so Tab keeps inserting spaces.
+    AcceptCompletion,
   ]
 );
 
@@ -74,6 +80,7 @@ pub fn init(cx: &mut App) {
     // to a newline, so the two never collide.
     KeyBinding::new("ctrl-enter", RunQuery, None),
     KeyBinding::new("ctrl-shift-f", FormatSql, None),
+    KeyBinding::new("tab", AcceptCompletion, None),
   ]);
 }
 
