@@ -49,6 +49,24 @@ const H_COLUMN: f32 = 24.;
 /// comes from size and colour instead.
 const INDENT: [f32; 4] = [0., 12., 24., 44.];
 
+/// Trailing rail, shared by every row: `[detail][gap][action][scrollbar]`.
+///
+/// The detail column is right-aligned and fixed width so `1 表`, `5 列` and `VARCHAR` land on
+/// one vertical line; the action slot is reserved even on rows without a button, otherwise
+/// their detail drifts right of the others - the ragged right edge this replaces (the source
+/// count sat 20px left of the table count, types somewhere in between).
+const DETAIL_W: f32 = 56.;
+const ACTION_W: f32 = 20.;
+const TRAIL_GAP: f32 = 8.;
+
+/// Right inset for the overlay scrollbar (`gpui-base` track: 4px inset + 8px thumb + 4px inset).
+///
+/// `Tree` draws its scrollbar as an `absolute().inset_0()` layer, so the last 16px of every row
+/// sit underneath it: the thumb covered the close button and its track swallowed the clicks.
+/// Reserving the strip inside the rail - not by narrowing the row - keeps the hover/selection
+/// card full width, and the ✕ stays at the same x whether or not the tree happens to overflow.
+const SCROLLBAR_W: f32 = 16.;
+
 /// Interaction requests from the tree. Every node request carries `db_id`: several databases
 /// are visible at once, so a path alone cannot say which one.
 #[derive(Debug, Clone)]
@@ -534,61 +552,59 @@ impl DbTreeView {
 
     row = row.child(label);
 
-    if !is_column {
-      let meta = if is_source {
-        node.detail.clone()
-      } else {
-        match node.kind {
-          NodeKind::Table | NodeKind::View => Some(format!("{} 列", node.children.len())),
-          _ => None,
-        }
-      };
-      row = row.when_some(meta, |this, meta| {
-        this.child(
-          div()
-            .flex_none()
-            .text_size(px(10.5))
-            .text_color(muted)
-            .child(SharedString::from(meta)),
-        )
-      });
-    }
+    // One trailing rail for every row: detail column, then the action slot. The detail is the
+    // source's table count, a table's column count, or a column's type; schemas and folders
+    // leave it empty but still occupy the width, so the rail never moves between rows.
+    let detail = if is_column || is_source {
+      node.detail.clone().unwrap_or_default()
+    } else {
+      match node.kind {
+        NodeKind::Table | NodeKind::View => format!("{} 列", node.children.len()),
+        _ => String::new(),
+      }
+    };
 
-    if is_column {
-      row = row
-        .child(
-          div()
-            .flex_none()
-            .w(px(52.))
-            .text_size(px(10.5))
-            .text_color(muted)
-            .child(SharedString::from(node.detail.clone().unwrap_or_default())),
-        )
-        .pr(px(8.));
-    }
+    let mut trail = gpui_kit::component::h_flex()
+      .flex_none()
+      .gap(px(TRAIL_GAP))
+      .pr(px(SCROLLBAR_W))
+      .items_center()
+      .child(
+        div()
+          .flex_none()
+          .w(px(DETAIL_W))
+          .truncate()
+          .text_right()
+          .text_size(px(10.5))
+          .text_color(muted)
+          .child(SharedString::from(detail)),
+      );
 
-    if is_source {
+    trail = trail.child(if is_source {
       let close_id = db_id.clone();
       let sink = self.sink.clone();
-      row = row.child(
-        Button::new(SharedString::from(format!("close-source-{db_id}")))
-          .ghost()
-          .xsmall()
-          .icon(Icon::new(IconName::X).xsmall())
-          .tooltip("关闭数据源(连同它的标签)")
-          .opacity(if is_active { 1. } else { 0.35 })
-          .on_click(move |_, window, cx: &mut App| {
-            emit(
-              &sink,
-              TreeRequest::CloseSource {
-                db_id: close_id.clone(),
-              },
-              window,
-              cx,
-            );
-          }),
-      );
-    }
+      Button::new(SharedString::from(format!("close-source-{db_id}")))
+        .ghost()
+        .xsmall()
+        .icon(Icon::new(IconName::X).xsmall())
+        .tooltip("关闭数据源(连同它的标签)")
+        .opacity(if is_active { 1. } else { 0.35 })
+        .on_click(move |_, window, cx: &mut App| {
+          emit(
+            &sink,
+            TreeRequest::CloseSource {
+              db_id: close_id.clone(),
+            },
+            window,
+            cx,
+          );
+        })
+        .into_any_element()
+    } else {
+      div().flex_none().w(px(ACTION_W)).into_any_element()
+    });
+
+    row = row.child(trail);
 
     // Selection is drawn in-house: `ListItem.selected` uses Kit's list_active / accent, which
     // reads cold (light blue-grey) in some themes and clashes with the "white card" language.
