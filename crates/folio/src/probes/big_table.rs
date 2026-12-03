@@ -1,4 +1,4 @@
-//! P0-2: scrolling performance of `DataTable` with 100k rows.
+//! Probe `table`: scrolling performance of `DataTable` with 100k rows.
 //!
 //! The data is generated instead of queried on purpose: it isolates the render layer. If this
 //! layer cannot hit 60 FPS, adding DuckDB will only make it worse.
@@ -111,7 +111,7 @@ impl BigTable {
       cells.push(row);
     }
     log::info!(
-      "P0-2 generated {rows} rows x {COLUMNS} cols in {:?}",
+      "probe:table generated {rows} rows x {COLUMNS} cols in {:?}",
       started.elapsed()
     );
 
@@ -127,7 +127,7 @@ impl BigTable {
         .col_movable(true)
     });
 
-    let bench = std::env::var("DUCKLING_P0_BENCH").ok().map(|v| Bench {
+    let bench = std::env::var("FOLIO_PROBE_BENCH").ok().map(|v| Bench {
       row: 0,
       ticks: 0,
       frame_dt: Vec::with_capacity(1024),
@@ -159,9 +159,9 @@ impl BigTable {
                 return true;
               }
               bench.ticks += 1;
-              let idle = std::env::var("DUCKLING_P0_IDLE").is_ok();
+              let idle = std::env::var("FOLIO_PROBE_IDLE").is_ok();
               if !idle {
-                let jump: usize = std::env::var("DUCKLING_P0_JUMP")
+                let jump: usize = std::env::var("FOLIO_PROBE_JUMP")
                   .ok()
                   .and_then(|v| v.parse().ok())
                   .unwrap_or(200);
@@ -203,7 +203,7 @@ impl BigTable {
 }
 
 fn report(bench: &Bench) {
-  let warm: usize = std::env::var("DUCKLING_P0_WARM")
+  let warm: usize = std::env::var("FOLIO_PROBE_WARM")
     .ok()
     .and_then(|v| v.parse().ok())
     .unwrap_or(20);
@@ -213,7 +213,7 @@ fn report(bench: &Bench) {
 
   if v.is_empty() {
     log::warn!(
-      "P0-2 BENCH ticks={} frames=0 coverage={:.0}% -- 窗口未被呈现, 无法测量渲染性能",
+      "probe:table BENCH ticks={} frames=0 coverage={:.0}% -- 窗口未被呈现, 无法测量渲染性能",
       bench.ticks,
       coverage * 100.
     );
@@ -236,7 +236,7 @@ fn report(bench: &Bench) {
   };
 
   log::info!(
-    "P0-2 BENCH ticks={} frames={} coverage={:.0}% | cpu_build p50={:.3}ms | frame_dt mean={:.2}ms p50={:.2}ms ({:.0}fps) p95={:.2}ms worst={:.2}ms",
+    "probe:table BENCH ticks={} frames={} coverage={:.0}% | cpu_build p50={:.3}ms | frame_dt mean={:.2}ms p50={:.2}ms ({:.0}fps) p95={:.2}ms worst={:.2}ms",
     bench.ticks,
     n,
     coverage * 100.,
@@ -269,14 +269,10 @@ impl Render for BigTable {
     };
     v_flex()
       .size_full()
-      .child(
-        div()
-          .px_3()
-          .py_2()
-          .border_b_1()
-          .text_sm()
-          .child(format!("P0-2 DataTable · rows={} · {}", self.rows, mode)),
-      )
+      .child(div().px_3().py_2().border_b_1().text_sm().child(format!(
+        "probe:table DataTable · rows={} · {}",
+        self.rows, mode
+      )))
       .child(div().flex_1().min_h_0().child(DataTable::new(&self.state)))
       // CPU time for building the view tree only (no GPUI layout / paint / presentation).
       .child({

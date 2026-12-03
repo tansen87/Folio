@@ -1,4 +1,4 @@
-//! DUCKLING GPUI view layer entry point (P1).
+//! FOLIO GPUI view layer entry point (P1).
 //!
 //! The §4.2 directory plan lands here:
 //!
@@ -32,7 +32,7 @@ pub mod views;
 use gpui_kit::{App, KeyBinding};
 
 gpui_kit::actions!(
-  duckling,
+  folio,
   [
     /// Open a file.
     OpenFile,

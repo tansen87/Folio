@@ -14,27 +14,28 @@ Note: The current objective of this project is not to develop a fully functional
 | Path | Contents |
 | --- | --- |
 | `crates/datasource/` | Data layer - DuckDB, CSV, Parquet and Excel read/write |
-| `crates/duckling-gpui/` | GPUI desktop UI (currently a P0 feasibility scaffold) |
+| `crates/folio/` | GPUI desktop UI (currently a P0 feasibility scaffold) |
 | `docs/` | Migration plan and P0 verification report |
-| `scripts/p0-verify.sh` | One-shot P0 verification script |
+| `scripts/verify-probes.sh` | One-shot run of the four feasibility probes |
 
 ## Build
 
 ```bash
-cargo build -p duckling-gpui --profile spike
+cargo build -p folio --profile spike
 ```
 
 The `spike` profile keeps dependencies fully optimized while the binary itself stays incrementally compilable, so performance checks are not distorted by debug builds.
 
 ## Usage
 
-Run the binary directly. The P0 scaffold switches between its verification screens with an environment variable:
+Run the binary directly. `FOLIO_PROBE` swaps the app for one of the feasibility probes (see
+`scripts/verify-probes.sh`):
 
 ```bash
-DUCKLING_P0=hello   # empty window (default)
-DUCKLING_P0=table   # 100k-row virtualized table
-DUCKLING_P0=ime     # IME input fields
-DUCKLING_P0=duckdb  # DuckDB async query
+FOLIO_PROBE=hello   # empty window (default)
+FOLIO_PROBE=table   # 100k-row virtualized table
+FOLIO_PROBE=ime     # IME input fields
+FOLIO_PROBE=duckdb  # DuckDB async query
 ```
 
 See [docs/p0-report.md](./docs/p0-report.md) for the verification results and [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md) for the migration plan.

@@ -1,11 +1,13 @@
 //! Settings persistence: a JSON file instead of `tauri-plugin-store` (§5.1, §8.6).
 //!
 //! Settings used to live in the WebView's localStorage / IndexedDB, unreadable from
-//! outside the process. They now live in `dirs::config_dir()/duckling/settings.json`:
+//! outside the process. They now live in `dirs::config_dir()/folio/settings.json`:
 //!
 //! - missing file -> [`AppSettings::default`], and **no** write, so read-only dirs still start;
 //! - corrupt file -> log and fall back to defaults, never blocking startup;
-//! - missing fields -> `serde(default)` fills them, so old files still deserialise.
+//! - missing fields -> `serde(default)` fills them, so old files still deserialise;
+//! - pre-rename `<config_dir>/duckling/settings.json` -> read once while the new file does not
+//!   exist yet, so the 2026-12 rename does not cost the user their session.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -288,25 +290,51 @@ impl AppSettings {
 #[derive(Debug, Clone)]
 pub struct SettingsService {
   path: PathBuf,
+  /// Pre-rename location, consulted only while [`Self::path`] does not exist yet. Saves always
+  /// go to `path`, so the first write finishes the move instead of writing back to the old spot.
+  legacy: Option<PathBuf>,
 }
 
 impl SettingsService {
-  /// Default location: `<config_dir>/duckling/settings.json`.
+  /// Default location: `<config_dir>/folio/settings.json`.
   pub fn with_default_path() -> Self {
     let base = dirs::config_dir()
       .or_else(dirs::home_dir)
       .unwrap_or_else(|| PathBuf::from("."));
     Self {
-      path: base.join("duckling").join("settings.json"),
+      path: base.join("folio").join("settings.json"),
+      legacy: Some(base.join("duckling").join("settings.json")),
     }
   }
 
   pub fn at(path: impl Into<PathBuf>) -> Self {
-    Self { path: path.into() }
+    Self {
+      path: path.into(),
+      legacy: None,
+    }
   }
 
   pub fn path(&self) -> &Path {
     &self.path
+  }
+
+  /// Where reads come from: the configured path, or the pre-rename file while that is still the
+  /// only copy. Once `path` exists it always wins, so the migration happens exactly once.
+  fn source_path(&self) -> &Path {
+    if self.path.exists() {
+      return &self.path;
+    }
+    match self.legacy.as_deref() {
+      Some(legacy) if legacy.exists() => {
+        log::info!(
+          "沿用改名前的设置({}), 下次保存写入 {}",
+          legacy.display(),
+          self.path.display()
+        );
+        legacy
+      }
+      _ => &self.path,
+    }
   }
 
   /// Read settings. A missing file yields defaults; a parse failure yields defaults plus a log.
@@ -320,7 +348,10 @@ impl SettingsService {
         AppSettings::default()
       }
       Err(err) => {
-        log::warn!("读取设置失败, 使用默认值({}): {err}", self.path.display());
+        log::warn!(
+          "读取设置失败, 使用默认值({}): {err}",
+          self.source_path().display()
+        );
         AppSettings::default()
       }
     }
@@ -328,8 +359,8 @@ impl SettingsService {
 
   /// Strict read: a missing file is an error. Used by tests and config import.
   pub fn load_strict(&self) -> Result<AppSettings> {
-    let text =
-      std::fs::read_to_string(&self.path).map_err(|e| ServiceError::io_at(&self.path, e))?;
+    let source = self.source_path();
+    let text = std::fs::read_to_string(source).map_err(|e| ServiceError::io_at(source, e))?;
     let settings: AppSettings = serde_json::from_str(&text)?;
     Ok(settings)
   }
@@ -358,9 +389,33 @@ mod tests {
   use super::*;
 
   fn temp_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("duckling-settings-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("folio-settings-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join(name)
+  }
+
+  #[test]
+  fn inherits_settings_from_the_pre_rename_location() {
+    let base = std::env::temp_dir().join(format!("folio-settings-{}-legacy", std::process::id()));
+    let old = base.join("duckling").join("settings.json");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, r#"{"precision": 3}"#).unwrap();
+
+    let new = base.join("folio").join("settings.json");
+    let svc = SettingsService {
+      path: new.clone(),
+      legacy: Some(old.clone()),
+    };
+    assert_eq!(svc.load().precision, 3, "改名后要继承旧路径的配置");
+
+    // The first save must land on the new path: that is what completes the move.
+    svc.save(&svc.load()).unwrap();
+    assert!(new.exists(), "保存必须写到新路径");
+    assert_eq!(SettingsService::at(&new).load().precision, 3);
+
+    // With the new file in place, the old one no longer wins even if it changes.
+    std::fs::write(&old, r#"{"precision": 7}"#).unwrap();
+    assert_eq!(svc.load().precision, 3);
   }
 
   #[test]

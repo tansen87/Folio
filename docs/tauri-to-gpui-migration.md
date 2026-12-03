@@ -1,4 +1,4 @@
-# Duckling: Tauri → GPUI 迁移方案
+# Folio(原 Duckling): Tauri → GPUI 迁移方案
 
 > 文档版本: v1.3(2026-12-01, 按 P0 实测修正 `DataTable` / `TextareaState` / 阻塞卸载三处)
 > 适用代码基线: `main` @ `36b8abd`(feat: 添加 AI 助手功能)
@@ -230,7 +230,7 @@ pub trait Connection: Sync + Send {
 
 ```
 ┌──────────────────────────────────────────────────┐
-│  duckling-gpui(bin)                             │
+│  folio(bin)                             │
 │  main.rs: application() → init(cx) → open_window │
 └───────────────────────┬──────────────────────────┘
                         │
@@ -299,7 +299,7 @@ duckling2/
 │   │           ├── export.rs
 │   │           ├── load_csv.rs
 │   │           └── settings.rs
-│   └── duckling-gpui/            # 新增: 二进制入口
+│   └── folio/            # 新增: 二进制入口
 │       ├── Cargo.toml
 │       ├── build.rs              # 生成 Windows 资源 / 图标
 │       └── src/main.rs
@@ -319,9 +319,9 @@ duckling2/
 **选定版本: `gpui-kit` 0.11.0**(2026-11-23 发布).这是本项目的技术基线, 所有示例代码、组件名与初始化顺序均以该版本为准.
 
 ```toml
-# crates/duckling-gpui/Cargo.toml
+# crates/folio/Cargo.toml
 [package]
-name = "duckling-gpui"
+name = "folio"
 version = "0.1.0"
 edition = "2024"
 
@@ -406,7 +406,7 @@ gpui-kit = { version = "=0.11.0", features = [
 | `tauri_plugin_shell`(`open`) | `open` crate 或平台 API | 仅用于打开外部链接 |
 | `tauri_plugin_process`(`restart`) | 自行实现: `std::process::Command` 重启子进程 | 更新后重启逻辑需重写 |
 | `tauri_plugin_window_state` | 自定义: 窗口几何写入设置文件, 启动时读回 | 无现成插件, 约 80 行 |
-| `tauri_plugin_store` | `app_service::settings`: `serde_json` 写 `dirs::config_dir()/duckling/settings.json` | **IndexedDB 不可用**, 键值存储改为 JSON 文件 |
+| `tauri_plugin_store` | `app_service::settings`: `serde_json` 写 `dirs::config_dir()/folio/settings.json` | **IndexedDB 不可用**, 键值存储改为 JSON 文件 |
 | `tauri_plugin_log`(`LogDir` + `Webview` target) | `env_logger` + `tracing-appender` 写文件 | Webview target 随 WebView 一起消失 |
 | `tauri_plugin_updater` | `gpui-updater-pre` / 自建检查器 | 需重新生成签名密钥对与清单 |
 | `bundle.fileAssociations` | Windows 注册表 + macOS `Info.plist`(`CFBundleDocumentTypes`) | 打包脚本负责注入 |
@@ -771,7 +771,7 @@ Theme::global_mut(cx).colors = ThemeColor {
 
 | 任务 | 产出 | 验收 |
 | --- | --- | --- |
-| P0-1 建立 `duckling-gpui` 骨架, 依赖 `gpui-kit =0.11.0` | 可运行的空窗口 | `cargo run` 出窗口 |
+| P0-1 建立 `folio` 骨架, 依赖 `gpui-kit =0.11.0` | 可运行的空窗口 | `cargo run` 出窗口 |
 | P0-2 验证 `RecordBatch` 渲染 10 万行 | 最小表格 demo | 滚动 ≥ 60 FPS |
 | P0-3 **验证中文输入法**(`InputState` + 微软拼音) | 可输入中文的输入框 | 候选词框位置正确、上屏正常 |
 | P0-4 验证 DuckDB 在 GPUI 事件循环下的异步查询 | 查询按钮 + 结果 | 不阻塞 UI 线程 |
@@ -884,7 +884,7 @@ cargo test --workspace                                  # 119 passed
 ### 7.1 入口
 
 ```rust
-// crates/duckling-gpui/src/main.rs
+// crates/folio/src/main.rs
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use app_ui::AppRoot;
@@ -903,7 +903,7 @@ fn main() {
       gpui_kit::open_window(
         WindowOptions {
           titlebar: Some(TitlebarOptions {
-            title: Some("DUCKLING".into()),
+            title: Some("Folio".into()),
             ..Default::default()
           }),
           window_bounds: Some(bounds),
@@ -1007,15 +1007,15 @@ impl TableViewState {
 use gpui_kit::*;
 
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = duckling)]
+#[action(namespace = folio)]
 pub struct OpenFile;
 
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = duckling)]
+#[action(namespace = folio)]
 pub struct OpenDirectory;
 
 #[derive(Clone, PartialEq, Action)]
-#[action(namespace = duckling)]
+#[action(namespace = folio)]
 pub struct Quit;
 
 // crates/app-ui/src/lib.rs
@@ -1167,7 +1167,7 @@ UI 层按变体渲染不同提示, 替代现有 `code: 401` + `message` 的字�
 ## 10. 回滚策略
 
 1. **分支隔离**: 迁移在 `feat/gpui-migration` 分支进行, `main` 保持可发布.
-2. **共存期**: `crates/duckling-gpui` 与 `src-tauri` 并行存在, 两条构建链互不干扰(workspace 同时包含两者).
+2. **共存期**: `crates/folio` 与 `src-tauri` 并行存在, 两条构建链互不干扰(workspace 同时包含两者).
 3. **回滚触发条件**(任一满足即暂停并评估): 
    - P0-3 输入法验证失败且无 workaround.
    - P1 结束时 AC-1 未通过.

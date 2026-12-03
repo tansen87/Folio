@@ -1,6 +1,8 @@
 # P0 可行性验证报告
 
 > 日期: 2026-12-01(文中 `connector` 指数据层 crate, 2026-12-03 已迁至 `crates/datasource/` 并改名 `datasource`)
+> 代码位置: 探针模块 2026-12-03 由 `src/p0/` 改名为 `src/probes/`, 环境变量 `FOLIO_P0*` 改为 `FOLIO_PROBE*`;
+> 报告文件名与 P0-N 编号保留, 因为它们指的是迁移阶段的任务项.
 > 基线: `gpui-kit` 0.11.0 / `gpui-pre` 0.3.14
 > 环境: Windows 11 (10.0.26100) · x86_64-pc-windows-msvc · rustc 1.95.0 · RTX 5060 · 240Hz
 > 结论: **P0-1、P0-2、P0-4 通过;P0-3 部分通过(需人工确认项已列出)**
@@ -25,9 +27,9 @@
 
 ### 验证过程
 
-1. 建立 `crates/duckling-gpui`, 依赖 `gpui-kit = "=0.11.0"`, features `["component", "assets"]`.
+1. 建立 `crates/folio`, 依赖 `gpui-kit = "=0.11.0"`, features `["component", "assets"]`.
 2. `cargo fetch` 通过 rsproxy 镜像拉取, 0.11.0 存在且未被 yank.
-3. `cargo build -p duckling-gpui` 成功, 耗时 1m52s(debug).
+3. `cargo build -p folio` 成功, 耗时 1m52s(debug).
 
 ### 实测的依赖拓扑
 
@@ -137,7 +139,7 @@ GPUI 的 Windows 后端(`gpui-pre-windows/src/vsync.rs`)在拿不到 DWM 周期�
 
 ### 待人工验收清单
 
-需要在窗口里实际用中文输入法操作(`bash scripts/p0-verify.sh ime`): 
+需要在窗口里实际用中文输入法操作(`bash scripts/verify-probes.sh ime`): 
 
 - [ ] 微软拼音能否唤出候选框
 - [ ] 候选框位置是否跟随光标(**最常见的失败点**)
@@ -210,33 +212,33 @@ impl Connection for DuckDbConnection {
 
 | 文件 | 说明 |
 | --- | --- |
-| `crates/duckling-gpui/` | P0 验证 crate, 四个验证项共用一个二进制 |
-| `crates/duckling-gpui/src/p0/big_table.rs` | P0-2: `DataTable` 10 万行 + 帧间隔压测 |
-| `crates/duckling-gpui/src/p0/ime_probe.rs` | P0-3: 单行/多行输入法探针 |
-| `crates/duckling-gpui/src/p0/duck_probe.rs` | P0-4: 后台 vs 主线程阻塞对比 |
-| `scripts/p0-verify.sh` | 一键复现 |
-| `docs/p0-logs/` | 历次运行日志 |
+| `crates/folio/` | P0 验证 crate, 四个验证项共用一个二进制 |
+| `crates/folio/src/probes/big_table.rs` | P0-2: `DataTable` 10 万行 + 帧间隔压测 |
+| `crates/folio/src/probes/ime_probe.rs` | P0-3: 单行/多行输入法探针 |
+| `crates/folio/src/probes/duck_probe.rs` | P0-4: 后台 vs 主线程阻塞对比 |
+| `scripts/verify-probes.sh` | 一键复现 |
+| `docs/p0-logs/` | 本报告那几次运行的日志(`docs/probe-logs/` 是脚本如今写的位置) |
 
 ### 运行方式
 
 ```bash
 # 自动项(P0-1 / P0-2 / P0-4)
-bash scripts/p0-verify.sh
+bash scripts/verify-probes.sh
 
 # 输入法人工验证
-bash scripts/p0-verify.sh ime
+bash scripts/verify-probes.sh ime
 ```
 
 环境变量: 
 
 | 变量 | 默认 | 作用 |
 | --- | --- | --- |
-| `DUCKLING_P0` | `hello` | 选验证项: `hello` / `table` / `ime` / `duckdb` |
-| `DUCKLING_P0_ROWS` | `100000` | 表格行数 |
-| `DUCKLING_P0_BENCH` | 未设置 | 设置后进入压测模式(tick 数) |
-| `DUCKLING_P0_JUMP` | `200` | 每次滚动跳行数 |
-| `DUCKLING_P0_IDLE` | 未设置 | 置 1 则只 notify 不滚动(用于测零负载基线) |
-| `DUCKLING_P0_AUTO` | 未设置 | P0-4 自动模式: `offload` / `inline` |
+| `FOLIO_PROBE` | `hello` | 选验证项: `hello` / `table` / `ime` / `duckdb` |
+| `FOLIO_PROBE_ROWS` | `100000` | 表格行数 |
+| `FOLIO_PROBE_BENCH` | 未设置 | 设置后进入压测模式(tick 数) |
+| `FOLIO_PROBE_JUMP` | `200` | 每次滚动跳行数 |
+| `FOLIO_PROBE_IDLE` | 未设置 | 置 1 则只 notify 不滚动(用于测零负载基线) |
+| `FOLIO_PROBE_AUTO` | 未设置 | P0-4 自动模式: `offload` / `inline` |
 
 ---
 

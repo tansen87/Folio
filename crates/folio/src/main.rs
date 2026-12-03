@@ -1,7 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod p0;
+mod probes;
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ impl Render for Hello {
       .items_center()
       .justify_center()
       .gap_2()
-      .child(Label::new("Folio · P0-1"))
+      .child(Label::new("Folio · probe hello"))
       .child(
         div()
           .text_sm()
@@ -30,17 +30,18 @@ impl Render for Hello {
 
 /// Application entry point.
 ///
-/// Three run modes (`DUCKLING_P0` environment variable):
+/// `FOLIO_PROBE` picks a probe view instead of the app:
 ///
-/// - unset -> normal P1 main window (default);
-/// - `hello` / `table` / `ime` / `duckdb` -> one of the P0 verification views.
+/// - unset -> normal main window (default);
+/// - `hello` / `table` / `ime` / `duckdb` -> one of the views in [`probes`].
 ///
-/// The P0 entries stay so a baseline check can be re-run at every later stage (e.g. after a
-/// `gpui-kit` upgrade, against the §11.2 performance and IME conclusions).
+/// The probes stay so the baseline can be re-run at every later stage (e.g. after a
+/// `gpui-kit` upgrade, against the §11.2 performance and IME conclusions); `mode` is logged on
+/// every start so a captured log says which view produced it.
 fn main() {
   env_logger::init();
 
-  let mode: Option<Arc<str>> = std::env::var("DUCKLING_P0").ok().map(|v| v.into());
+  let mode: Option<Arc<str>> = std::env::var("FOLIO_PROBE").ok().map(|v| v.into());
   log::info!("mode = {:?}", mode.as_deref().unwrap_or("app"));
 
   gpui_kit::application()
@@ -81,7 +82,7 @@ fn main() {
           None => {
             let root = cx.new(|cx| AppRoot::new(window, cx));
             // Accept a path at startup (P4 file associations use the same route).
-            if let Ok(path) = std::env::var("DUCKLING_OPEN") {
+            if let Ok(path) = std::env::var("FOLIO_OPEN") {
               let is_folder = std::path::Path::new(&path).is_dir();
               let lower = path.to_lowercase();
               root.update(cx, |root, cx| {
@@ -97,19 +98,19 @@ fn main() {
             cx.new(|_| Shell::new(AnyView::from(root)))
           }
           Some("table") => {
-            let rows: usize = std::env::var("DUCKLING_P0_ROWS")
+            let rows: usize = std::env::var("FOLIO_PROBE_ROWS")
               .ok()
               .and_then(|v| v.parse().ok())
               .unwrap_or(100_000);
-            let view = cx.new(|cx| p0::big_table::BigTable::new(rows, window, cx));
+            let view = cx.new(|cx| probes::big_table::BigTable::new(rows, window, cx));
             cx.new(|_| Shell::new(AnyView::from(view)))
           }
           Some("duckdb") => {
-            let view = cx.new(p0::duck_probe::DuckProbe::new);
+            let view = cx.new(probes::duck_probe::DuckProbe::new);
             cx.new(|_| Shell::new(AnyView::from(view)))
           }
           Some("ime") => {
-            let view = cx.new(|cx| p0::ime_probe::ImeProbe::new(window, cx));
+            let view = cx.new(|cx| probes::ime_probe::ImeProbe::new(window, cx));
             cx.new(|_| Shell::new(AnyView::from(view)))
           }
           _ => {

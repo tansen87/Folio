@@ -3,14 +3,14 @@
 面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间: 2026-12-03 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「connector → `crates/datasource` 迁移」改动 ·
+> 校准时间: 2026-12-03 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名 ·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
 > `cargo test --workspace -j 2` 均已本地跑通(`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
 
-Folio(界面显示名;工程与 crate 名仍是 `duckling`)是一个**轻量本地数据浏览器**: 快速查看 DuckDB / parquet / csv / xlsx, 不做完整的数据库管理工具.
+Folio(工程与 crate 名均为 `folio`;2026-12-03 由 `duckling` / `duckling-gpui` 改名)是一个**轻量本地数据浏览器**: 快速查看 DuckDB / parquet / csv / xlsx, 不做完整的数据库管理工具.
 Rust + [GPUI](https://github.com/zed-industries/zed)(经 `gpui-kit` 封装)渲染, **没有任何 Web 前端**.
 
 当前处于 **Tauri → GPUI 迁移**的中段: P0(可行性)、P1(只读浏览)、P2(SQL 编辑 + 写入)已完成, 
@@ -27,10 +27,10 @@ README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代�
 | `crates/datasource/` | 数据层(原 `connector`,`2026-12-03` 迁入 `crates/` 并改名).`dialect::{duckdb,file,folder}` 三种数据源 + `writer`(导出)+ `types`(DTO)+ `utils` | 要改 SQL 生成、读文件、写 CSV/Parquet/XLSX |
 | `crates/app-service/` | 服务层.原 14 个 Tauri command 改成普通方法, **不依赖 gpui** | 要加数据操作、改设置持久化、改错误分类、改 SQL 补全 |
 | `crates/app-ui/` | 视图层.`app.rs` 根视图、`state.rs` 状态、`views/`、`components/`、`dialogs/`、`theme.rs` | 几乎所有 UI 改动 |
-| `crates/duckling-gpui/` | 二进制入口.`main.rs` 建窗口 + `p0/` 历史验证视图 | 改启动流程、环境变量、窗口参数 |
+| `crates/folio/` | 二进制入口.`main.rs` 建窗口 + `probes/` 可行性探针 | 改启动流程、环境变量、窗口参数 |
 | `docs/tauri-to-gpui-migration.md` | **唯一权威设计文档**(1300 行), 含分层、命令映射、组件映射、风险、验收 | 做任何非琐碎改动前 |
 | `docs/p0-report.md` | P0 实测结论(性能、IME、阻塞卸载) | 怀疑性能/输入法问题时 |
-| `scripts/p0-verify.sh` | P0 四项一键复现 | 升级 `gpui-kit` 后回归 |
+| `scripts/verify-probes.sh` | 四个可行性探针一键复现 | 升级 `gpui-kit` 后回归 |
 
 `app-service` 内部按域拆分, 改哪块一目了然: `db_service.rs`(查询/导出/CSV 导入)、`dialect.rs`
 (数据源描述 + 连接构造 + 缓存键)、`settings.rs`(JSON 配置)、`sql_completion.rs`(补全, 
@@ -48,7 +48,7 @@ README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代�
 **3.1 依赖只能单向**
 
 ```
-duckling-gpui → app-ui → app-service → datasource
+folio → app-ui → app-service → datasource
 ```
 
 - `app-service` 不得依赖 `gpui`(否则失去无窗口单测能力).
@@ -93,8 +93,8 @@ cx.spawn(async move |this, cx| {
 
 **3.5 `gpui-kit` 锁死在 `=0.11.0`**
 
-用到 `gpui-kit` 的两个 crate(`app-ui`、`duckling-gpui`)都精确锁版本.升级必须独立 PR, 并复跑
-`scripts/p0-verify.sh` 的 IME / 性能项--0.11 自身就是 6 个 breaking 版本之一.
+用到 `gpui-kit` 的两个 crate(`app-ui`、`folio`)都精确锁版本.升级必须独立 PR, 并复跑
+`scripts/verify-probes.sh` 的 IME / 性能项--0.11 自身就是 6 个 breaking 版本之一.
 
 **3.6 代码风格**
 
@@ -124,11 +124,11 @@ cx.spawn(async move |this, cx| {
 cargo check --workspace --all-targets
 
 # 日常运行(dev profile, 编译快、运行慢)
-cargo run -p duckling-gpui
+cargo run -p folio
 
 # 性能相关必须用 spike profile: 依赖全优化、自身增量编译, 避免 debug 下的假阴性
-cargo build -p duckling-gpui --profile spike
-./target/spike/duckling-gpui         # Windows 下带 .exe
+cargo build -p folio --profile spike
+./target/spike/folio         # Windows 下带 .exe
 
 # 测试
 cargo test --workspace
@@ -145,8 +145,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 变量 | 作用 |
 | --- | --- |
 | (不设) | 正常启动 P1/P2 主界面 |
-| `DUCKLING_OPEN=<path>` | 直接打开 .duckdb / 文件夹 / 单文件(文件关联会复用这条路径) |
-| `DUCKLING_P0=hello\|table\|ime\|duckdb` | 进入历史 P0 验证视图, 用于回归 |
+| `FOLIO_OPEN=<path>` | 直接打开 .duckdb / 文件夹 / 单文件(文件关联会复用这条路径) |
+| `FOLIO_PROBE=hello\|table\|ime\|duckdb` | 进入可行性探针视图(见 `probes/`), 用于回归 |
 | `RUST_LOG=info` | 日志(`env_logger`) |
 
 **Windows**: DuckDB 需要 [VC++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist), 
@@ -215,7 +215,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4, 校验先于执行 |
 | 改「上次会话」 | `settings.rs::SessionState`(DTO + 归一化)· `state.rs::session_snapshot`(快照)· `app.rs::restore_session`(恢复) | 三处字段要一起加;下标语义见 §5 |
 | 改侧栏树 / 多数据源 | `views/database_tree.rs`(面板、行、搜索、右键)· `tree_data.rs::SourceTree`(过滤与计数)· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀, 别退回裸 path |
-| 改标题栏 / 全局动作 | `app.rs::render_title_bar` + `duckling-gpui/src/main.rs` 的 `WindowOptions` | 窗口必须走 `TitleBar::window_options()`(透明标题栏 + `app_owns_titlebar_drag`), 否则系统标题栏与应用标题栏并存 |
+| 改标题栏 / 全局动作 | `app.rs::render_title_bar` + `folio/src/main.rs` 的 `WindowOptions` | 窗口必须走 `TitleBar::window_options()`(透明标题栏 + `app_owns_titlebar_drag`), 否则系统标题栏与应用标题栏并存 |
 
 ## 7. 陷阱清单(都真实踩过)
 
@@ -244,7 +244,7 @@ cargo clippy --workspace --all-targets -- -D warnings
     写成 `hsl(...)` 会被 `try_parse_color` 静默拒绝并回退到 Kit 默认主题(深色会变成近黑).
 12. **`gpui-kit` 0.11 的 `Tab` 有 `icon` 时只画图标**: `label` 会被丢掉, 标签变成无名方块;要文字就不要设 icon.
 13. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
-    `duckling-gpui` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
+    `folio` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
     `WM_NCLBUTTONDOWN` 转给 `DefWindowProc`(GPUI 会吞掉), 否则窗口没法拖边缩放. `WS_THICKFRAME` 要保留.
 
 ## 8. 文档地图(按需读, 不要通读 1300 行)
@@ -277,7 +277,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - `schema_view`(独立 Schema 视图, P3)
 - AI 助手面板(旧 Tauri 版有, GPUI 版未移植;`AppSettings.ai` 字段已保留)
 - 值查看器 `value_viewer`
-- 文件关联 / 双击启动(P4, `DUCKLING_OPEN` 已铺好路)
+- 文件关联 / 双击启动(P4, `FOLIO_OPEN` 已铺好路)
 - 打包、签名、自动更新(P5)
 - **CI 未配置**: 三平台构建与 lint 全靠本地执行
 

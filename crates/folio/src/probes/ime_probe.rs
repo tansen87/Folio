@@ -1,4 +1,4 @@
-//! P0-3: Chinese IME usability probe.
+//! Probe `ime`: Chinese IME usability.
 //!
 //! This is a **veto item** for the whole migration: the SQL editor and global search are on
 //! the critical path, so if IME does not work and has no workaround, the port must stop.
@@ -63,7 +63,7 @@ impl Render for ImeProbe {
       .size_full()
       .gap_3()
       .p_6()
-      .child(div().text_lg().child("P0-3 · 中文输入法验证"))
+      .child(div().text_lg().child("probe:ime · 中文输入法验证"))
       .child(
         div()
           .text_sm()
@@ -90,10 +90,10 @@ impl Render for ImeProbe {
               let single = this.single.read(cx).value().to_string();
               let multi = this.multi.read(cx).value().to_string();
               this.last_committed = format!("{single}|{multi}");
-              log::info!("P0-3 SINGLE({}) {:?}", single.chars().count(), single);
-              log::info!("P0-3 MULTI({}) {:?}", multi.chars().count(), multi);
+              log::info!("probe:ime SINGLE({}) {:?}", single.chars().count(), single);
+              log::info!("probe:ime MULTI({}) {:?}", multi.chars().count(), multi);
               log::info!(
-                "P0-3 EVENTS single_changes={} multi_changes={}",
+                "probe:ime EVENTS single_changes={} multi_changes={}",
                 this.single_events.len(),
                 this.multi_events.len()
               );

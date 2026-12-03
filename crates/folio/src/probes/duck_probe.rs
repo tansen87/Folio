@@ -1,4 +1,4 @@
-//! P0-4: DuckDB async queries inside GPUI's event loop.
+//! Probe `duckdb`: async queries inside GPUI's event loop.
 //!
 //! The question is not "can it return rows" but **whether the UI stays responsive during the
 //! query**.
@@ -69,13 +69,13 @@ impl DuckProbe {
       heartbeat_during_query: None,
     };
 
-    // Unattended mode: run once according to DUCKLING_P0_AUTO=offload|inline, then exit.
-    if let Ok(mode) = std::env::var("DUCKLING_P0_AUTO") {
+    // Unattended mode: run once according to FOLIO_PROBE_AUTO=offload|inline, then exit.
+    if let Ok(mode) = std::env::var("FOLIO_PROBE_AUTO") {
       let delay = std::time::Duration::from_millis(1200);
       cx.spawn(async move |this, cx| {
         cx.background_executor().timer(delay).await;
         let _ = this.update(cx, |this, cx| {
-          log::info!("P0-4 AUTO start mode={mode}");
+          log::info!("probe:duckdb AUTO start mode={mode}");
           match mode.as_str() {
             "inline" => this.run_inline(cx),
             _ => this.run_offload(cx),
@@ -136,13 +136,13 @@ impl DuckProbe {
             Ok(n) => {
               this.last_rows = n;
               log::info!(
-                "P0-4 OFFLOAD ok rows={n} elapsed={elapsed}ms heartbeat_delta={}",
+                "probe:duckdb OFFLOAD ok rows={n} elapsed={elapsed}ms heartbeat_delta={}",
                 this.heartbeat_during_query.unwrap_or(0)
               );
             }
             Err(e) => {
               this.last_error = Some(e.clone());
-              log::error!("P0-4 OFFLOAD err {e}");
+              log::error!("probe:duckdb OFFLOAD err {e}");
             }
           }
           cx.notify();
@@ -189,7 +189,7 @@ impl DuckProbe {
       Ok(n) => {
         self.last_rows = n;
         log::info!(
-          "P0-4 INLINE ok rows={n} elapsed={elapsed}ms heartbeat_delta={}",
+          "probe:duckdb INLINE ok rows={n} elapsed={elapsed}ms heartbeat_delta={}",
           self.heartbeat_during_query.unwrap_or(0)
         );
       }
@@ -209,7 +209,7 @@ impl Render for DuckProbe {
       .size_full()
       .gap_3()
       .p_6()
-      .child(div().text_lg().child("P0-4 · DuckDB 异步查询"))
+      .child(div().text_lg().child("probe:duckdb · 后台线程 vs 主线程"))
       .child(
         div()
           .text_sm()
