@@ -216,7 +216,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 | 改导出/CSV 参数 | `export.rs` / `load_csv` 对话框 + `LoadCsvOptions` | 见 3.4, 校验先于执行 |
 | 改「上次会话」 | `settings.rs::SessionState`(DTO + 归一化)· `state.rs::session_snapshot`(快照)· `app.rs::restore_session`(恢复) | 三处字段要一起加;下标语义见 §5 |
 | 改侧栏树 / 多数据源 | `views/database_tree.rs`(面板、行、搜索、右键)· `tree_data.rs::SourceTree`(过滤与计数)· `app.rs::activate_source / close_source / open_node` | 树里所有节点 id 都带 db_id 前缀, 别退回裸 path |
-| 改标题栏 / 全局动作 | `app.rs::render_title_bar` + `folio/src/main.rs` 的 `WindowOptions` | 窗口必须走 `TitleBar::window_options()`(透明标题栏 + `app_owns_titlebar_drag`), 否则系统标题栏与应用标题栏并存 |
+| 改标题栏 / 全局动作 | `app.rs::render_title_bar` + `folio/src/main.rs` 的 `WindowOptions` | 窗口必须走 `TitleBar::window_options()`(透明标题栏 + `app_owns_titlebar_drag`);标题栏本身是自绘 36 px 行, 只有空白区标 `WindowControlArea::Drag`(标在祖先上会吞掉按钮与窗口按钮的命中) |
 
 ## 7. 陷阱清单(都真实踩过)
 
@@ -247,6 +247,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 13. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
     `folio` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
     `WM_NCLBUTTONDOWN` 转给 `DefWindowProc`(GPUI 会吞掉), 否则窗口没法拖边缩放. `WS_THICKFRAME` 要保留.
+    计算客户区必须用 `NCCALCSIZE_PARAMS.rgrc[0]`(进入消息时的拟议新窗口矩形) 并在转调 GPUI 之前读出;
+    `GetWindowRect` 此刻仍是**旧**矩形, 用它会让最大化保留旧客户区、还原时又塞进最大化矩形, 表现为"没法全屏".
 
 ## 8. 文档地图(按需读, 不要通读 1300 行)
 
@@ -269,9 +271,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 会话恢复(重开上次的数据源与标签, SQL 文本一并带回;结果不恢复)、
 侧栏 v2(数据源并入树根: 多库结构同屏、搜索跨源、点根切换、X 关库连带标签;
 暖纸色 + 铜色刻度的主题令牌)、
-标题栏 v3.1(自绘 `TitleBar`: 文字品牌 Folio(无图标)、打开 / 新建 / 导入在左、主题单入口在右,
-去掉 36 px 图标栏;去掉 Windows 焦点蓝边;状态栏右侧通知铃铛 + 5 秒底部 toast;
-原型见 `docs/design/0002_titlebar.html`).
+标题栏 v4(自绘 36 px 行, 不再用 Kit `TitleBar` 容器: 文字品牌 Folio(无图标)、打开 / 新建 / 导入在左、
+主题单入口在右、三个 44×36 贴边方角窗口按钮; 只把空白区标成 `WindowControlArea::Drag`, 否则拖拽祖先会
+吃掉按钮与窗口按钮的点击; 去掉 36 px 图标栏;去掉 Windows 焦点蓝边;状态栏右侧通知铃铛 + 5 秒底部 toast;
+原型见 `docs/design/0003_titlebar_menu.html`).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 

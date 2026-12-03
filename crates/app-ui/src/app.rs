@@ -19,8 +19,10 @@
 //! **Global actions live in the title bar**: the old 36 px icon rail (open file /
 //! open folder / new query / import CSV) and the duplicate "open" button in the
 //! sidebar are gone; theme has one entry (title bar right) instead of two.
-//! `TitleBar` (gpui-kit) owns dragging, double-click maximize and the window
-//! buttons, so the window must be created with `TitleBar::window_options()`.
+//! The title bar is drawn here (36 px) so the window control cells can be the
+//! 44×36, flush-right cluster in `docs/design/0003_titlebar_menu.html`; the
+//! window must still be created with `TitleBar::window_options()` so the
+//! caption stays transparent and the app owns the drag region.
 //!
 //! **Tab content dispatch**: `tabs.tabs` is the single source of truth (order,
 //! active item, query text all live there); here we only maintain the
@@ -34,16 +36,18 @@ use std::time::{Duration, Instant};
 use app_service::dialect::DialectPayload;
 use app_service::settings::{SessionTab, SessionTabKind, ThemePreference};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-  ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-  Styled as _, Subscription, Window, div, px,
+  MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
+  StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea, div, px,
+  white,
 };
 
 use crate::dialogs::load_csv::{LoadCsvDialog, open_load_csv};
@@ -850,7 +854,7 @@ impl AppRoot {
 }
 
 impl Render for AppRoot {
-  fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     let active = self.active_view(cx);
     let has_active = active.is_some();
@@ -903,7 +907,7 @@ impl Render for AppRoot {
           }
         }),
       )
-      .child(self.render_title_bar(cx))
+      .child(self.render_title_bar(window, cx))
       .child(
         gpui_kit::component::h_flex()
           .flex_1()
@@ -1004,40 +1008,66 @@ impl Render for AppRoot {
 }
 
 impl AppRoot {
-  /// Custom title bar (design v3, `docs/design/0002_titlebar.html`).
+  /// Custom title bar (design v4, `docs/design/0003_titlebar_menu.html`).
   ///
-  /// Kit's [`TitleBar`] already owns the caption: dragging, double-click maximize and the
-  /// minimize / maximize / close buttons (`WindowControlArea`), so we only fill its content
-  /// area with the global actions. Buttons call `window.prevent_default()`, which keeps a
-  /// press on them from turning into a window move.
-  fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-    let (border, sidebar, dark) = {
+  /// Kit's `TitleBar` hard-codes its caption cells to `TITLE_BAR_HEIGHT` (34) and appends them
+  /// itself, so the 44×36 flush-right cluster cannot be expressed with it. The bar is drawn
+  /// here instead; `TitleBar::window_options()` still owns the transparent caption, and on
+  /// Windows the OS turns every `WindowControlArea` into a caption hit test - dragging,
+  /// double-click maximize and the three control cells need no click handlers.
+  fn render_title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let dark = theme::is_dark(cx);
+    let maximized = window.is_maximized();
+    let (paper, line, ink, muted, hover, danger) = {
       let theme = cx.theme();
-      (theme.border, theme.sidebar, theme::is_dark(cx))
+      (
+        theme.sidebar,
+        theme.title_bar_border,
+        theme.sidebar_foreground,
+        theme.sidebar_foreground.opacity(0.55),
+        theme.list_hover,
+        theme.danger,
+      )
     };
+    let theme_label = self.theme_label(cx);
 
     // Menu callbacks update the root later; keep handles instead of borrowing `self`.
     let file_root = cx.entity();
     let folder_root = cx.entity();
 
-    TitleBar::new()
-      .bg(sidebar)
+    div()
+      .id("title-bar")
+      .flex()
+      .flex_row()
+      .items_center()
+      .h(px(36.))
+      .w_full()
+      .bg(paper)
+      .border_b_1()
+      .border_color(line)
+      .pl(px(12.))
+      // Only the empty regions own the drag area. A `Drag` ancestor would win the caption hit
+      // test for every child (GPUI returns the first registered window-control hitbox), making
+      // the actions and the three control cells unclickable - the bug this structure avoids.
+      .child(
+        div()
+          .id("title-brand")
+          .window_control_area(WindowControlArea::Drag)
+          .text_size(px(13.))
+          .font_weight(FontWeight::SEMIBOLD)
+          .text_color(ink)
+          .child("Folio"),
+      )
+      .child(div().w(px(1.)).h(px(16.)).mx(px(12.)).bg(line))
       .child(
         gpui_kit::component::h_flex()
           .items_center()
           .gap_1()
-          // Wordmark only: no glyph before the name (design v3.1).
-          .child(
-            div()
-              .text_sm()
-              .font_weight(FontWeight::SEMIBOLD)
-              .child("Folio"),
-          )
-          .child(div().w(px(1.)).h(px(16.)).mx_2().bg(border))
           .child(
             Button::new("title-open")
               .ghost()
               .small()
+              .h(px(28.))
               .label("打开")
               .dropdown_caret(true)
               .dropdown_menu(move |menu, _, _| {
@@ -1045,12 +1075,12 @@ impl AppRoot {
                 let folder_root = folder_root.clone();
                 menu
                   .item(
-                    PopupMenuItem::new("打开文件…").on_click(move |_, window, cx| {
+                    PopupMenuItem::new("打开文件").on_click(move |_, window, cx| {
                       file_root.update(cx, |root, cx| root.pick_source(false, window, cx));
                     }),
                   )
                   .item(
-                    PopupMenuItem::new("打开文件夹…").on_click(move |_, window, cx| {
+                    PopupMenuItem::new("打开文件夹").on_click(move |_, window, cx| {
                       folder_root.update(cx, |root, cx| root.pick_source(true, window, cx));
                     }),
                   )
@@ -1060,6 +1090,7 @@ impl AppRoot {
             Button::new("title-new")
               .ghost()
               .small()
+              .h(px(28.))
               .label("新建")
               .tooltip("新建查询(Ctrl-N)")
               .on_click(cx.listener(|this, _, window, cx| this.open_query_tab("", "", window, cx))),
@@ -1068,22 +1099,109 @@ impl AppRoot {
             Button::new("title-import")
               .ghost()
               .small()
+              .h(px(28.))
               .label("导入")
               .tooltip("导入 CSV")
               .on_click(cx.listener(|this, _, window, cx| this.open_load_csv(window, cx))),
           ),
       )
       .child(
-        gpui_kit::component::h_flex().items_center().child(
-          // One theme entry: light shows a moon (switch to dark), dark shows a sun.
-          Button::new("title-theme")
-            .ghost()
-            .small()
-            .icon(Icon::new(if dark { IconName::Sun } else { IconName::Moon }))
-            .tooltip(self.theme_label(cx))
-            .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
-        ),
+        div()
+          .id("title-drag")
+          .flex_1()
+          .min_w(px(24.))
+          .h_full()
+          .window_control_area(WindowControlArea::Drag)
+          .when(!cfg!(target_os = "windows"), |this| {
+            this
+              .on_double_click(|_, window, _| window.zoom_window())
+              .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_move();
+              })
+          }),
       )
+      .child(
+        // One theme entry: light shows a moon (switch to dark), dark shows a sun.
+        // `medium` sets the 16 px glyph the design asks for; the 28×28 cell is imposed below.
+        Button::new("title-theme")
+          .ghost()
+          .with_size(gpui_kit::component::Size::Medium)
+          .w(px(28.))
+          .h(px(28.))
+          .icon(Icon::new(if dark { IconName::Sun } else { IconName::Moon }))
+          .tooltip(theme_label)
+          .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
+      )
+      .child(div().w(px(1.)).h(px(16.)).ml(px(10.)).bg(line))
+      .child(Self::caption_cell(
+        "window-min",
+        IconName::WindowMinimize,
+        WindowControlArea::Min,
+        muted,
+        ink,
+        hover,
+        None,
+      ))
+      .child(Self::caption_cell(
+        "window-max",
+        if maximized {
+          IconName::WindowRestore
+        } else {
+          IconName::WindowMaximize
+        },
+        WindowControlArea::Max,
+        muted,
+        ink,
+        hover,
+        None,
+      ))
+      .child(Self::caption_cell(
+        "window-close",
+        IconName::WindowClose,
+        WindowControlArea::Close,
+        muted,
+        ink,
+        hover,
+        Some(danger),
+      ))
+  }
+
+  /// One window control cell: 44×36, flush right, square hover.
+  ///
+  /// Windows resolves the click through the caption hit test; other platforms fall back to the
+  /// explicit `on_click`, so the cell still minimizes / zooms / closes.
+  fn caption_cell(
+    id: &'static str,
+    icon: IconName,
+    area: WindowControlArea,
+    muted: gpui_kit::Hsla,
+    ink: gpui_kit::Hsla,
+    hover: gpui_kit::Hsla,
+    close_bg: Option<gpui_kit::Hsla>,
+  ) -> impl IntoElement {
+    div()
+      .id(id)
+      .flex()
+      .items_center()
+      .justify_center()
+      .w(px(44.))
+      .h_full()
+      .text_size(px(12.))
+      .text_color(muted)
+      .window_control_area(area)
+      .hover(move |this| match close_bg {
+        Some(danger) => this.bg(danger).text_color(white()),
+        None => this.bg(hover).text_color(ink),
+      })
+      .when(!cfg!(target_os = "windows"), move |this| {
+        this.on_click(move |_, window, _| match area {
+          WindowControlArea::Min => window.minimize_window(),
+          WindowControlArea::Max => window.zoom_window(),
+          WindowControlArea::Close => window.remove_window(),
+          WindowControlArea::Drag => {}
+        })
+      })
+      .child(Icon::new(icon))
   }
 }
 

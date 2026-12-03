@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio · 标题栏与窗口控制 · 设计稿 0003</title>
+<style>
+  :root{
+    --page:#F3F1EA;
+    --paper:#FAF8F3;
+    --paper-2:#F4F0E7;
+    --raised:#FFFFFF;
+    --canvas:#FFFFFF;
+    --ink:#211F1A;
+    --ink-2:#56514A;
+    --ink-3:#6F695C;
+    --ink-4:#A79E8E;
+    --line:#E7E1D5;
+    --line-soft:#EFEAE0;
+    --hover:#F2EEE6;
+    --brass:#9A6B2F;
+    --brass-weak:rgba(154,107,47,.28);
+    --danger:#C42B1C;
+    --danger-active:#B1271A;
+    --mono:"Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+    --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  }
+  [data-theme="dark"]{
+    --page:#191817;
+    --paper:#211E1B;
+    --paper-2:#2A2621;
+    --raised:#2E2B25;
+    --canvas:#2C2E30;
+    --ink:#E8E5DD;
+    --ink-2:#B5AFA3;
+    --ink-3:#9A9386;
+    --ink-4:#6E685D;
+    --line:#3C3830;
+    --line-soft:#332F29;
+    --hover:#2C2823;
+    --brass:#D29B46;
+    --brass-weak:rgba(210,155,70,.38);
+    --danger:#C42B1C;
+    --danger-active:#B1271A;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--page);color:var(--ink);font-family:var(--ui);
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  .page{max-width:1240px;margin:0 auto;padding:56px 40px 96px}
+  .eyebrow{font-size:11px;color:var(--ink-3);margin:0 0 10px}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0 0 10px}
+  .lede{font-size:13.5px;line-height:1.75;color:var(--ink-2);margin:0;max-width:70ch}
+  .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:32px;
+    padding-bottom:28px;border-bottom:1px solid var(--line)}
+  .stamp{font-family:var(--mono);font-size:11px;color:var(--ink-3);text-align:right;line-height:1.9;
+    white-space:nowrap;padding-top:4px}
+  .theme-toggle{border:1px solid var(--line);background:var(--paper);color:var(--ink-2);
+    height:26px;padding:0 10px;border-radius:5px;font:inherit;font-size:11.5px;cursor:pointer;margin-top:12px}
+  .theme-toggle:hover{background:var(--hover);color:var(--ink)}
+
+  h2{font-size:12px;font-weight:600;color:var(--ink-2);margin:44px 0 14px}
+  h2 span{font-family:var(--mono);font-size:10px;color:var(--ink-4);margin-left:8px;font-weight:400}
+  h3{font-size:12px;font-weight:600;margin:0 0 10px;color:var(--ink-2)}
+
+  /* direction */
+  .dir{display:grid;grid-template-columns:120px 1fr;gap:0;border-top:1px solid var(--line);margin-top:18px}
+  .dir dt,.dir dd{margin:0;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12.5px;line-height:1.65}
+  .dir dt{color:var(--ink-3);font-size:11.5px;padding-top:13px}
+  .dir dd{color:var(--ink)}
+  .dir dd b{font-weight:600}
+
+  /* the bar, both versions */
+  .bar{display:flex;align-items:center;height:36px;background:var(--paper);
+    border-bottom:1px solid var(--line);padding-left:12px;position:relative;width:100%;min-width:0}
+  .brand{font-size:13px;font-weight:600;color:var(--ink);flex:none}
+  .vsep{width:1px;height:16px;background:var(--line);flex:none;margin:0 12px}
+  .actions{display:flex;align-items:center;gap:4px;flex:none}
+  .action{height:28px;padding:0 8px;border:0;background:none;border-radius:5px;
+    font:500 12.5px/1 var(--ui);color:var(--ink-2);display:flex;align-items:center;gap:4px;
+    cursor:default;white-space:nowrap}
+  .action:hover,.action.is-hover{background:var(--hover);color:var(--ink)}
+  .action.is-open{background:var(--hover);color:var(--ink)}
+  .action .i{width:12px;height:12px;color:var(--ink-3);stroke-width:1.6}
+  .drag{flex:1;min-width:24px;height:100%}
+  .theme-btn{width:28px;height:28px;border:0;background:none;border-radius:5px;color:var(--ink-3);
+    display:flex;align-items:center;justify-content:center;flex:none;padding:0;cursor:default}
+  .theme-btn:hover{background:var(--hover);color:var(--ink)}
+  .theme-btn .i{width:16px;height:16px;stroke-width:1.5}
+  .cap-sep{margin:0 0 0 10px}
+  .captions{display:flex;align-items:stretch;height:100%;flex:none}
+  .cap{width:44px;height:100%;border:0;background:none;padding:0;display:flex;align-items:center;
+    justify-content:center;color:var(--ink-2);cursor:default}
+  .cap .i{width:12px;height:12px;stroke-width:1.25}
+  .cap:hover,.cap.is-hover{background:var(--hover);color:var(--ink)}
+  .cap.close:hover,.cap.close.is-hover{background:var(--danger);color:#fff}
+
+  /* the shipped 34 px bar */
+  .bar--current{height:34px}
+  .bar--current .vsep{margin:0 8px}
+  .bar--current .action{height:26px}
+  .bar--current .theme-btn{width:26px;height:26px}
+  .bar--current .cap-sep{display:none}
+  .bar--current .cap{width:34px;height:34px}
+  .bar--current .cap .i{width:14px;height:14px;stroke-width:1.4}
+
+  /* specimens */
+  .specimen{margin-top:18px}
+  .specimen-head{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+  .specimen-head b{font-size:12px}
+  .specimen-head span{font-family:var(--mono);font-size:10.5px;color:var(--ink-3)}
+  .specimen-head .pill{font-family:var(--mono);font-size:10px;padding:2px 6px;border-radius:3px;
+    border:1px solid var(--line);color:var(--ink-3);background:var(--paper)}
+  .bar-host{padding-top:20px;position:relative;border:1px solid var(--line);border-radius:8px;
+    overflow:hidden;background:var(--paper)}
+  .marker{position:absolute;top:4px;z-index:3;font:600 10px var(--mono);color:var(--danger);
+    background:var(--page);padding:1px 4px;border-radius:3px}
+  .marker::after{content:"";position:absolute;left:50%;top:100%;height:10px;width:1px;
+    background:var(--danger);opacity:.45}
+  .legend{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+  .legend li{position:relative;padding-left:22px;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
+  .legend li b{position:absolute;left:0;top:1px;font:600 10px var(--mono);color:var(--danger)}
+  code{font-family:var(--mono);font-size:11px;color:var(--ink);background:var(--paper-2);
+    padding:1px 4px;border-radius:3px}
+
+  /* dimension ruler */
+  .dim{position:relative;height:16px;display:flex;align-items:center;justify-content:center;
+    border-left:1px solid var(--brass-weak);border-right:1px solid var(--brass-weak)}
+  .dim::before{content:"";position:absolute;left:0;right:0;top:8px;border-top:1px solid var(--brass-weak)}
+  .dim b{position:relative;z-index:1;background:var(--paper);padding:0 4px;
+    font:400 10px var(--mono);color:var(--ink-3)}
+  .ruler{display:flex;justify-content:center;margin:6px auto 0;width:132px}
+
+  /* window context */
+  .window{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--canvas)}
+  .tabs{height:36px;display:flex;align-items:flex-end;gap:2px;padding:0 10px;
+    background:var(--paper);border-bottom:1px solid var(--line)}
+  .tab{height:29px;display:flex;align-items:center;gap:6px;padding:0 12px;border:1px solid transparent;
+    border-bottom:0;border-radius:6px 6px 0 0;color:var(--ink-3);font-size:12px}
+  .tab.active{background:var(--canvas);border-color:var(--line);color:var(--ink);
+    margin-bottom:-1px;padding-bottom:1px;font-weight:500}
+  .win-body{display:flex;height:190px}
+  .win-side{width:272px;flex:none;border-right:1px solid var(--line);background:var(--paper);
+    padding:10px 12px;min-width:0}
+  .win-canvas{flex:1;min-width:0;display:flex;flex-direction:column}
+  .win-search{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;
+    background:var(--paper-2);color:var(--ink-3);font-size:12px}
+  .win-row{display:flex;align-items:center;gap:8px;height:28px;padding:0 4px;font-size:12px;color:var(--ink-2)}
+  .win-row .i{width:13px;height:13px;color:var(--ink-3)}
+  .win-row .meta{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--ink-4)}
+  .win-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:6px;color:var(--ink-3);font-size:11.5px;background:var(--canvas)}
+  @media (max-width:900px){
+    .states,.anatomy{grid-template-columns:1fr}
+    .page{padding:40px 20px 72px}
+    .page-head{flex-direction:column;gap:16px}
+    .stamp{text-align:left}
+  }
+
+  /* anatomy */
+  .anatomy{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:16px;margin-top:6px}
+  .card{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:14px 14px 12px}
+  .card .stage{height:96px;display:flex;align-items:center;justify-content:center;
+    background:var(--canvas);border:1px solid var(--line-soft);border-radius:6px;overflow:hidden}
+  .card .stage.tall{height:150px;align-items:flex-start;padding-top:6px}
+  .card p{margin:10px 0 0;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
+  .card p b{color:var(--ink-2);font-weight:500}
+
+  /* state grid */
+  .states{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .state-card{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:14px}
+  .state-card h3{margin-bottom:8px}
+  .state-card .stage{position:relative;height:64px;background:var(--canvas);border:1px solid var(--line-soft);
+    border-radius:6px;overflow:hidden}
+  .state-card .stage.tall{height:164px}
+  .state-card .caption{margin:8px 0 0;font-size:11.5px;line-height:1.65;color:var(--ink-3)}
+  .state-card .bar{border-bottom:0}
+  .menu{position:absolute;left:70px;top:44px;width:184px;background:var(--raised);
+    border:1px solid var(--line);border-radius:7px;padding:4px;
+    box-shadow:0 12px 32px -18px rgba(35,29,18,.35);z-index:2}
+  .menu-item{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:4px;
+    font-size:12px;color:var(--ink-2)}
+  .menu-item:hover{background:var(--hover);color:var(--ink)}
+  .menu-item .i{width:14px;height:14px;color:var(--ink-3);stroke-width:1.5}
+
+  /* spec table */
+  table.spec{width:100%;border-collapse:collapse;margin-top:6px;font-size:12px}
+  table.spec th{font-size:10.5px;font-weight:500;color:var(--ink-4);text-align:left;padding:0 12px 8px 0;
+    border-bottom:1px solid var(--line);font-family:var(--mono)}
+  table.spec td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line-soft);vertical-align:top;
+    line-height:1.6;color:var(--ink-2)}
+  table.spec td:first-child{color:var(--ink);font-weight:500;white-space:nowrap}
+  table.spec code,pre code{font-family:var(--mono);font-size:11px;color:var(--ink);background:var(--paper-2);
+    padding:1px 4px;border-radius:3px}
+  .swatch{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;
+    border:1px solid rgba(0,0,0,.08);margin-right:4px}
+
+  /* implementation */
+  .impl{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:16px 18px}
+  .impl p{margin:0 0 10px;font-size:12.5px;line-height:1.8;color:var(--ink-2)}
+  .impl p:last-child{margin-bottom:0}
+  .impl b{color:var(--ink);font-weight:600}
+  pre{margin:10px 0 0;padding:12px 14px;background:var(--paper-2);border-radius:6px;overflow:auto;
+    font-family:var(--mono);font-size:11px;line-height:1.7;color:var(--ink-2)}
+  pre .k{color:var(--brass);font-weight:500}
+
+  footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);display:flex;
+    justify-content:space-between;font:10.5px var(--mono);color:var(--ink-4)}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+  .i{stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-caret" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-min" viewBox="0 0 12 12"><path d="M3 6h6"/></symbol>
+  <symbol id="i-max" viewBox="0 0 12 12"><rect x="3" y="3" width="6" height="6"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 12 12"><rect x="2.5" y="4" width="5.5" height="5.5"/><path d="M4 2.5h5.5V8"/></symbol>
+  <symbol id="i-close" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1H6.7a2 2 0 0 0-1.9 1.4L3 19Z"/><path d="M4.8 12.4A1 1 0 0 1 5.8 11h14.4a1 1 0 0 1 1 1.2l-1.2 6a1 1 0 0 1-1 .8H4.2a1 1 0 0 1-1-1.2Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/></symbol>
+</svg>
+
+<main class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Folio · 设计稿 0003 · 标题栏 v4</p>
+      <h1>标题栏与窗口控制</h1>
+      <p class="lede">标题栏只有三件事：说明这是 Folio、提供打开 / 新建 / 导入、以及承载系统提供的
+        最小化 / 最大化 / 关闭。前两组是应用动作，最后一组是系统部件——它们不该长成同一种按钮。</p>
+    </div>
+    <div>
+      <div class="stamp">0003_titlebar_menu.html<br>2026-12-04 · 供实现对照</div>
+      <button class="theme-toggle" id="themeToggle" type="button">切换深色</button>
+    </div>
+  </header>
+
+  <dl class="dir">
+    <dt>产品</dt><dd>给本地数据工作者的轻量浏览器：打开 csv / parquet / xlsx / duckdb，看数、写 SQL。</dd>
+    <dt>性格</dt><dd><b>安静、精确、略带纸感</b>——长时间盯着表格，chrome 不能抢话。</dd>
+    <dt>世界</dt><dd>账本与黄铜刻度：暖纸色的底，铜色只出现在刻度、焦点和“当前数据源”。</dd>
+    <dt>重点</dt><dd>表格与结果区是唯一的高光；标题栏只负责方位与入口，不参与叙事。</dd>
+    <dt>签名</dt><dd>2×16 的铜色刻度条 + 等宽字号的元信息（N 表 / N 列、耗时、行数）。</dd>
+  </dl>
+
+  <h2 id="compare">对照 <span>同一把尺子：现在的 34 px 与提案的 36 px</span></h2>
+
+  <div class="specimen" id="current">
+    <div class="specimen-head"><b>现状</b><span>34 px · 窗口按钮 34×34 · 图标 14 · 主题按钮 26×26</span>
+      <span class="pill">shipped</span></div>
+    <div class="bar-host">
+      <span class="marker" style="right:150px">1</span>
+      <span class="marker" style="right:52px">2</span>
+      <div class="bar bar--current">
+        <div class="brand">Folio</div>
+        <span class="vsep"></span>
+        <div class="actions">
+          <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+          <button class="action" type="button">新建</button>
+          <button class="action" type="button">导入</button>
+        </div>
+        <div class="drag"></div>
+        <button class="theme-btn" type="button" title="切换主题"><svg class="i"><use href="#i-moon"/></svg></button>
+        <div class="captions">
+          <button class="cap" type="button" title="最小化"><svg class="i"><use href="#i-min"/></svg></button>
+          <button class="cap" type="button" title="最大化"><svg class="i"><use href="#i-max"/></svg></button>
+          <button class="cap close" type="button" title="关闭"><svg class="i"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <ol class="legend">
+      <li><b>1</b> 主题按钮和三个窗口按钮之间没有间距（只有图标自身的留白）：四种图标读成同一组，分不清“应用动作”与“系统按钮”。</li>
+      <li><b>2</b> 窗口按钮的宽被写死为标题栏高度（34 px），与 26 px 的应用按钮只差一档；Windows 的惯例是更宽的贴边条。</li>
+      <li><b>3</b> 最小化 / 最大化 / 关闭静止时同为灰线，只有悬停才见差异；图标 14 px、描边 1.4，在浅底上偏细。</li>
+      <li><b>4</b> 标题栏 34 px 里放 26 px 的文字按钮，上下各只剩 4 px；比 36 px 的标签栏更紧，顶栏看起来偏薄。</li>
+    </ol>
+  </div>
+
+  <div class="specimen" id="proposal">
+    <div class="specimen-head"><b>提案 v4</b><span>36 px · 窗口按钮 44×36 · 图标 12 · 应用动作 28</span>
+      <span class="pill">proposed</span></div>
+    <div class="bar-host">
+      <span class="marker" style="right:132px">4</span>
+      <span class="marker" style="right:60px">3</span>
+      <div class="bar">
+        <div class="brand">Folio</div>
+        <span class="vsep"></span>
+        <div class="actions">
+          <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+          <button class="action" type="button">新建</button>
+          <button class="action" type="button">导入</button>
+        </div>
+        <div class="drag"></div>
+        <button class="theme-btn" type="button" title="切换主题"><svg class="i"><use href="#i-moon"/></svg></button>
+        <span class="vsep cap-sep"></span>
+        <div class="captions">
+          <button class="cap" type="button" title="最小化"><svg class="i"><use href="#i-min"/></svg></button>
+          <button class="cap" type="button" title="最大化"><svg class="i"><use href="#i-max"/></svg></button>
+          <button class="cap close" type="button" title="关闭"><svg class="i"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <ol class="legend">
+      <li><b>3</b> 三个窗口按钮改成 <code>44×36</code> 的贴边格子：占满标题栏高度、方角、悬停铺满整格，是系统部件的形状。</li>
+      <li><b>4</b> 主题按钮与窗口按钮之间加一条 <code>1×16</code> 竖线：应用区到系统区在这里交界；标题栏升到 36 px，给 28 px 按钮留出上下 4 px，与标签栏同高。</li>
+    </ol>
+  </div>
+
+  <h2>解剖 <span>应用动作 28 px（圆角） / 主题 28×28 / 窗口控制 44×36（方角、贴边）</span></h2>
+  <div class="anatomy">
+    <div class="card">
+      <h3>应用动作</h3>
+      <div class="stage">
+        <div class="actions">
+          <button class="action is-hover" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+          <button class="action" type="button">新建</button>
+          <button class="action" type="button">导入</button>
+        </div>
+      </div>
+      <p><b>28 px 高 · 圆角 5 · 文字 12.5/500</b>；悬停是暖纸底色块。它们属于文档，不属于窗口。</p>
+    </div>
+    <div class="card">
+      <h3>主题</h3>
+      <div class="stage">
+        <button class="theme-btn is-hover" type="button" style="background:var(--hover);color:var(--ink)">
+          <svg class="i"><use href="#i-moon"/></svg>
+        </button>
+      </div>
+      <p><b>28×28 · 图标 16</b>；全应用唯一的主题入口，位于系统区左侧，不与窗口按钮混排。</p>
+    </div>
+    <div class="card">
+      <h3>窗口控制</h3>
+      <div class="stage">
+        <div class="captions" style="height:36px">
+          <button class="cap" type="button" title="最小化"><svg class="i"><use href="#i-min"/></svg></button>
+          <button class="cap is-hover" type="button" title="最大化"><svg class="i"><use href="#i-max"/></svg></button>
+          <button class="cap close is-hover" type="button" title="关闭"><svg class="i"><use href="#i-close"/></svg></button>
+        </div>
+      </div>
+      <div class="ruler">
+        <span class="dim" style="width:44px"><b>44</b></span>
+        <span class="dim" style="width:44px"><b>44</b></span>
+        <span class="dim" style="width:44px"><b>44</b></span>
+      </div>
+      <p><b>44×36 · 图标 12 / 描边 1.25</b>；格子之间无间隙，最右一格贴住窗口边缘，关闭悬停 <span class="swatch" style="background:#C42B1C"></span><code>#C42B1C</code>。</p>
+    </div>
+  </div>
+
+  <h2>上下文 <span>36 px 标题栏；侧栏与标签栏都从它下沿开始，窗口按钮贴住右上角</span></h2>
+  <div class="window" id="context">
+    <div class="bar">
+      <div class="brand">Folio</div>
+      <span class="vsep"></span>
+      <div class="actions">
+        <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+        <button class="action" type="button">新建</button>
+        <button class="action" type="button">导入</button>
+      </div>
+      <div class="drag"></div>
+      <button class="theme-btn" type="button" title="切换主题"><svg class="i"><use href="#i-moon"/></svg></button>
+      <span class="vsep cap-sep"></span>
+      <div class="captions">
+        <button class="cap" type="button" title="最小化"><svg class="i"><use href="#i-min"/></svg></button>
+        <button class="cap" type="button" title="最大化"><svg class="i"><use href="#i-max"/></svg></button>
+        <button class="cap close" type="button" title="关闭"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div class="win-body">
+      <aside class="win-side">
+        <div class="win-search"><svg class="i" style="width:13px;height:13px"><use href="#i-search"/></svg>搜索数据源和表</div>
+        <div class="win-row" style="margin-top:6px"><svg class="i"><use href="#i-file"/></svg>结果.csv<span class="meta">12 列</span></div>
+        <div class="win-row" style="padding-left:22px">year<span class="meta">BIGINT</span></div>
+        <div class="win-row" style="padding-left:22px">voucher number<span class="meta">VARCHAR</span></div>
+      </aside>
+      <div class="win-canvas">
+        <div class="tabs">
+          <div class="tab active">t1</div>
+          <div class="tab">查询 1</div>
+        </div>
+        <div class="win-main">
+          <span>从左侧选一个表开始浏览</span>
+          <span style="font-family:var(--mono);font-size:10.5px;color:var(--ink-4)">Ctrl-N 新建查询 · 双击表名直接打开</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>状态 <span>悬停、最大化、菜单、深色</span></h2>
+  <div class="states">
+    <div class="state-card">
+      <h3>常态</h3>
+      <div class="stage">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-moon"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="caption">静止时三个窗口按钮是同一档灰线；大小与位置负责“这是系统部件”。</p>
+    </div>
+
+    <div class="state-card">
+      <h3>悬停 · 最小化</h3>
+      <div class="stage">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-moon"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap is-hover" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="caption">悬停铺满 44×36 整格，方角；与应用动作的 5 px 圆角、28 px 高度形成明确分工。</p>
+    </div>
+
+    <div class="state-card">
+      <h3>悬停 · 关闭</h3>
+      <div class="stage">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-moon"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close is-hover" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="caption">关闭沿用 Windows 的 <code>#C42B1C</code>；只有它带语义色，其余悬停保持中性。</p>
+    </div>
+
+    <div class="state-card">
+      <h3>已最大化</h3>
+      <div class="stage">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-moon"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button" title="还原"><svg class="i"><use href="#i-restore"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="caption">最大化后中间格切成“还原”：两个错位的方框，与单框的最大化区分开。</p>
+    </div>
+
+    <div class="state-card">
+      <h3>打开菜单</h3>
+      <div class="stage tall">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action is-open" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-moon"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div class="menu">
+          <div class="menu-item"><svg class="i"><use href="#i-folder-open"/></svg>打开文件</div>
+          <div class="menu-item"><svg class="i"><use href="#i-folder"/></svg>打开文件夹</div>
+        </div>
+      </div>
+      <p class="caption">菜单只属于「打开」：两个入口收在一个下拉里，省略号表示还会弹系统对话框。</p>
+    </div>
+
+    <div class="state-card" data-theme="dark">
+      <h3>深色</h3>
+      <div class="stage">
+        <div class="bar">
+          <div class="brand">Folio</div>
+          <span class="vsep"></span>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn" type="button"><svg class="i"><use href="#i-sun"/></svg></button>
+          <span class="vsep cap-sep"></span>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <p class="caption">深色下标题栏与侧栏同色；分割线 <code>#3C3830</code>，窗口按钮仍是中性灰，关闭悬停红不变。</p>
+    </div>
+  </div>
+
+  <h2>规格 <span>落地时按这张表</span></h2>
+  <table class="spec">
+    <thead><tr><th>元素</th><th>尺寸 / 间距</th><th>颜色 / 字</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>标题栏</td><td>高 36 · 左内边距 12 · 右 0</td><td>底 <code>--paper</code> · 下沿 1 px <code>--line</code></td><td>与右侧标签栏同高；系统按钮贴右边，不留右内边距</td></tr>
+      <tr><td>品牌</td><td>文字宽 · 右 12</td><td>13 / 600 · <code>--ink</code></td><td>纯文字，不加图标</td></tr>
+      <tr><td>竖分隔线</td><td>1×16 · 品牌两侧 12；系统区左 10 / 右 0</td><td><code>--line</code></td><td>品牌与应用动作之间；系统区那条贴着第一个格子，作为分区边界</td></tr>
+      <tr><td>应用动作</td><td>高 28 · 内边距 0 8 · 圆角 5 · 间隙 4</td><td>12.5 / 500 · <code>--ink-2</code> → 悬停 <code>--ink</code></td><td>打开带 12 px caret；悬停底色 <code>--hover</code>；4 px 让三个色块不粘在一起</td></tr>
+      <tr><td>主题按钮</td><td>28×28 · 圆角 5 · 距系统区分组线 10</td><td>图标 16 / 1.5 · <code>--ink-3</code></td><td>唯一主题入口；10 px + 图标留白 6 = 格内留白 16，分隔线两侧视觉间距相等</td></tr>
+      <tr><td>窗口按钮组</td><td>44×36 ×3 · 间隙 0 · 贴右边</td><td>图标 12 / 1.25 · <code>--ink-2</code></td><td>方角、满高；悬停铺满整格；格距 44，比应用动作宽，但不再松散</td></tr>
+      <tr><td>最小化 / 最大化悬停</td><td>—</td><td>底 <code>--hover</code> · 图标 <code>--ink</code></td><td>保持中性，不引入第二种强调色</td></tr>
+      <tr><td>关闭悬停</td><td>—</td><td>底 <span class="swatch" style="background:#C42B1C"></span><code>#C42B1C</code> · 图标 <code>#fff</code></td><td>按下 <code>#B1271A</code>；深色同值</td></tr>
+      <tr><td>最大化态</td><td>—</td><td>—</td><td>中间格换成“还原”双框图标</td></tr>
+      <tr><td>拖拽区</td><td>flex 1 · 至少 24</td><td>—</td><td>整条标题栏（除按钮）都是拖拽区，双击最大化</td></tr>
+    </tbody>
+  </table>
+
+  <h2>落地 <span>gpui-kit 0.11 的硬限制与改法</span></h2>
+  <div class="impl">
+    <p><b>限制：</b>Kit 的 <code>TitleBar</code> 会自动在右侧追加自己的三个窗口按钮，宽度写死为
+      <code>TITLE_BAR_HEIGHT</code>（34 px），没有参数能改成 44×36，也没有开关能隐藏它们。</p>
+    <p><b>改法：</b>保留 <code>TitleBar::window_options()</code>（透明 caption + 应用自持拖拽），
+      但不再用 Kit 的 <code>TitleBar</code> 容器，改为自己画一条 36 px 的行；Windows 上的点击由系统按
+      <code>WindowControlArea</code> 派发，不需要自己调 <code>zoom_window</code> / <code>minimize_window</code>。</p>
+    <pre><span class="k">div</span>().h(px(36.))
+  .window_control_area(WindowControlArea::Drag)   // 空白处：拖拽 + 双击最大化
+  .child(brand_and_actions)                       // 28 px 应用按钮
+  .child(theme_button)                            // 28×28
+  .child(vsep)                                    // 1×16
+  .child(caption(WindowControlArea::Min, IconName::WindowMinimize, 44.))
+  .child(caption(WindowControlArea::Max, IconName::WindowMaximize, 44.))
+  .child(caption(WindowControlArea::Close, IconName::WindowClose, 44.))</pre>
+    <p><b>注意：</b>标题栏从 34 升到 36 后，要把内容区高度同步减去 2；关闭悬停红用系统值
+      <code>#C42B1C</code>，不要用主题的 danger（它更暗，和系统语义不一致）。深色只需要换
+      <code>--paper / --line / --ink</code>，窗口按钮尺寸不变。</p>
+  </div>
+
+  <footer>
+    <span>Folio · 设计稿 0003 · 标题栏与窗口控制</span>
+    <span>36 px bar · 44×36 captions · 28 px actions</span>
+  </footer>
+</main>
+
+<script>
+  const root = document.documentElement;
+  const btn = document.getElementById('themeToggle');
+  btn.addEventListener('click', () => {
+    const dark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+    btn.textContent = dark ? '切换深色' : '切换浅色';
+  });
+</script>
+</body>
+</html>

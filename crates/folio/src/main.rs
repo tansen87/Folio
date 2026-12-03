@@ -231,18 +231,23 @@ fn install_borderless_frame() {
       }
     }
 
-    // SAFETY: `previous` is the window procedure GPUI installed before this subclass.
-    let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
-
+    // Borderless hook. With `wparam != 0`, `rgrc[0]` on entry is the **proposed new window
+    // rect**; the client area must equal it, minus the frame when maximized (Windows inflates a
+    // maximized window past the monitor by the frame thickness).
+    //
+    // Read `rgrc[0]` before chaining: GPUI's procedure rewrites it, and `GetWindowRect` still
+    // returns the rect from *before* the resize. Using that old rect made a maximized window
+    // keep its previous client size (and restoring pushed the maximized rect into the restored
+    // window), so the shell never filled the screen.
     if msg == WM_NCCALCSIZE && wparam != 0 {
       // SAFETY: for `WM_NCCALCSIZE` with wparam != 0, lparam is an `NCCALCSIZE_PARAMS`.
       let params = unsafe { &mut *(lparam as *mut NCCALCSIZE_PARAMS) };
-      let mut rect = RECT::default();
-      // SAFETY: the window handle is live for the duration of the message.
-      unsafe { GetWindowRect(hwnd, &mut rect) };
+      let proposed = params.rgrc[0];
+      // SAFETY: `previous` is the window procedure GPUI installed before this subclass.
+      let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+
+      let mut rect = proposed;
       if unsafe { IsZoomed(hwnd) } != 0 {
-        // A maximized window extends past the monitor by the frame thickness; inset the
-        // client rect so content is not clipped at the edges.
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         // Sum the metric **values**, not the indices.
         let cx = unsafe {
@@ -259,9 +264,11 @@ fn install_borderless_frame() {
         rect.bottom -= cy;
       }
       params.rgrc[0] = rect;
-      return 0;
+      return result;
     }
-    result
+
+    // SAFETY: `previous` is the window procedure GPUI installed before this subclass.
+    unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) }
   }
 
   struct Search {
