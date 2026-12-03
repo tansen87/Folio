@@ -69,13 +69,13 @@ pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>>
     "file" => Arc::new(FileConnection {
       path: require_path(payload)?,
     }),
-    "duckdb" => Arc::new(DuckDbConnection {
-      path: payload
+    "duckdb" => Arc::new(DuckDbConnection::new(
+      payload
         .path
         .clone()
         .unwrap_or_else(|| ":memory:".to_string()),
-      cwd: payload.cwd.clone(),
-    }),
+      payload.cwd.clone(),
+    )),
     other => return Err(ServiceError::UnsupportedDialect(other.to_string())),
   };
   Ok(conn)

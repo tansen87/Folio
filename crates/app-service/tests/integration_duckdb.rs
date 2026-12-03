@@ -89,6 +89,30 @@ fn paging_windows_the_rows_and_keeps_total() {
   assert_eq!(page2.batch.num_rows(), 1);
 }
 
+/// Session restore starts the sidebar tree load and the active table tab's query at the same
+/// moment. Both open the same DuckDB file, and the loser used to fail with
+/// `IO Error: Cannot open file ... File is already open in ... (PID)`. Opens are now serialized
+/// in `datasource`, so every reader gets the cached instance.
+#[test]
+fn concurrent_readers_share_one_file() {
+  let dir = tempfile::tempdir().unwrap();
+  let (_path, payload) = sample_db(&dir);
+  let service = DbService::new();
+
+  std::thread::scope(|scope| {
+    for _ in 0..4 {
+      scope.spawn(|| {
+        for _ in 0..10 {
+          pollster::block_on(service.get_db(&payload))
+            .expect("tree load must not hit the file lock");
+          pollster::block_on(service.query_table("users", 10, 0, "", "", &payload))
+            .expect("table query must not hit the file lock");
+        }
+      });
+    }
+  });
+}
+
 #[test]
 fn where_and_order_by_are_applied() {
   let dir = tempfile::tempdir().unwrap();

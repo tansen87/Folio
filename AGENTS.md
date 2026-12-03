@@ -15,7 +15,7 @@ Rust + [GPUI](https://github.com/zed-industries/zed)(经 `gpui-kit` 封装)渲�
 
 当前处于 **Tauri → GPUI 迁移**的中段: P0(可行性)、P1(只读浏览)、P2(SQL 编辑 + 写入)已完成, 
 P3(增强功能)/ P4(系统集成)/ P5(打包)未做.仓库里 `src/`、`src-tauri/` 已被移除, 
-README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代码和 `docs/` 为准**.
+README 已按 P1/P2 现状重写(含截图), 但验收与架构仍**以代码和 `docs/` 为准**.
 
 关键含义: 这不是"随便加功能的普通 Rust 项目", **每个模块都对应迁移文档的某一节**.
 动手前先找到对应章节, 读它的约束, 比读代码更快.
@@ -249,6 +249,13 @@ cargo clippy --workspace --all-targets -- -D warnings
     `WM_NCLBUTTONDOWN` 转给 `DefWindowProc`(GPUI 会吞掉), 否则窗口没法拖边缩放. `WS_THICKFRAME` 要保留.
     计算客户区必须用 `NCCALCSIZE_PARAMS.rgrc[0]`(进入消息时的拟议新窗口矩形) 并在转调 GPUI 之前读出;
     `GetWindowRect` 此刻仍是**旧**矩形, 用它会让最大化保留旧客户区、还原时又塞进最大化矩形, 表现为"没法全屏".
+14. **同一个 DuckDB 文件不能同时有两个活句柄**: `DuckDbConnection::connect()` 每次操作都新开一个句柄,
+    DuckDB 对同一文件拒绝第二个(`IO Error ... File is already open in ... (PID)`, 报的还是自己进程的 PID;
+    实例缓存只在 open 返回后才登记, 挡不住并发). 会话恢复时"侧栏结构加载"与"激活表查询"并发正是这种情形.
+    现由 `DuckDbConnection::op_lock` 串行化同一数据源的每次操作, `DbService::connection` 在缓存锁内完成
+    "查 + 建 + 插"(否则同一 key 会拿到两个对象、两把锁). 别把锁挪进 `connect()`, 也别在持锁时再调
+    `self.query`(`show_column` 就是为此刻意内联查询的). 回归用例: `app-service/tests/integration_duckdb.rs`
+    的 `concurrent_readers_share_one_file`.
 
 ## 8. 文档地图(按需读, 不要通读 1300 行)
 
@@ -285,8 +292,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - 打包、签名、自动更新(P5)
 - **CI 未配置**: 三平台构建与 lint 全靠本地执行
 
-**已知脏点**: `README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`;
-`app-ui` 对 `datasource` 有一处类型级依赖(见 3.1);`datasource` 曾有 11 处历史 clippy 告警, 
+**已知脏点**: `app-ui` 对 `datasource` 有一处类型级依赖(见 3.1);`datasource` 曾有 11 处历史 clippy 告警, 
 已在 P2 收尾时清零--新增告警不要靠 `allow` 压掉, 修掉或用 `#[expect]` 并写明原因.
 `tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
 并用自己的 `Integer(i)` 当元素 id, `debug_selector` 不再注册, `drag_to("a-tab", …)` 定位不到.

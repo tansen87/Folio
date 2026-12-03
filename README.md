@@ -1,22 +1,54 @@
-⚠️ Actively in Development and currently unstable ⚠️
-
-# Duckling
+# Folio
 
 English | [中文](./README.zh.md)
 
-Duckling is a lightweight desktop application for quickly browsing `parquet`/`csv` file data and various databases, written in Rust and rendered with [GPUI](https://github.com/zed-industries/zed) through `gpui-kit`.
-It supports [DuckDB](https://github.com/duckdb/duckdb)
+Folio is a lightweight local data browser for DuckDB databases and `csv` / `parquet` / `xlsx` files,
+written in Rust and rendered with [GPUI](https://github.com/zed-industries/zed) through `gpui-kit`.
+There is no web frontend: the whole interface is drawn on the GPU.
 
-Note: The current objective of this project is not to develop a fully functional database management tool, but rather to facilitate quick browsing of various types of data.
+The goal is fast browsing of local data, not a full database management tool - open a source, look at
+the data, run an ad-hoc query, export a slice, then get out of the way.
+
+> **Status**: P1 (read-only browsing) and P2 (SQL editing, export, CSV import) are complete.
+> Packaging, file associations and the AI panel are still on the roadmap.
+
+## Screenshots
+
+Light theme:
+
+![Folio, light theme](./docs/img/folio-light.png)
+
+Dark theme:
+
+![Folio, dark theme](./docs/img/folio-dark.png)
+
+## Features
+
+- **Data sources** - DuckDB databases, folders, and single `csv` / `parquet` / `xlsx` files. Every
+  source goes into one merged sidebar tree with cross-source search and per-source close.
+- **Data grid** - paging (500 rows per page), header sorting, and column widths measured from the
+  actual text instead of guessed from Arrow types.
+- **SQL editor** - syntax highlighting, completion for tables / columns / file paths, formatter,
+  `Ctrl`-`Enter` to run, and export of the current statement to `csv` / `parquet` / `xlsx`.
+- **CSV import** - chunked import into DuckDB with configurable delimiter / quote / escape.
+- **Tabs** - multiple tables and queries open side by side, drag to reorder.
+- **Session restore** - reopens the sources and tabs from the last run, including SQL text; query
+  results are intentionally not stored.
+- **Themes** - light / dark / follow-system with a hand-drawn 36 px title bar and a notification
+  centre in the status bar.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `crates/datasource/` | Data layer - DuckDB, CSV, Parquet and Excel read/write |
-| `crates/folio/` | GPUI desktop UI (currently a P0 feasibility scaffold) |
-| `docs/` | Migration plan and P0 verification report |
-| `scripts/verify-probes.sh` | One-shot run of the four feasibility probes |
+| `crates/datasource/` | Data layer: `duckdb` / `file` / `folder` dialects, SQL generation, export writers, shared DTOs |
+| `crates/app-service/` | Service layer: queries, export/import, settings, error classification, SQL completion - no `gpui` dependency |
+| `crates/app-ui/` | Views: root app, state, source tree, data grid, SQL editor, dialogs, theme |
+| `crates/folio/` | Binary entry point: window creation and the feasibility probes |
+| `docs/` | Design and migration documents, UI prototypes |
+| `scripts/verify-probes.sh` | Reproduces the four feasibility probes |
+
+Dependencies flow one way: `folio → app-ui → app-service → datasource`.
 
 ## Build
 
@@ -24,22 +56,40 @@ Note: The current objective of this project is not to develop a fully functional
 cargo build -p folio --profile spike
 ```
 
-The `spike` profile keeps dependencies fully optimized while the binary itself stays incrementally compilable, so performance checks are not distorted by debug builds.
+The `spike` profile keeps dependencies fully optimized while the binary itself stays incrementally
+compilable, so performance checks are not distorted by debug builds.
 
-## Usage
-
-Run the binary directly. `FOLIO_PROBE` swaps the app for one of the feasibility probes (see
-`scripts/verify-probes.sh`):
+## Run
 
 ```bash
-FOLIO_PROBE=hello   # empty window (default)
-FOLIO_PROBE=table   # 100k-row virtualized table
-FOLIO_PROBE=ime     # IME input fields
-FOLIO_PROBE=duckdb  # DuckDB async query
+cargo run -p folio
 ```
 
-See [docs/p0-report.md](./docs/p0-report.md) for the verification results and [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md) for the migration plan.
+Environment variables:
+
+| Variable | Effect |
+| --- | --- |
+| *(unset)* | Normal app |
+| `FOLIO_OPEN=<path>` | Open a `.duckdb` database, a folder or a single file at startup |
+| `FOLIO_PROBE=hello\|table\|ime\|duckdb` | Swap the window for one of the feasibility probes |
+| `RUST_LOG=info` | Logging via `env_logger` |
+
+## Test and lint
+
+```bash
+cargo test --workspace
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## Documentation
+
+- [Migration plan and architecture](./docs/tauri-to-gpui-migration.md) - the authoritative design document
+- [P0 feasibility report](./docs/p0-report.md) - measured performance, IME and blocking behaviour
+- [Title bar prototype](./docs/design/0003_titlebar_menu.html) - the HTML design study behind the current bar
 
 ## Windows note
 
-On Windows, DuckDB requires the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) as both a build-time and **runtime** dependency. If DuckDB-related functionality fails, this dependency is the likely cause.
+DuckDB requires the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+as both a build-time and a **runtime** dependency. If DuckDB-backed features fail unexpectedly, this
+dependency is the first thing to check.

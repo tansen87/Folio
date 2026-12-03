@@ -121,19 +121,24 @@ impl DbService {
   }
 
   /// Get (or build) a connection. No IO here, only map lookups and inserts.
+  ///
+  /// The map lock is held across the lookup and the build: building is a pure struct
+  /// construction, and two callers racing between "miss" and "insert" would otherwise get two
+  /// different connection objects for one source — each with its own operation lock, so two
+  /// DuckDB handles could still be opened on the same file at once.
   pub fn connection(&self, payload: &DialectPayload) -> Result<Arc<dyn Connection>> {
     let key = payload.key();
+    let mut cache = self
+      .connections
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    if let Ok(cache) = self.connections.lock()
-      && let Some(conn) = cache.get(&key)
-    {
+    if let Some(conn) = cache.get(&key) {
       return Ok(conn.clone());
     }
 
     let conn = build_connection(payload)?;
-    if let Ok(mut cache) = self.connections.lock() {
-      cache.insert(key, conn.clone());
-    }
+    cache.insert(key, conn.clone());
     Ok(conn)
   }
 
