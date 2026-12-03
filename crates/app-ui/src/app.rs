@@ -851,6 +851,19 @@ impl AppRoot {
       ThemePreference::Dark => "深色",
     }
   }
+
+  /// Icon for the theme entry.
+  ///
+  /// The entry cycles *modes*, so the glyph shows the mode rather than the resolved appearance:
+  /// with only sun/moon, "follow system" looked identical to whichever side the OS happened to
+  /// be on. System gets a cloud; light is the sun, dark is the moon.
+  fn theme_icon(&self, cx: &App) -> IconName {
+    match self.app.read(cx).settings.theme {
+      ThemePreference::System => IconName::Cloud,
+      ThemePreference::Light => IconName::Sun,
+      ThemePreference::Dark => IconName::Moon,
+    }
+  }
 }
 
 impl Render for AppRoot {
@@ -1016,7 +1029,6 @@ impl AppRoot {
   /// Windows the OS turns every `WindowControlArea` into a caption hit test - dragging,
   /// double-click maximize and the three control cells need no click handlers.
   fn render_title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let dark = theme::is_dark(cx);
     let maximized = window.is_maximized();
     let (paper, line, ink, muted, hover, danger) = {
       let theme = cx.theme();
@@ -1030,6 +1042,7 @@ impl AppRoot {
       )
     };
     let theme_label = self.theme_label(cx);
+    let theme_icon = self.theme_icon(cx);
 
     // Menu callbacks update the root later; keep handles instead of borrowing `self`.
     let file_root = cx.entity();
@@ -1128,7 +1141,7 @@ impl AppRoot {
           .with_size(gpui_kit::component::Size::Medium)
           .w(px(28.))
           .h(px(28.))
-          .icon(Icon::new(if dark { IconName::Sun } else { IconName::Moon }))
+          .icon(Icon::new(theme_icon))
           .tooltip(theme_label)
           .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
       )
