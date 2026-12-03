@@ -1104,22 +1104,30 @@ impl AppRoot {
   }
 
   /// One toast at the bottom centre; auto-dismiss is scheduled by the state observer.
+  ///
+  /// 480 wide (design said 380): the messages here are whole Chinese sentences - "已导入 N 行" or
+  /// a DuckDB error - and at 380 they wrapped to three lines whenever a column name appeared.
+  /// `max_w_full` keeps a toast inside a window narrowed below that.
+  ///
+  /// Icon and close sit on the first line (`items_start`, like the notification rows): a DuckDB
+  /// file-conflict message runs six lines, and centring them left the icon floating mid-card.
   fn render_toast(&self, notice: &Notice, cx: &mut Context<Self>) -> gpui_kit::Div {
     let (icon, color) = self.notice_visual(notice.level, cx);
     let id = notice.id;
 
     gpui_kit::component::h_flex()
-      .w(px(380.))
+      .w(px(480.))
+      .max_w_full()
       .px_3()
       .py_2()
       .gap_2()
-      .items_center()
+      .items_start()
       .rounded(cx.theme().radius_lg)
       .border_1()
       .border_color(cx.theme().border)
       .bg(cx.theme().popover)
       .shadow_lg()
-      .child(Icon::new(icon).small().text_color(color))
+      .child(Icon::new(icon).small().text_color(color).mt(px(2.)))
       .child(
         div()
           .flex_1()
