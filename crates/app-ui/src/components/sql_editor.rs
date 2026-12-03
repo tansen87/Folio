@@ -31,7 +31,7 @@
 use std::rc::Rc;
 
 use app_service::sql_completion::{
-  CompletionItem as SqlItem, CompletionKind, SqlCompletion, SuggestRequest,
+  CompletionItem as SqlItem, CompletionKind, SqlCompletion, SuggestRequest, open_string_tail,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::language_config::LanguageConfig;
@@ -229,7 +229,13 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
 
     let items: Vec<CompletionItem> = items
       .into_iter()
-      .map(|item| to_lsp_item(item, text, offset, prefix.len()))
+      .map(|item| match item.kind {
+        CompletionKind::File => {
+          let typed = open_string_tail(&sql, offset).unwrap_or_default();
+          to_lsp_file_item(item, &sql, text, offset, &typed)
+        }
+        _ => to_lsp_item(item, text, offset, prefix.len()),
+      })
       .collect();
 
     gpui_kit::Task::ready(Ok(CompletionResponse::Array(items)))
@@ -238,15 +244,17 @@ impl gpui_kit::component::input::CompletionProvider for SqlCompletionProvider {
   /// When to show the menu: the old `monacoConfig.ts` triggers on
   /// `['.', ' ', '(', "'", '"', '`', '\n']` plus "typing an identifier".
   ///
-  /// We keep the same set but drop `'` / `"` / '`' - in Kit these first hit the
-  /// auto-closing rules, and a menu there would block typing the string.
-  fn is_completion_trigger(&self, offset: usize, new_text: &str, cx: &mut App) -> bool {
-    let _ = cx;
-    let _ = offset;
+  /// `'` is added back only for non-duckdb sources: there the quote starts the table-name
+  /// literal of `read_csv_auto('…')`, so the menu offers the file paths. For a database
+  /// source the quote must stay a plain character and never block typing.
+  fn is_completion_trigger(&self, _offset: usize, new_text: &str, cx: &mut App) -> bool {
     if new_text.is_empty() {
       return false;
     }
     let ch = new_text.chars().last().unwrap_or_default();
+    if ch == '\'' {
+      return !(self.meta)(cx).files.is_empty();
+    }
     ch.is_alphanumeric() || ch == '_' || matches!(ch, '.' | '(' | '\n')
   }
 
@@ -311,6 +319,44 @@ fn lsp_kind(kind: CompletionKind) -> CompletionItemKind {
     CompletionKind::Keyword => CompletionItemKind::KEYWORD,
     CompletionKind::Function => CompletionItemKind::FUNCTION,
     CompletionKind::Database => CompletionItemKind::MODULE,
+    CompletionKind::File => CompletionItemKind::FILE,
+  }
+}
+
+/// LSP item for a csv / parquet / xlsx path inside a quoted literal.
+///
+/// The user has already typed the opening quote (and auto-closing usually added the closing one),
+/// so only the characters typed *after* the quote are replaced: the quotes stay where they are.
+/// If no closing quote follows the caret, one is appended so the literal stays valid.
+fn to_lsp_file_item(
+  item: SqlItem,
+  sql: &str,
+  text: &Rope,
+  offset: usize,
+  typed: &str,
+) -> CompletionItem {
+  let start = offset.saturating_sub(typed.len());
+  let insert = if sql.get(offset..).is_some_and(|rest| rest.starts_with('\'')) {
+    item.insert_text.clone()
+  } else {
+    format!("{}'", item.insert_text)
+  };
+
+  let edit = TextEdit {
+    range: LspRange {
+      start: position_of(text, start),
+      end: position_of(text, offset),
+    },
+    new_text: insert.clone(),
+  };
+
+  CompletionItem {
+    label: item.label,
+    kind: Some(CompletionItemKind::FILE),
+    detail: item.detail,
+    insert_text: Some(insert),
+    text_edit: Some(CompletionTextEdit::Edit(edit)),
+    ..Default::default()
   }
 }
 
@@ -414,5 +460,72 @@ mod tests {
     assert_eq!(item.insert_text.as_deref(), Some("email"));
     assert_eq!(item.detail.as_deref(), Some("VARCHAR"));
     assert_eq!(item.kind, Some(CompletionItemKind::FIELD));
+  }
+
+  fn file_item(insert: &str) -> SqlItem {
+    SqlItem {
+      label: insert.into(),
+      kind: CompletionKind::File,
+      insert_text: insert.into(),
+      detail: None,
+    }
+  }
+
+  /// Auto-closing already added the closing quote; the path goes between the two quotes and no
+  /// quote is inserted again (otherwise `''path''`).
+  #[test]
+  fn file_path_is_inserted_between_the_auto_closed_quotes() {
+    let sql = "select * from read_csv_auto('')";
+    let text = Rope::from(sql);
+    let quote = sql.find('\'').unwrap();
+    let offset = quote + 1;
+
+    let item = to_lsp_file_item(file_item("C:/data/a.csv"), sql, &text, offset, "");
+
+    assert_eq!(item.kind, Some(CompletionItemKind::FILE));
+    let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+      panic!("文件路径项必须带 text_edit, 否则只会插入到光标处");
+    };
+    assert_eq!(edit.range.start.character as usize, offset);
+    assert_eq!(edit.range.end.character as usize, offset);
+    assert_eq!(edit.new_text, "C:/data/a.csv");
+  }
+
+  /// Without an auto-inserted closer the literal would stay open, so one is appended.
+  #[test]
+  fn file_path_appends_a_closing_quote_when_missing() {
+    let sql = "select * from read_csv_auto('";
+    let text = Rope::from(sql);
+
+    let item = to_lsp_file_item(file_item("C:/data/a.csv"), sql, &text, sql.len(), "");
+
+    let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+      panic!("文件路径项必须带 text_edit");
+    };
+    assert_eq!(edit.new_text, "C:/data/a.csv'");
+  }
+
+  /// Characters typed after the quote are replaced, not kept in front of the path.
+  #[test]
+  fn file_path_replaces_the_typed_fragment() {
+    let sql = "select * from read_csv_auto('par')";
+    let text = Rope::from(sql);
+    let quote = sql.find('\'').unwrap();
+    let offset = quote + 1 + "par".len();
+
+    let item = to_lsp_file_item(
+      file_item("C:/data/sub/b.parquet"),
+      sql,
+      &text,
+      offset,
+      "par",
+    );
+
+    let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+      panic!("文件路径项必须带 text_edit");
+    };
+    assert_eq!(edit.range.start.character as usize, quote + 1);
+    assert_eq!(edit.range.end.character as usize, offset);
+    assert_eq!(edit.new_text, "C:/data/sub/b.parquet");
   }
 }

@@ -10,7 +10,7 @@ use walkdir::WalkDir;
 use crate::dialect::Connection;
 use crate::dialect::duckdb::duckdb_sync;
 use crate::types::{Metadata, RawArrowData, TreeNode};
-use crate::utils::detect_separator;
+use crate::utils::{column_nodes, detect_separator};
 
 #[derive(Debug, Default)]
 pub struct FolderConnection {
@@ -21,7 +21,13 @@ pub struct FolderConnection {
 #[async_trait]
 impl Connection for FolderConnection {
   async fn get_db(&self) -> Result<TreeNode> {
-    directory_tree(&self.path).ok_or_else(|| anyhow::anyhow!("null"))
+    let mut root = directory_tree(&self.path).ok_or_else(|| anyhow::anyhow!("null"))?;
+    // Describe every file once, on open: the tree is loaded in a background task, so the window
+    // stays responsive; a file that cannot be described simply keeps no field rows.
+    if let Ok(conn) = self.connect() {
+      attach_file_columns(&conn, &mut root);
+    }
+    Ok(root)
   }
 
   async fn query(&self, sql: &str, _limit: usize, _offset: usize) -> Result<RawArrowData> {
@@ -207,6 +213,27 @@ impl FolderConnection {
       });
     }
     Ok(data)
+  }
+}
+
+/// Attach column children to every csv / parquet / xlsx node of a directory tree.
+///
+/// Field rows hang under the file they belong to, so expanding a file answers "what is in here"
+/// the same way expanding a database table does.
+fn attach_file_columns(conn: &duckdb::Connection, node: &mut TreeNode) {
+  if let Some(children) = node.children.as_mut() {
+    for child in children {
+      attach_file_columns(conn, child);
+    }
+    return;
+  }
+
+  if !matches!(node.node_type.as_str(), "csv" | "parquet" | "xlsx") {
+    return;
+  }
+
+  if let Some(columns) = duckdb_sync::describe_file_columns(conn, &node.path, &node.node_type) {
+    node.children = Some(column_nodes(&node.path, columns));
   }
 }
 

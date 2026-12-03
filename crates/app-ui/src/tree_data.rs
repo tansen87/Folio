@@ -167,9 +167,9 @@ impl SourceTree {
       children = children[0].children.as_deref().unwrap_or_default();
     }
 
-    let (roots, openable_root) = if children.is_empty() && dialect == "file" {
-      // Single-file source: datasource returns only the file (no children). The root is the
-      // table; double-click opens it, and no same-named child is invented.
+    let (roots, openable_root) = if dialect == "file" {
+      // Single-file source: the root is the file itself (double-click opens it); its fields are
+      // that root's children. No same-named child is invented.
       (Vec::new(), Some(convert(root)))
     } else {
       (children.iter().map(convert).collect(), None)
@@ -197,14 +197,20 @@ impl SourceTree {
   }
 
   pub fn column_count(&self) -> usize {
-    count_where(&self.roots, |kind| matches!(kind, NodeKind::Column))
+    // A single-file source keeps its fields under `openable_root`, not in `roots`.
+    let file_columns = self
+      .openable_root
+      .as_ref()
+      .map(|root| count_where(&root.children, |kind| matches!(kind, NodeKind::Column)))
+      .unwrap_or(0);
+    file_columns + count_where(&self.roots, |kind| matches!(kind, NodeKind::Column))
   }
 
   /// Text on the right of the root row: table count for db, file count for folder, column count
   /// for a single file.
   ///
-  /// The column count only means something if datasource returned column nodes (the current
-  /// `FileConnection` returns only the file); when unavailable, show nothing rather than "0 columns".
+  /// A file whose fields could not be described has no column nodes; show nothing rather than
+  /// "0 列".
   pub fn meta(&self) -> Option<String> {
     match self.dialect.as_str() {
       "file" => {
@@ -226,6 +232,15 @@ impl SourceTree {
       return Some(self.clone());
     }
 
+    // Single-file source: its branches are the file's fields.
+    if let Some(root) = &self.openable_root {
+      return filter_node(root, &query).map(|node| Self {
+        openable_root: Some(node),
+        roots: Vec::new(),
+        ..self.clone()
+      });
+    }
+
     let roots = filter_roots(&self.roots, &query);
     if roots.is_empty() {
       None
@@ -244,7 +259,13 @@ impl SourceTree {
       return 0;
     }
     let own = usize::from(self.display_name.to_lowercase().contains(&query));
-    own + count_matches(&self.roots, &query)
+    // A file root's own name is already counted by `own`; only its fields add more.
+    let file_columns = self
+      .openable_root
+      .as_ref()
+      .map(|root| count_matches(&root.children, &query))
+      .unwrap_or(0);
+    own + file_columns + count_matches(&self.roots, &query)
   }
 }
 
@@ -475,6 +496,63 @@ mod tests {
 
     let file = SourceTree::new("db-2", "a.csv", "file", &file_root());
     assert_eq!(file.meta(), None, "没有列信息时不写 0 列");
+  }
+
+  fn file_root_with_columns() -> TreeNode {
+    let mut root = file_root();
+    root.children = Some(vec![
+      TreeNode {
+        name: "id".into(),
+        path: "/tmp/a.csv.id".into(),
+        node_type: "column".into(),
+        schema: None,
+        size: None,
+        comment: Some("BIGINT".into()),
+        children: None,
+      },
+      TreeNode {
+        name: "amount".into(),
+        path: "/tmp/a.csv.amount".into(),
+        node_type: "column".into(),
+        schema: None,
+        size: None,
+        comment: Some("DOUBLE".into()),
+        children: None,
+      },
+    ]);
+    root
+  }
+
+  /// csv / parquet / xlsx: the file root carries its fields as children, so expanding the source
+  /// shows field names instead of an empty node.
+  #[test]
+  fn file_source_shows_fields_under_the_root() {
+    let source = SourceTree::new("db-1", "a.csv", "file", &file_root_with_columns());
+    let root = source.openable_root.as_ref().expect("根自身应可打开");
+    let names: Vec<&str> = root
+      .children
+      .iter()
+      .map(|node| node.name.as_str())
+      .collect();
+    assert_eq!(names, vec!["id", "amount"]);
+    assert_eq!(
+      root.children[0].detail.as_deref(),
+      Some("BIGINT"),
+      "字段行要带类型"
+    );
+    assert_eq!(source.column_count(), 2);
+    assert_eq!(source.meta().as_deref(), Some("2 列"));
+  }
+
+  #[test]
+  fn filter_matches_a_file_field() {
+    let source = SourceTree::new("db-1", "a.csv", "file", &file_root_with_columns());
+    let filtered = source.filtered("amount").expect("命中字段应保留文件根");
+    let root = filtered.openable_root.as_ref().unwrap();
+    assert_eq!(root.children.len(), 1);
+    assert_eq!(root.children[0].name, "amount");
+    assert_eq!(source.count_matches("amount"), 1);
+    assert!(source.filtered("nope").is_none());
   }
 
   /// A child hit keeps its source root; a root-name hit keeps the whole tree.

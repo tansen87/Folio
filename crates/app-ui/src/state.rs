@@ -56,7 +56,37 @@ impl DatabaseEntry {
     if let Some(default) = self.default_database.clone() {
       meta = meta.with_default_database(default);
     }
-    meta
+    meta.with_files(self.file_paths())
+  }
+
+  /// Full paths offered inside a quoted literal; empty for DuckDB sources.
+  ///
+  /// A csv / parquet / xlsx source has no table identifiers: its "table name" is a path, so the
+  /// quote trigger in the editor suggests these instead. A folder source lists every supported
+  /// file it contains, built from the relative keys gathered by `all_columns`.
+  fn file_paths(&self) -> Vec<String> {
+    match self.payload.dialect.as_str() {
+      "file" => self
+        .payload
+        .path
+        .as_deref()
+        .map(|path| vec![path.replace('\\', "/")])
+        .unwrap_or_default(),
+      "folder" => {
+        let Some(root) = self.payload.path.as_deref() else {
+          return Vec::new();
+        };
+        let root = root.replace('\\', "/");
+        let root = root.trim_end_matches('/');
+        self
+          .schema_map
+          .values()
+          .flat_map(|tables| tables.keys())
+          .map(|relative| format!("{root}/{}", relative.trim_start_matches("./")))
+          .collect()
+      }
+      _ => Vec::new(),
+    }
   }
 }
 
@@ -709,6 +739,57 @@ mod tests {
   #[test]
   fn cache_key_is_stable() {
     assert_eq!(AppState::cache_key("db-1", "t"), "db-1::t");
+  }
+
+  /// Non-duckdb sources offer their file paths for the quote trigger; DuckDB sources offer none.
+  #[test]
+  fn completion_paths_depend_on_the_dialect() {
+    let single = DatabaseEntry {
+      id: "db-1".into(),
+      payload: DialectPayload::file("C:\\data\\a.csv"),
+      display_name: "a.csv".into(),
+      tree: None,
+      schema_map: Arc::new(SchemaMap::new()),
+      default_database: None,
+    };
+    assert_eq!(single.completion_meta().files, vec!["C:/data/a.csv"]);
+
+    let mut folder_map = SchemaMap::new();
+    folder_map.insert(
+      String::new(),
+      BTreeMap::from([
+        ("./a.csv".to_string(), Vec::new()),
+        ("./sub/b.parquet".to_string(), Vec::new()),
+      ]),
+    );
+    let folder = DatabaseEntry {
+      id: "db-2".into(),
+      payload: DialectPayload::folder("C:\\data"),
+      display_name: "data".into(),
+      tree: None,
+      schema_map: Arc::new(folder_map),
+      default_database: None,
+    };
+    let mut files = folder.completion_meta().files;
+    files.sort();
+    assert_eq!(
+      files,
+      vec!["C:/data/a.csv", "C:/data/sub/b.parquet"],
+      "文件夹数据源要把相对路径拼成完整路径"
+    );
+
+    let database = DatabaseEntry {
+      id: "db-3".into(),
+      payload: DialectPayload::duckdb("C:\\x.duckdb"),
+      display_name: "x.duckdb".into(),
+      tree: None,
+      schema_map: Arc::new(SchemaMap::new()),
+      default_database: None,
+    };
+    assert!(
+      database.completion_meta().files.is_empty(),
+      "duckdb 数据源不该提供文件路径"
+    );
   }
 
   /// P2-6 drag reordering: the target index `on_drop` receives is "the target tab's current

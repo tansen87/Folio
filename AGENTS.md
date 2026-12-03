@@ -188,7 +188,8 @@ cargo clippy --workspace --all-targets -- -D warnings
   点标签 = `select_tab` 里把 `db_list.active` 跟着改.**新增的切换入口必须维持这三条的一致性**.
 - **搜索与过滤是纯数据层**: `SourceTree::filtered` / `count_matches`(根名命中保留整棵, 否则留命中分支), 
   `DbTreeView::rebuild` 只负责摊平成 `TreeItem`.列表头的「N 个数据源 / N 个匹配」来自这两个数.
-- **单文件数据源没有子节点**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开;
+- **单文件数据源的根节点就是文件**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开;
+  它的字段(csv / parquet / xlsx 由 `describe_file_columns` 的 `DESCRIBE` 得到)挂在该根节点的 children 上.
   不要为了「有子节点」再造一个同名节点.
 - **dash 层级在数据层拍平**: DuckDB 的 datasource 返回 `root → database → schema`, 数据源根已经代表
   那个 database, `SourceTree::new` 会跳过这一层, 否则侧栏出现「G10.duckdb > G10」的重复.

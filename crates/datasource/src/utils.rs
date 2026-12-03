@@ -19,6 +19,25 @@ pub fn get_file_name<P: AsRef<Path>>(path: P) -> String {
     .to_string()
 }
 
+/// Column child nodes of a file node (csv / parquet / xlsx).
+///
+/// Ids follow the `parent.child` rule used for database tables, so expanded state stays stable
+/// across reloads (see `tree_data`'s module docs).
+pub fn column_nodes(parent_path: &str, columns: Vec<(String, String)>) -> Vec<TreeNode> {
+  columns
+    .into_iter()
+    .map(|(name, dtype)| TreeNode {
+      path: format!("{parent_path}.{name}"),
+      name,
+      node_type: "column".to_string(),
+      schema: None,
+      size: None,
+      comment: Some(dtype),
+      children: None,
+    })
+    .collect()
+}
+
 pub fn build_tree(tables: Vec<Table>, columns: Vec<Metadata>) -> Vec<TreeNode> {
   let mut databases = vec![];
 

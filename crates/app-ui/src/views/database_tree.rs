@@ -41,13 +41,29 @@ const SEP: char = '\u{1f}';
 const H_ROOT: f32 = 32.;
 const H_NODE: f32 = 28.;
 const H_COLUMN: f32 = 24.;
-/// Prefix indents (root / schema / table / column), 12px steps.
+/// Prefix indents for rows that own a chevron and an icon: 12px per level.
 ///
-/// The column's 44 aligns with the left edge of the table-name icon: column rows have no
-/// chevron and no icon; one more step would put them to the right of the table name, like
-/// data trailing the name. Once aligned, text starts 24px apart (icon + gap), so hierarchy
-/// comes from size and colour instead.
+/// Column rows have neither, so they use [`indent_for`] instead: their text is aligned with the
+/// icon of the row above (the field list of a csv / parquet / xlsx file, and of every table),
+/// which is what makes the hierarchy read without drawing another icon.
 const INDENT: [f32; 4] = [0., 12., 24., 44.];
+
+/// Distance from a parent row's start to the left edge of its icon, minus the column row's own
+/// tick + gap: tick 2 + gap 8 + chevron 12 + gap 8 = 30, then 2 + 8 = 10 for the column row, so
+/// the column's text starts exactly where the parent icon does.
+const COLUMN_OFFSET: f32 = 20.;
+
+/// Left padding of a tree row.
+///
+/// A single-file source's root *is* the file, so its fields sit at depth 1 - a fixed table would
+/// put them 8px left of the icon, which is the misalignment this replaces.
+fn indent_for(depth: usize, is_column: bool) -> f32 {
+  if is_column {
+    INDENT[depth.saturating_sub(1).min(3)] + COLUMN_OFFSET
+  } else {
+    INDENT[depth.min(3)]
+  }
+}
 
 /// Trailing rail, shared by every row: `[detail][gap][action][scrollbar]`.
 ///
@@ -266,11 +282,19 @@ impl DbTreeView {
       .index
       .insert(root_id.clone(), (source.db_id.clone(), root));
 
-    let children: Vec<TreeItem> = source
-      .roots
-      .iter()
-      .map(|node| self.node_item(&source.db_id, node, expand))
-      .collect();
+    let children: Vec<TreeItem> = match &source.openable_root {
+      // Single-file source: the root row *is* the file, so its fields hang under this item.
+      Some(root) => root
+        .children
+        .iter()
+        .map(|node| self.node_item(&source.db_id, node, expand))
+        .collect(),
+      None => source
+        .roots
+        .iter()
+        .map(|node| self.node_item(&source.db_id, node, expand))
+        .collect(),
+    };
 
     let mut item = TreeItem::new(root_id, source.display_name.clone());
     if !children.is_empty() {
@@ -427,7 +451,6 @@ impl DbTreeView {
     let Some((db_id, node)) = self.index.get(node_id) else {
       return ListItem::new(node_id.to_string());
     };
-    let depth = entry.depth().min(3);
     let is_source = matches!(node.kind, NodeKind::Source);
     let is_column = matches!(node.kind, NodeKind::Column);
     let is_active = is_source
@@ -499,7 +522,7 @@ impl DbTreeView {
       .min_w_0()
       .items_center()
       .gap_2()
-      .pl(px(INDENT[depth]));
+      .pl(px(indent_for(entry.depth(), is_column)));
 
     // Detail: the active source's root row carries a 2x16 brass tick. Every row reserves the
     // 2px (columns included) so switching sources never shifts the tree sideways.
@@ -559,7 +582,9 @@ impl DbTreeView {
       node.detail.clone().unwrap_or_default()
     } else {
       match node.kind {
-        NodeKind::Table | NodeKind::View => format!("{} 列", node.children.len()),
+        NodeKind::Table | NodeKind::View | NodeKind::File(_) => {
+          format!("{} 列", node.children.len())
+        }
         _ => String::new(),
       }
     };
@@ -796,5 +821,35 @@ pub fn tab_kind_for(node: &DbNode) -> TabKind {
   match node.kind {
     NodeKind::Schema => TabKind::Schema,
     _ => TabKind::Table,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Field text must start on the parent icon's left edge in every source shape.
+  ///
+  /// A normal row's icon starts at `indent + 30` (tick 2 + gap 8 + chevron 12 + gap 8); a column
+  /// row's text starts at `indent + 10` (tick 2 + gap 8). The three cases are: single-file source
+  /// (file root at depth 0, fields at 1), top-level file in a folder (depth 2), table in a
+  /// database (depth 3).
+  #[test]
+  fn column_text_aligns_with_the_parent_icon() {
+    for depth in 1..=3 {
+      let parent_icon = indent_for(depth - 1, false) + 30.;
+      let column_text = indent_for(depth, true) + 10.;
+      assert_eq!(
+        column_text, parent_icon,
+        "depth {depth} 的字段文字与父级图标没有对齐"
+      );
+    }
+  }
+
+  #[test]
+  fn non_column_rows_step_by_twelve() {
+    assert_eq!(indent_for(0, false), 0.);
+    assert_eq!(indent_for(1, false), 12.);
+    assert_eq!(indent_for(2, false), 24.);
   }
 }

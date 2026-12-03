@@ -34,6 +34,8 @@ pub enum CompletionKind {
   Keyword,
   Function,
   Database,
+  /// Full path of a csv / parquet / xlsx file (non-duckdb sources).
+  File,
 }
 
 impl CompletionKind {
@@ -45,6 +47,7 @@ impl CompletionKind {
       Self::Keyword => "keyword",
       Self::Function => "function",
       Self::Database => "database",
+      Self::File => "file",
     }
   }
 }
@@ -123,6 +126,11 @@ pub type Columns = Vec<(String, String)>;
 pub struct SqlCompletion {
   pub tables: BTreeMap<String, BTreeMap<String, Columns>>,
   pub default_database: Option<String>,
+  /// Full paths of the current source's csv / parquet / xlsx files.
+  ///
+  /// For a non-duckdb source the "table name" typed inside `read_csv_auto('…')` is a path, so a
+  /// quote at the caret offers these instead of table identifiers.
+  pub files: Vec<String>,
 }
 
 impl SqlCompletion {
@@ -130,11 +138,17 @@ impl SqlCompletion {
     Self {
       tables,
       default_database: None,
+      files: Vec::new(),
     }
   }
 
   pub fn with_default_database(mut self, database: impl Into<String>) -> Self {
     self.default_database = Some(database.into());
+    self
+  }
+
+  pub fn with_files(mut self, files: Vec<String>) -> Self {
+    self.files = files;
     self
   }
 
@@ -148,6 +162,15 @@ impl SqlCompletion {
 
   /// Compute the suggestion list.
   pub fn suggest(&self, request: SuggestRequest<'_>) -> Vec<CompletionItem> {
+    // The caret is inside a string literal: for non-duckdb sources that literal is the "table
+    // name" (`read_csv_auto('…')`), so offer file paths instead of identifiers. Database sources
+    // keep their normal behavior - a quote there is just a string value.
+    if !self.files.is_empty()
+      && let Some(typed) = open_string_tail(request.sql, request.offset)
+    {
+      return self.path_items(&typed);
+    }
+
     let scan = scan_context(request.sql, request.offset);
     let prefix = request.prefix.to_lowercase();
 
@@ -187,6 +210,25 @@ impl SqlCompletion {
     }
 
     items
+  }
+
+  /// File paths for a quote that started a string literal.
+  ///
+  /// `typed` is what the user already entered after the quote; matching anywhere in the path
+  /// lets them narrow by file name (`orders`) instead of typing a drive letter first.
+  fn path_items(&self, typed: &str) -> Vec<CompletionItem> {
+    let needle = typed.to_lowercase();
+    self
+      .files
+      .iter()
+      .filter(|path| needle.is_empty() || path.to_lowercase().contains(&needle))
+      .map(|path| CompletionItem {
+        label: path.clone(),
+        kind: CompletionKind::File,
+        insert_text: path.clone(),
+        detail: None,
+      })
+      .collect()
   }
 
   fn table_items(&self, qualifier: Option<&str>) -> Vec<CompletionItem> {
@@ -360,6 +402,70 @@ pub fn scan_context(sql: &str, offset: usize) -> Scan {
     relations: relations_in(&whole),
     clause,
   }
+}
+
+/// If the caret sits inside a single-quoted literal, the text typed after its opening quote.
+///
+/// Comments are skipped and doubled quotes (`''`) stay inside the literal, so a quote inside a
+/// comment or an escaped quote does not fake an open string. Scanning stops at the caret: a
+/// closing quote to its right must not count, or `read_csv_auto('|')` would look closed.
+pub fn open_string_tail(sql: &str, offset: usize) -> Option<String> {
+  let offset = offset.min(sql.len());
+  let bytes = sql.as_bytes();
+  let mut i = 0usize;
+
+  while i < offset && i < bytes.len() {
+    let c = bytes[i] as char;
+
+    if c == '-' && bytes.get(i + 1) == Some(&b'-') {
+      while i < offset && i < bytes.len() && bytes[i] != b'\n' {
+        i += 1;
+      }
+      continue;
+    }
+    if c == '/' && bytes.get(i + 1) == Some(&b'*') {
+      i += 2;
+      while i + 1 < offset && i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+        i += 1;
+      }
+      i = (i + 2).min(offset);
+      continue;
+    }
+    if c == '\'' {
+      let start = i;
+      i += 1;
+      let mut closed = false;
+      while i < offset && i < bytes.len() {
+        if bytes[i] == b'\'' {
+          if bytes.get(i + 1) == Some(&b'\'') {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if !closed {
+        return Some(sql[start + 1..offset].to_string());
+      }
+      continue;
+    }
+    // Backticked / double-quoted identifier: its contents are never a string literal.
+    if c == '`' || c == '"' {
+      let quote = bytes[i];
+      i += 1;
+      while i < offset && i < bytes.len() && bytes[i] != quote {
+        i += 1;
+      }
+      i = (i + 1).min(offset);
+      continue;
+    }
+    i += 1;
+  }
+
+  None
 }
 
 /// One lexical token; only the three fields the decisions need.
@@ -967,5 +1073,59 @@ mod tests {
     let (index, default) = schema_index(&[]);
     assert!(index.is_empty());
     assert!(default.is_none());
+  }
+
+  // ------------------------------------------------------- non-duckdb file paths
+
+  fn file_meta() -> SqlCompletion {
+    SqlCompletion::new(BTreeMap::new()).with_files(vec![
+      "C:/data/orders.csv".to_string(),
+      "C:/data/sub/b.parquet".to_string(),
+    ])
+  }
+
+  /// Typing `'` for a non-duckdb source offers the file paths, not identifiers.
+  #[test]
+  fn quote_offers_file_paths_for_non_duckdb_sources() {
+    let sql = "select * from read_csv_auto('";
+    let items = file_meta().suggest(SuggestRequest {
+      sql,
+      offset: sql.len(),
+      prefix: "'",
+    });
+
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item.kind == CompletionKind::File));
+    assert!(items.iter().any(|item| item.label == "C:/data/orders.csv"));
+  }
+
+  /// Further typing narrows by any part of the path, so a file name is enough.
+  #[test]
+  fn quoted_path_is_narrowed_by_what_was_typed() {
+    let sql = "select * from read_csv_auto('par";
+    let items = file_meta().suggest(SuggestRequest {
+      sql,
+      offset: sql.len(),
+      prefix: "'par",
+    });
+
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, "C:/data/sub/b.parquet");
+  }
+
+  /// A database source has no paths: the quote must fall back to normal behavior (no items).
+  #[test]
+  fn duckdb_source_offers_no_paths() {
+    let sql = "select * from read_csv_auto('";
+    assert!(
+      meta()
+        .suggest(SuggestRequest {
+          sql,
+          offset: sql.len(),
+          prefix: "'",
+        })
+        .is_empty(),
+      "duckdb 数据源不该在引号后弹文件路径"
+    );
   }
 }

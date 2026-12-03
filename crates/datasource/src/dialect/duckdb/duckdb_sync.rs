@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use arrow::array::RecordBatch;
+use arrow::array::{Array, RecordBatch, StringArray};
 
 use crate::types::{Metadata, RawArrowData, Table, Title, TreeNode};
 use crate::utils::{build_tree, get_file_name};
@@ -177,6 +177,37 @@ pub fn query(conn: &duckdb::Connection, sql: &str) -> Result<RawArrowData> {
     titles: Some(titles),
     sql: Some(sql.to_string()),
   })
+}
+
+/// Describe a local data file (csv / parquet / xlsx) as `(column name, column type)` pairs.
+///
+/// The table functions mirror [`crate::dialect::folder`] and the grid's `table_expression`, so the
+/// types shown in the tree match the types in the data view. Any failure (malformed CSV, missing
+/// `excel` extension) returns `None`: the tree shows the file without fields instead of failing
+/// the whole data source.
+pub fn describe_file_columns(
+  conn: &duckdb::Connection,
+  path: &str,
+  ext: &str,
+) -> Option<Vec<(String, String)>> {
+  let path = path.replace('\\', "/");
+  let source = match ext.to_ascii_lowercase().as_str() {
+    "csv" => format!("read_csv_auto('{path}', union_by_name=true)"),
+    "parquet" => format!("read_parquet('{path}', union_by_name=true)"),
+    "xlsx" => format!("read_xlsx('{path}', all_varchar=true)"),
+    _ => return None,
+  };
+
+  let sql = format!("select column_name, column_type from (describe select * from {source})");
+  let batch = query(conn, &sql).ok()?.batch;
+  let names = batch.column(0).as_any().downcast_ref::<StringArray>()?;
+  let types = batch.column(1).as_any().downcast_ref::<StringArray>()?;
+
+  Some(
+    (0..names.len())
+      .map(|i| (names.value(i).to_string(), types.value(i).to_string()))
+      .collect(),
+  )
 }
 
 pub fn export(

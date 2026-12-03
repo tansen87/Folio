@@ -203,6 +203,112 @@ fn opening_folder_lists_supported_files() {
   assert!(!names.iter().any(|n| n == "ignore.txt"), "txt 不受支持");
 }
 
+fn field_names(node: &datasource::types::TreeNode) -> Vec<String> {
+  node
+    .children
+    .iter()
+    .flatten()
+    .filter(|child| child.node_type == "column")
+    .map(|child| child.name.clone())
+    .collect()
+}
+
+/// A single-file source's root must list the file's fields, like a database table does.
+#[test]
+fn file_source_tree_lists_csv_fields() {
+  let dir = tempfile::tempdir().unwrap();
+  let csv = dir.path().join("a.csv");
+  std::fs::write(&csv, "id,name,score\n1,alice,1.5\n").unwrap();
+
+  let payload = DialectPayload::file(csv.to_string_lossy().to_string());
+  let node = pollster::block_on(DbService::new().get_db(&payload)).unwrap();
+
+  assert_eq!(field_names(&node), vec!["id", "name", "score"]);
+  assert!(
+    node
+      .children
+      .iter()
+      .flatten()
+      .all(|child| child.comment.is_some()),
+    "字段行必须带类型"
+  );
+}
+
+#[test]
+fn file_source_tree_lists_parquet_fields() {
+  let dir = tempfile::tempdir().unwrap();
+  let csv = dir.path().join("a.csv");
+  std::fs::write(&csv, "id,name,score\n1,alice,1.5\n").unwrap();
+  let parquet = dir.path().join("a.parquet");
+  {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    conn
+      .execute_batch(&format!(
+        "COPY (select * from read_csv_auto('{}')) TO '{}' (FORMAT parquet)",
+        csv.to_string_lossy().replace('\\', "/"),
+        parquet.to_string_lossy().replace('\\', "/")
+      ))
+      .unwrap();
+  }
+
+  let payload = DialectPayload::file(parquet.to_string_lossy().to_string());
+  let node = pollster::block_on(DbService::new().get_db(&payload)).unwrap();
+  assert_eq!(field_names(&node), vec!["id", "name", "score"]);
+}
+
+/// Folder sources: each csv / parquet file node carries its own fields.
+#[test]
+fn folder_source_files_expose_their_fields() {
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::write(dir.path().join("a.csv"), "id,name\n1,alice\n").unwrap();
+  {
+    let conn = duckdb::Connection::open_in_memory().unwrap();
+    conn
+      .execute_batch(&format!(
+        "COPY (select 1 as x, 'a' as y) TO '{}' (FORMAT parquet)",
+        dir
+          .path()
+          .join("b.parquet")
+          .to_string_lossy()
+          .replace('\\', "/")
+      ))
+      .unwrap();
+  }
+
+  let payload = DialectPayload::folder(dir.path().to_string_lossy().to_string());
+  let node = pollster::block_on(DbService::new().get_db(&payload)).unwrap();
+  let children = node.children.as_deref().unwrap();
+
+  let csv = children.iter().find(|n| n.name == "a.csv").expect("a.csv");
+  assert_eq!(field_names(csv), vec!["id", "name"]);
+
+  let parquet = children
+    .iter()
+    .find(|n| n.name == "b.parquet")
+    .expect("b.parquet");
+  assert_eq!(field_names(parquet), vec!["x", "y"]);
+}
+
+/// `select * from 'a.csv'` in a query tab goes through `paging_query`, which also asks for the
+/// total row count. The file dialect had no `query_count`, so the trait default
+/// `unimplemented!()` panicked on the background executor and the whole app died.
+#[test]
+fn paging_query_over_a_csv_path_literal_counts_rows() {
+  let dir = tempfile::tempdir().unwrap();
+  let csv = dir.path().join("a.csv");
+  std::fs::write(&csv, "id,name\n1,alice\n2,bob\n").unwrap();
+
+  let payload = DialectPayload::file(csv.to_string_lossy().to_string());
+  let sql = format!(
+    "select * from '{}'",
+    csv.to_string_lossy().replace('\\', "/")
+  );
+
+  let result = pollster::block_on(DbService::new().paging_query(sql, 500, 0, &payload)).unwrap();
+  assert_eq!(result.batch.num_rows(), 2);
+  assert_eq!(result.total, 2, "分页总数必须来自 query_count, 不能是 0");
+}
+
 #[test]
 fn opened_files_tracks_recent_sources() {
   let files = OpenedFiles::default();
