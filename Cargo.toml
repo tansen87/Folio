@@ -1,5 +1,5 @@
 [workspace]
-members = ["connector", "crates/app-service", "crates/app-ui", "crates/duckling-gpui"]
+members = ["crates/datasource", "crates/app-service", "crates/app-ui", "crates/duckling-gpui"]
 resolver = "2"
 
 [profile.release]

@@ -23,7 +23,9 @@
 
 - **Tauri 侧**: 当前 `src-tauri/` + `src/`(React)实现的版本.
 - **GPUI 侧**: 迁移后完全由 Rust 实现 UI 的版本.
-- **connector**: 仓库内既有 crate(`connector/`), 负责 DuckDB / Parquet / CSV 数据访问, **本次迁移不改动其职责边界**.
+- **datasource**: 仓库内既有 crate, 负责 DuckDB / Parquet / CSV 数据访问, **本次迁移不改动其职责边界**.
+  2026-12-03 从仓库根的 `connector/` 迁入 `crates/datasource/` 并改名为 `datasource`;
+  本文其余章节里出现的 `connector` 字样都是这一层(§2 基线描述保留改名前的仓库原貌).
 - **Kit**: 指 `gpui-kit` 及其分层 crate(`gpui-base`、`gpui-component`、`gpui-kit-assets`).
 
 ---
@@ -121,7 +123,7 @@ pub struct ArrowResponse {
 
 > **关键观察**: `data` 为 `Vec<u8>` 完全是为了跨 IPC 传输.GPUI 侧可以直接持有 `RecordBatch`, 此结构体应作为「边界适配层」被淘汰, 而非照搬.
 
-**`connector/src/dialect/mod.rs`(184 行)** 定义统一抽象: 
+**`crates/datasource/src/dialect/mod.rs`(184 行)** 定义统一抽象: 
 
 ```rust
 #[async_trait]
@@ -245,7 +247,7 @@ pub trait Connection: Sync + Send {
 └───────────────────────┬──────────────────────────┘
                         │
 ┌───────────────────────▼──────────────────────────┐
-│  connector(保持现状)                             │
+│  datasource(crates/datasource)   │
 │  dialect::{duckdb, folder, file} · writer · utils │
 └──────────────────────────────────────────────────┘
 ```
@@ -301,7 +303,13 @@ duckling2/
 │       ├── Cargo.toml
 │       ├── build.rs              # 生成 Windows 资源 / 图标
 │       └── src/main.rs
-├── connector/                    # 保持
+│   └── datasource/               # 既有数据层, 原名 connector
+│       ├── Cargo.toml
+│       └── src/
+│           ├── dialect/{duckdb, folder, file}/
+│           ├── types.rs
+│           ├── writer.rs
+│           └── utils.rs
 ├── src-tauri/                    # 保留至 P5 结束
 └── src/                          # 保留至 P5 结束
 ```

@@ -3,7 +3,7 @@
 //! The question is not "can it return rows" but **whether the UI stays responsive during the
 //! query**.
 //!
-//! `connector`'s `DuckDbConnection::query` is declared `async fn` but calls the synchronous
+//! `datasource`'s `DuckDbConnection::query` is declared `async fn` but calls the synchronous
 //! `self.connect()?.query(sql)?` inside. Awaiting it on GPUI's foreground executor freezes the
 //! whole UI. This probe contrasts two paths:
 //!

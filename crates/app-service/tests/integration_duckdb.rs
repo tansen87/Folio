@@ -188,7 +188,7 @@ fn opening_folder_lists_supported_files() {
   let node = pollster::block_on(service.get_db(&payload)).unwrap();
 
   let mut names = Vec::new();
-  fn walk(node: &connector::types::TreeNode, names: &mut Vec<String>) {
+  fn walk(node: &datasource::types::TreeNode, names: &mut Vec<String>) {
     names.push(node.name.clone());
     for child in node.children.iter().flatten() {
       walk(child, names);

@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use connector::dialect::Connection;
-use connector::dialect::duckdb::DuckDbConnection;
-use connector::dialect::file::FileConnection;
-use connector::dialect::folder::FolderConnection;
+use datasource::dialect::Connection;
+use datasource::dialect::duckdb::DuckDbConnection;
+use datasource::dialect::file::FileConnection;
+use datasource::dialect::folder::FolderConnection;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, ServiceError};

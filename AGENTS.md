@@ -3,10 +3,10 @@
 面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间: 2026-12-02 · 基线提交 `d206a88`(P2 收尾)+ 未提交的「会话恢复」「移除 SQL 悬停提示」「标题栏 v3.1」改动 ·
-> `cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`cargo test --workspace` 均已本地跑通
-> (`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9).
-> 修改本文件时请同步更新这两行, 否则下次阅读者会按过期信息动手.
+> 校准时间: 2026-12-03 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「connector → `crates/datasource` 迁移」改动 ·
+> `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
+> `cargo test --workspace -j 2` 均已本地跑通(`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9).
+> 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
 
@@ -24,7 +24,7 @@ README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代�
 
 | 路径 | 职责 | 什么时候看 |
 | --- | --- | --- |
-| `connector/` | 数据层.`dialect::{duckdb,file,folder}` 三种数据源 + `writer`(导出)+ `types`(DTO)+ `utils` | 要改 SQL 生成、读文件、写 CSV/Parquet/XLSX |
+| `crates/datasource/` | 数据层(原 `connector`,`2026-12-03` 迁入 `crates/` 并改名).`dialect::{duckdb,file,folder}` 三种数据源 + `writer`(导出)+ `types`(DTO)+ `utils` | 要改 SQL 生成、读文件、写 CSV/Parquet/XLSX |
 | `crates/app-service/` | 服务层.原 14 个 Tauri command 改成普通方法, **不依赖 gpui** | 要加数据操作、改设置持久化、改错误分类、改 SQL 补全 |
 | `crates/app-ui/` | 视图层.`app.rs` 根视图、`state.rs` 状态、`views/`、`components/`、`dialogs/`、`theme.rs` | 几乎所有 UI 改动 |
 | `crates/duckling-gpui/` | 二进制入口.`main.rs` 建窗口 + `p0/` 历史验证视图 | 改启动流程、环境变量、窗口参数 |
@@ -48,17 +48,17 @@ README 仍停留在"P0 脚手架"的描述, 属于已知过期文档--**以代�
 **3.1 依赖只能单向**
 
 ```
-duckling-gpui → app-ui → app-service → connector
+duckling-gpui → app-ui → app-service → datasource
 ```
 
 - `app-service` 不得依赖 `gpui`(否则失去无窗口单测能力).
-- `app-ui` 不得直接调用 `connector` 的**逻辑**, 只消费 `app-service` 暴露的 DTO.
-  唯一现存例外: `app-ui/src/tree_data.rs` 引入 `connector::types::TreeNode` 作为入参类型
+- `app-ui` 不得直接调用 `datasource` 的**逻辑**, 只消费 `app-service` 暴露的 DTO.
+  唯一现存例外: `app-ui/src/tree_data.rs` 引入 `datasource::types::TreeNode` 作为入参类型
   (理由见该文件头注释).**不要扩大这个例外**.
 
 **3.2 阻塞调用必须离开 UI 线程**
 
-`connector` 的 `async fn` 内部是**纯同步**的 DuckDB 调用(`Connection` trait 上的 `async` 只是历史包袱).
+`datasource` 的 `async fn` 内部是**纯同步**的 DuckDB 调用(`Connection` trait 上的 `async` 只是历史包袱).
 在主线程 `.await` 会冻结窗口--P0 实测: 200 万行查询主线程 300ms 内心跳 +0, 卸载后同期心跳 +12.
 
 现有写法(照抄即可, `app.rs` 的 `open_payload`、`table_view.rs` 的 `reload` 都是这个形状): 
@@ -86,7 +86,7 @@ cx.spawn(async move |this, cx| {
 
 **3.4 外部输入先校验再进服务层**
 
-`connector::dialect::duckdb::csv::csv2duckdb` 内部对 `Path::parent()` 直接 `unwrap()`.
+`datasource::dialect::duckdb::csv::csv2duckdb` 内部对 `Path::parent()` 直接 `unwrap()`.
 空路径会在后台线程 panic.所以对话框必须走 `LoadCsvOptions::normalized_path()`
 (校验空路径、文件存在、表名、引号长度)再调用 `DbService::load_csv`.
 同类问题: 导出格式与分隔符要先经 `ExportFormat::resolve` / `normalize_separator` 校验.
@@ -171,7 +171,7 @@ cargo clippy --workspace --all-targets -- -D warnings
   不要退回「按 Arrow 类型给常数」--`VARCHAR` 里的 `2004-01-23 06:39:30 +08:00`
   会被 170px 截断, 这正是「最右边的数据查看不全」的成因.`tests/query_grid_render.rs`
   的两条用例分别钉住「量得准」与「横向滚得到」.
-- **错误分类在类型上**: `connector` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
+- **错误分类在类型上**: `datasource` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
   `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
 - **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.
   根元素上的无谓词绑定优先级高于 `Input` 内部的绑定--`Ctrl-Enter` 靠这一点抢在编辑器换行之前执行, 
@@ -190,7 +190,7 @@ cargo clippy --workspace --all-targets -- -D warnings
   `DbTreeView::rebuild` 只负责摊平成 `TreeItem`.列表头的「N 个数据源 / N 个匹配」来自这两个数.
 - **单文件数据源没有子节点**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开;
   不要为了「有子节点」再造一个同名节点.
-- **dash 层级在数据层拍平**: DuckDB 的 connector 返回 `root → database → schema`, 数据源根已经代表
+- **dash 层级在数据层拍平**: DuckDB 的 datasource 返回 `root → database → schema`, 数据源根已经代表
   那个 database, `SourceTree::new` 会跳过这一层, 否则侧栏出现「G10.duckdb > G10」的重复.
 - **数据源 id 必须是自增计数器**(`DbList::new_id`): 支持关闭数据源后, `items.len() + 1`
   会产生重复 id, 标签与表缓存都会指错库.
@@ -205,8 +205,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 | 想做什么 | 动哪里 | 注意 |
 | --- | --- | --- |
-| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO, 返回值别泄漏 `connector` 私有类型;错误走 `ServiceError` |
-| 加一种数据源方言 | `dialect.rs::build_connection` + `connector/src/dialect/<new>/` 实现 `Connection` | 缓存键已含 dialect, 无需改 `key()` |
+| 加一个数据操作 | `app-service/src/db_service.rs` 加 `async fn` + `Connection` 已有方法 | 参数用 DTO, 返回值别泄漏 `datasource` 私有类型;错误走 `ServiceError` |
+| 加一种数据源方言 | `dialect.rs::build_connection` + `datasource/src/dialect/<new>/` 实现 `Connection` | 缓存键已含 dialect, 无需改 `key()` |
 | 加视图/标签类型 | `state.rs` 的 `TabKind` + `TabManager` + `app.rs` 的 `TabView` 枚举与分派 | 三处必须同步, 否则标签打开后空白 |
 | 加对话框 | `app-ui/src/dialogs/`, 参考 `load_csv.rs`(持久 `Entity` + 校验 + 后台任务 + 成功后回调) | 关闭再打开要保留上次输入, 所以对话框实体挂在 `AppRoot` 上而不是临时 `cx.new` |
 | 加快捷键 | `lib.rs` 的 `actions!` + `init()` 的 `bind_keys` + 在根视图 `on_action` 处理 | 先确认不与 Kit 内置绑定冲突 |
@@ -282,7 +282,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **CI 未配置**: 三平台构建与 lint 全靠本地执行
 
 **已知脏点**: `README.md` 仍写 P0 脚手架且目录表缺 `app-service` / `app-ui`;
-`app-ui` 对 `connector` 有一处类型级依赖(见 3.1);`connector` 曾有 11 处历史 clippy 告警, 
+`app-ui` 对 `datasource` 有一处类型级依赖(见 3.1);`datasource` 曾有 11 处历史 clippy 告警, 
 已在 P2 收尾时清零--新增告警不要靠 `allow` 压掉, 修掉或用 `#[expect]` 并写明原因.
 `tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
 并用自己的 `Integer(i)` 当元素 id, `debug_selector` 不再注册, `drag_to("a-tab", …)` 定位不到.
@@ -299,6 +299,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 - [ ] 改动的 crate 单测通过;改了 `app-service` 就至少跑 `cargo test -p app-service`
 - [ ] 没有新增 `unwrap()` / `expect()`
 - [ ] 没有在主线程 `.await` 数据库调用
-- [ ] 没有让 `app-ui` 直接调用 `connector` 逻辑, 或让 `app-service` 依赖 `gpui`
+- [ ] 没有让 `app-ui` 直接调用 `datasource` 逻辑, 或让 `app-service` 依赖 `gpui`
 - [ ] 新模块顶部有中文 `//!` 说明 + 文档章节引用
 - [ ] 若改变验收行为, 同步更新 `docs/tauri-to-gpui-migration.md` §11 与本文档 §9

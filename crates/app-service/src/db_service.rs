@@ -9,7 +9,7 @@
 //! 3. **Connections are cached** (§8.1). The old code called `connect()` per command, which
 //!    meant an empty db every time for `:memory:` and repeated handle opens for files.
 //!
-//! Note: `connector::Connection`'s `async fn`s wrap **synchronous** DuckDB calls
+//! Note: `datasource::Connection`'s `async fn`s wrap **synchronous** DuckDB calls
 //! (§8.1.1). Every `async fn` here must therefore run on a background thread
 //! (`background_executor().spawn(...)` at the call site) - **never `.await` on the GPUI
 //! main thread**.
@@ -19,9 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use arrow::record_batch::RecordBatch;
-use connector::dialect::Connection;
-use connector::dialect::duckdb::csv::csv2duckdb_with_options;
-use connector::types::{Metadata, RawArrowData, Title, TreeNode};
+use datasource::dialect::Connection;
+use datasource::dialect::duckdb::csv::csv2duckdb_with_options;
+use datasource::types::{Metadata, RawArrowData, Title, TreeNode};
 
 use crate::dialect::{DialectPayload, build_connection};
 use crate::error::{Result, ServiceError};
@@ -99,7 +99,7 @@ impl OpenedFiles {
 ///
 /// Connections are cached by [`DialectPayload::key`]. What is cached is the **connection
 /// object**, not a database handle: `DuckDbConnection::connect()` opens a fresh handle each
-/// time and P1 leaves `connector/` as it was. Caching keeps path and `cwd` resolution
+/// time and P1 leaves `datasource/` as it was. Caching keeps path and `cwd` resolution
 /// stable and saves rebuilding the config on every scroll.
 #[derive(Default)]
 pub struct DbService {
@@ -433,7 +433,7 @@ pub struct CsvLoadReport {
   pub csv_path: String,
   pub duckdb_path: String,
   pub table_name: String,
-  /// Raw receipt from connector ("single chunk / N chunks", etc.).
+  /// Raw receipt from datasource ("single chunk / N chunks", etc.).
   pub message: String,
   pub elapsed_ms: u128,
 }

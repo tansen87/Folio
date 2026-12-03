@@ -94,7 +94,7 @@ pub type SchemaIndex = BTreeMap<String, BTreeMap<String, Columns>>;
 /// The old `api.ts::convertMeta` did the same and recorded the db name as `defaultDatabase`
 /// when there was exactly one. That flag decides whether `select |` (no `from` yet) can
 /// offer columns, so it is returned too.
-pub fn schema_index(columns: &[connector::types::Metadata]) -> (SchemaIndex, Option<String>) {
+pub fn schema_index(columns: &[datasource::types::Metadata]) -> (SchemaIndex, Option<String>) {
   let mut index: SchemaIndex = BTreeMap::new();
   for meta in columns {
     index
@@ -140,7 +140,7 @@ impl SqlCompletion {
 
   /// Collect (name, type) pairs from one result's column headers.
   ///
-  /// `QueryResult.titles` come from DuckDB statement metadata in `connector`, which is one
+  /// `QueryResult.titles` come from DuckDB statement metadata in `datasource`, which is one
   /// round-trip cheaper than querying `information_schema` again.
   pub fn columns_from_titles(result: &QueryResult) -> Columns {
     columns_from_titles(result.titles.as_deref())
@@ -272,8 +272,8 @@ impl SqlCompletion {
   }
 }
 
-/// Name and type pairs from `connector::types::Title`. Empty in, empty out, no panic.
-pub fn columns_from_titles(titles: Option<&[connector::types::Title]>) -> Columns {
+/// Name and type pairs from `datasource::types::Title`. Empty in, empty out, no panic.
+pub fn columns_from_titles(titles: Option<&[datasource::types::Title]>) -> Columns {
   titles
     .map(|titles| {
       titles
@@ -926,8 +926,8 @@ mod tests {
     assert!(columns_from_titles(None).is_empty());
   }
 
-  fn metadata(db: &str, table: &str, columns: &[(&str, &str)]) -> connector::types::Metadata {
-    connector::types::Metadata {
+  fn metadata(db: &str, table: &str, columns: &[(&str, &str)]) -> datasource::types::Metadata {
+    datasource::types::Metadata {
       database: db.to_string(),
       table: table.to_string(),
       columns: columns

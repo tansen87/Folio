@@ -13,7 +13,7 @@ Duckling 是使用 Rust 编写、通过 `gpui-kit` 基于 [GPUI](https://github.
 
 | 路径 | 内容 |
 | --- | --- |
-| `connector/` | 数据层: DuckDB、CSV、Parquet、Excel 的读写 |
+| `crates/datasource/` | 数据层: DuckDB、CSV、Parquet、Excel 的读写 |
 | `crates/duckling-gpui/` | GPUI 桌面界面(当前为 P0 可行性验证骨架) |
 | `docs/` | 迁移方案与 P0 验证报告 |
 | `scripts/p0-verify.sh` | P0 一键验证脚本 |

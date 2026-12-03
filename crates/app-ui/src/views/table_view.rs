@@ -6,7 +6,7 @@
 //!
 //! Per §5.5 the toolbar has **no** transpose / pivot buttons.
 //!
-//! Queries must be moved to the background executor (§8.1.1): `connector`'s `async fn`s wrap
+//! Queries must be moved to the background executor (§8.1.1): `datasource`'s `async fn`s wrap
 //! synchronous DuckDB calls, so awaiting them on the main thread freezes the window.
 
 use std::rc::Rc;

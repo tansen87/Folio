@@ -37,7 +37,7 @@ pub enum ServiceError {
 pub type Result<T> = std::result::Result<T, ServiceError>;
 
 impl ServiceError {
-  /// `connector` speaks `anyhow`; every cross-layer failure lands here as `Query`.
+  /// `datasource` speaks `anyhow`; every cross-layer failure lands here as `Query`.
   ///
   /// A dedicated function instead of `From` keeps "which call site counts as a query
   /// failure" explicit, so export errors are not silently filed under queries.

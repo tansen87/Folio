@@ -1,6 +1,6 @@
 //! Pure data layer of the database tree (P1-4).
 //!
-//! Why a separate layer: `connector::types::TreeNode` is shaped for IPC (`node_type` is a
+//! Why a separate layer: `datasource::types::TreeNode` is shaped for IPC (`node_type` is a
 //! string and `comment` carries column types), while Kit's `TreeItem` needs stable ids and
 //! expanded state. Inserting [`DbTree`] means:
 //!
@@ -10,7 +10,7 @@
 //! The `id` rule follows the old `TreeNode.path` (`db.schema.table.column`), so expanded
 //! state still matches the same node after a tree reload.
 
-use connector::types::TreeNode;
+use datasource::types::TreeNode;
 
 /// Node kind. The old build kept a `node_type` string (`root` / `database` / `schema` /
 /// `table` / `view` / `column` / `csv` / `parquet` / `xlsx` / `path`); the common kinds are
@@ -87,7 +87,7 @@ pub struct DbTree {
 }
 
 impl DbTree {
-  /// Convert from a connector `TreeNode`. The root itself is skipped; its children form the tree.
+  /// Convert from a datasource `TreeNode`. The root itself is skipped; its children form the tree.
   pub fn from_tree_node(root: &TreeNode) -> Self {
     Self {
       roots: root
@@ -168,7 +168,7 @@ impl SourceTree {
     }
 
     let (roots, openable_root) = if children.is_empty() && dialect == "file" {
-      // Single-file source: connector returns only the file (no children). The root is the
+      // Single-file source: datasource returns only the file (no children). The root is the
       // table; double-click opens it, and no same-named child is invented.
       (Vec::new(), Some(convert(root)))
     } else {
@@ -203,7 +203,7 @@ impl SourceTree {
   /// Text on the right of the root row: table count for db, file count for folder, column count
   /// for a single file.
   ///
-  /// The column count only means something if connector returned column nodes (the current
+  /// The column count only means something if datasource returned column nodes (the current
   /// `FileConnection` returns only the file); when unavailable, show nothing rather than "0 columns".
   pub fn meta(&self) -> Option<String> {
     match self.dialect.as_str() {
@@ -281,7 +281,7 @@ fn convert(node: &TreeNode) -> DbNode {
     id: node.path.clone(),
     name: node.name.clone(),
     kind: NodeKind::from_type(&node.node_type),
-    // The old build put column types in `comment` (see connector's build_tree).
+    // The old build put column types in `comment` (see datasource's build_tree).
     detail: node.comment.clone(),
     children: node
       .children
@@ -456,7 +456,7 @@ mod tests {
     }
   }
 
-  /// Single-file source: connector returns only the file, so the root is the table (double-click
+  /// Single-file source: datasource returns only the file, so the root is the table (double-click
   /// to open); no same-named child is invented, and `table_count` must count this root.
   #[test]
   fn file_source_uses_the_file_as_its_only_node() {
@@ -517,7 +517,7 @@ mod tests {
   }
 
   #[test]
-  fn converts_from_connector_tree_node() {
+  fn converts_from_datasource_tree_node() {
     let node = TreeNode {
       name: "a.duckdb".into(),
       path: "/tmp/a.duckdb".into(),

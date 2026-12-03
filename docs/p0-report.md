@@ -1,6 +1,6 @@
 # P0 可行性验证报告
 
-> 日期: 2026-12-01
+> 日期: 2026-12-01(文中 `connector` 指数据层 crate, 2026-12-03 已迁至 `crates/datasource/` 并改名 `datasource`)
 > 基线: `gpui-kit` 0.11.0 / `gpui-pre` 0.3.14
 > 环境: Windows 11 (10.0.26100) · x86_64-pc-windows-msvc · rustc 1.95.0 · RTX 5060 · 240Hz
 > 结论: **P0-1、P0-2、P0-4 通过;P0-3 部分通过(需人工确认项已列出)**
@@ -154,7 +154,7 @@ GPUI 的 Windows 后端(`gpui-pre-windows/src/vsync.rs`)在拿不到 DWM 周期�
 
 ### 5.1 发现的问题(重要)
 
-`connector/src/dialect/duckdb/mod.rs`: 
+`crates/datasource/src/dialect/duckdb/mod.rs`: 
 
 ```rust
 #[async_trait]

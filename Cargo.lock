@@ -279,7 +279,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arrow",
- "connector",
+ "datasource",
  "dirs 6.0.0",
  "duckdb",
  "log",
@@ -302,7 +302,7 @@ dependencies = [
  "arrow",
  "chrono",
  "chrono-tz",
- "connector",
+ "datasource",
  "duckdb",
  "gpui-kit",
  "log",
@@ -1454,36 +1454,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "connector"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arrow",
- "async-trait",
- "chrono",
- "chrono-tz",
- "duckdb",
- "futures-util",
- "glob",
- "itertools 0.14.0",
- "log",
- "nanoid",
- "parquet",
- "regex",
- "rust_decimal",
- "rust_xlsxwriter",
- "serde",
- "serde_json",
- "sqlformat",
- "sqlparser",
- "time",
- "tokio",
- "url",
- "uuid",
- "walkdir",
-]
-
-[[package]]
 name = "console_error_panic_hook"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1854,6 +1824,36 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "datasource"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow",
+ "async-trait",
+ "chrono",
+ "chrono-tz",
+ "duckdb",
+ "futures-util",
+ "glob",
+ "itertools 0.14.0",
+ "log",
+ "nanoid",
+ "parquet",
+ "regex",
+ "rust_decimal",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+ "sqlformat",
+ "sqlparser",
+ "time",
+ "tokio",
+ "url",
+ "uuid",
+ "walkdir",
+]
 
 [[package]]
 name = "deranged"

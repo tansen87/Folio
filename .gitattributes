@@ -1,0 +1,6 @@
+# Keep every text file LF in the repository *and* in the working tree.
+#
+# Without this, `core.autocrlf=true` on Windows checks files out as CRLF while `rustfmt.toml`
+# asks for `newline_style = "Unix"`, so `cargo fmt --check` fails with "Incorrect newline
+# style" on any file that was edited or moved. Binary assets are still detected by `text=auto`.
+* text=auto eol=lf

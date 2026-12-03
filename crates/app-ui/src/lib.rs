@@ -17,7 +17,7 @@
 //! ```
 //!
 //! **Layering** (§4.1): this crate only consumes DTOs from `app-service` and never calls
-//! `connector`; `app-service` in turn does not depend on `gpui`. Both sides test independently.
+//! `datasource`; `app-service` in turn does not depend on `gpui`. Both sides test independently.
 
 pub mod app;
 pub mod components;
