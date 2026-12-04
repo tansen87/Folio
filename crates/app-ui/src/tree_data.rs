@@ -165,9 +165,30 @@ pub struct SourceTree {
   pub display_name: String,
   /// `duckdb` / `folder` / `file`: decides the root icon and meta text.
   pub dialect: String,
+  /// Real location on disk (`.duckdb` / folder / single file), as the data layer reported it.
+  ///
+  /// The row id is `db_id` (a runtime handle such as `db-2`), so "copy path" must use this
+  /// instead, otherwise the clipboard gets an id that means nothing outside the process.
+  pub source_path: Option<String>,
   pub roots: Vec<DbNode>,
   /// A single-file source has no children: the root is that table, double-click to open it.
   pub openable_root: Option<DbNode>,
+}
+
+/// Value "copy path" puts on the clipboard for a row id.
+///
+/// A source row's id is only the runtime handle (`db-2`), which means nothing outside the
+/// process, so it resolves through [`SourceTree::source_path`] to the `.duckdb` / folder / file
+/// on disk. Catalog nodes already carry their dotted path (`a.main.users`) as the node id.
+pub fn copy_path_for(sources: &[SourceTree], db_id: &str, node_id: &str) -> String {
+  if !node_id.is_empty() {
+    return node_id.to_string();
+  }
+  sources
+    .iter()
+    .find(|source| source.db_id == db_id)
+    .and_then(|source| source.source_path.clone())
+    .unwrap_or_else(|| db_id.to_string())
 }
 
 impl SourceTree {
@@ -203,6 +224,7 @@ impl SourceTree {
       db_id: db_id.into(),
       display_name: display_name.into(),
       dialect,
+      source_path: (!root.path.trim().is_empty()).then(|| root.path.clone()),
       roots,
       openable_root,
     }
@@ -517,6 +539,21 @@ mod tests {
     assert!(matches!(root.kind, NodeKind::File(_)));
     assert!(root.kind.is_openable());
     assert_eq!(source.table_count(), 1);
+  }
+
+  /// "Copy path" on a source row must yield the location on disk, not the runtime id.
+  #[test]
+  fn copy_path_resolves_a_source_row_to_its_location() {
+    let source = SourceTree::new("db-2", "a.duckdb", "duckdb", &db_root());
+    let sources = vec![source];
+
+    assert_eq!(copy_path_for(&sources, "db-2", ""), "/tmp/a.duckdb");
+    // Catalog nodes keep their dotted path; a dangling id falls back to the id.
+    assert_eq!(
+      copy_path_for(&sources, "db-2", "a.main.users"),
+      "a.main.users"
+    );
+    assert_eq!(copy_path_for(&sources, "db-9", ""), "db-9");
   }
 
   #[test]

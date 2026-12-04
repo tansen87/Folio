@@ -35,7 +35,7 @@ use gpui_kit::{
 };
 
 use crate::state::{AppState, TabKind};
-use crate::tree_data::{DbNode, NodeKind, SourceTree};
+use crate::tree_data::{DbNode, NodeKind, SourceTree, copy_path_for};
 
 /// Separator for view ids. A control character: paths and table names never contain it.
 const SEP: char = '\u{1f}';
@@ -276,6 +276,11 @@ impl DbTreeView {
 
   fn view_id(db_id: &str, node_id: &str) -> String {
     format!("{db_id}{SEP}{node_id}")
+  }
+
+  /// Clipboard value for "copy path": a source row resolves to its location on disk.
+  fn copy_path_for_row(&self, db_id: &str, node_id: &str) -> String {
+    copy_path_for(&self.sources, db_id, node_id)
   }
 
   /// Rebuild the `TreeItem` list. With `expand`, roots and schemas are expanded.
@@ -724,6 +729,8 @@ impl Render for DbTreeView {
     let body = if self.sources.is_empty() {
       self.render_empty(cx).into_any_element()
     } else {
+      let view_for_render = view.clone();
+      let view_for_menu = view.clone();
       div()
         .flex_1()
         .min_h_0()
@@ -731,7 +738,7 @@ impl Render for DbTreeView {
           Tree::new(
             &self.tree_state,
             move |_ix, entry, selected, _window, cx| {
-              view
+              view_for_render
                 .read(cx)
                 .render_item(&entry.item().id, entry, selected, &*cx)
             },
@@ -745,16 +752,13 @@ impl Render for DbTreeView {
               .unwrap_or((raw.clone(), String::new()));
             let is_source = node_id.is_empty();
             let sink_for_menu = sink.clone();
+            // Source rows carry only `db_id`; the view resolves their real location.
+            let copy_path = view_for_menu.read(cx).copy_path_for_row(&db_id, &node_id);
 
             let menu = menu
               .item(PopupMenuItem::new(locale.text(Text::CopyPath)).on_click({
-                let path = if is_source {
-                  db_id.clone()
-                } else {
-                  node_id.clone()
-                };
                 move |_, _, cx: &mut App| {
-                  cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.clone()));
+                  cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_path.clone()));
                 }
               }))
               .when(!is_source, |this| {
