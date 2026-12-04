@@ -48,10 +48,91 @@ use gpui_kit::{
 };
 
 use crate::components::sql_editor::SqlEditor;
-use crate::state::{AppState, NoticeLevel, QueryResultTab};
+use crate::state::{AppState, QueryResultTab};
 use crate::table_data::TableViewState;
 use crate::theme;
 use crate::views::table_view::{Chrome, TableView, TableViewEvent};
+
+/// A 11 px mono meta run in the result bar: counts, elapsed, failure.
+fn bar_text(text: impl Into<SharedString>, color: Hsla, mono: SharedString) -> gpui_kit::Div {
+  div()
+    .flex_shrink_0()
+    .text_size(px(11.))
+    .font_family(mono)
+    .text_color(color)
+    .child(text.into())
+}
+
+/// The elapsed-time slot. Fixed 52 px + tabular figures, so `999 ms` → `1.00 s` never shifts
+/// the pager arrows beside it.
+fn bar_clock(text: impl Into<SharedString>, color: Hsla, mono: SharedString) -> gpui_kit::Div {
+  div()
+    .w(px(52.))
+    .flex_shrink_0()
+    .text_right()
+    .text_size(px(11.))
+    .font_family(mono)
+    .text_color(color)
+    .child(text.into())
+}
+
+fn bar_vsep(border: Hsla) -> gpui_kit::Div {
+  div().w(px(1.)).h(px(12.)).flex_shrink_0().bg(border)
+}
+
+/// Everything the result bar and the content area need to know about the active result,
+/// read once per frame instead of being re-derived in both places.
+struct ResultMeta {
+  start: usize,
+  end: usize,
+  total: usize,
+  pages: usize,
+  page: usize,
+  loading: bool,
+  elapsed: Option<String>,
+  error: Option<String>,
+}
+
+impl Default for ResultMeta {
+  fn default() -> Self {
+    Self {
+      start: 0,
+      end: 0,
+      total: 0,
+      pages: 1,
+      page: 1,
+      loading: false,
+      elapsed: None,
+      error: None,
+    }
+  }
+}
+
+impl ResultMeta {
+  /// Whether this result has produced anything: running, finished, or failed.
+  ///
+  /// `total == 0` cannot answer this - a query that legitimately returns nothing also has
+  /// `total == 0`, and it must read `共 0 行`, not `未执行`.
+  fn ran(&self) -> bool {
+    self.loading || self.elapsed.is_some() || self.error.is_some()
+  }
+}
+
+/// Split a service error into display lines.
+///
+/// Two cleanups, both display-level: drop the `查询失败: ` prefix (the block has its own title)
+/// and drop blank lines - DuckDB separates the message from its `LINE n:` context with one, and
+/// inside a four-line block that blank line is just spent height.
+fn error_lines(message: &str) -> Vec<String> {
+  message
+    .strip_prefix("查询失败: ")
+    .unwrap_or(message)
+    .lines()
+    .map(str::trim_end)
+    .filter(|line| !line.trim().is_empty())
+    .map(str::to_string)
+    .collect()
+}
 
 /// Query view. One query tab maps to one [`QueryView`].
 pub struct QueryView {
@@ -233,15 +314,16 @@ impl QueryView {
     view.update(cx, |view, cx| view.set_query(&sql, self.has_limit, cx));
   }
 
-  /// Show the error under the result bar and record it in the notification centre.
+  /// Put the failure into this result, and nowhere else.
+  ///
+  /// It used to also push a notification, which `AppRoot` turns into a toast - so the same
+  /// sentence appeared twice on one screen: once in the error block (where it belongs, with
+  /// the SQL context) and once at the bottom with a ✕ that dismissed only the copy. A query
+  /// error is state, not an event: it stays until the next run. The notification centre is
+  /// still used for things that happen *outside* the current view (a source that failed to
+  /// open, a CSV import that failed, an export that failed).
   fn report_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-    let message = message.into();
-    self.error = Some(message.clone());
-    let app = self.app.clone();
-    app.update(cx, |state, cx| {
-      state.push_notice(NoticeLevel::Error, message);
-      cx.notify();
-    });
+    self.error = Some(message.into());
     cx.notify();
   }
 
@@ -294,6 +376,25 @@ impl QueryView {
     cx.notify();
   }
 
+  /// Read the active result's numbers once; the bar and the content area both use them.
+  fn active_meta(&self, view: Option<&Entity<TableView>>, cx: &App) -> ResultMeta {
+    let Some(view) = view else {
+      return ResultMeta::default();
+    };
+    let view = view.read(cx);
+    let (start, end) = view.range();
+    ResultMeta {
+      start,
+      end,
+      total: view.total(),
+      pages: view.total_pages(),
+      page: view.page(),
+      loading: view.is_loading(),
+      elapsed: view.elapsed_text(),
+      error: view.error_text(),
+    }
+  }
+
   fn active_view(&self) -> Option<Entity<TableView>> {
     let id = self.active_result.as_ref()?;
     self
@@ -342,10 +443,24 @@ impl Render for QueryView {
       .tab(&self.tab_id)
       .map(|tab| tab.results.clone())
       .unwrap_or_default();
-    let error = self
-      .error
-      .clone()
-      .or_else(|| active.as_ref().and_then(|view| view.read(cx).error_text()));
+    let meta = self.active_meta(active.as_ref(), cx);
+    // The error can come from this view (no SQL / no source) or from the result view (the
+    // query itself). Both are the same thing to the user: this result failed.
+    let error = self.error.clone().or_else(|| meta.error.clone());
+
+    // Exactly one of these branches produces the content area. Order matters: a failure hides
+    // both the grid and every "nothing here" message, which is the whole point of 0005.
+    let content: gpui_kit::AnyElement = if let Some(err) = error {
+      self.render_error_block(err, cx).into_any_element()
+    } else if results.is_empty() || !meta.ran() {
+      self.render_never_ran(muted, cx).into_any_element()
+    } else if meta.total == 0 {
+      self.render_no_rows(muted).into_any_element()
+    } else if let Some(view) = active {
+      view.into_any_element()
+    } else {
+      div().into_any_element()
+    };
 
     gpui_kit::component::v_flex()
       .id(SharedString::from(format!("query-view-{}", self.tab_id)))
@@ -424,20 +539,11 @@ impl Render for QueryView {
                   .size_full()
                   .min_h_0()
                   .w_full()
-                  .child(self.render_result_bar(&results, cx))
-                  .when_some(error, |this, err| {
-                    this.child(self.render_error_bar(err, cx))
-                  })
-                  .child(
-                    div()
-                      .flex_1()
-                      .min_h_0()
-                      .w_full()
-                      .when_some(active, |this, view| this.child(view))
-                      .when(results.is_empty(), |this| {
-                        this.child(self.render_empty_results(muted, cx))
-                      }),
-                  ),
+                  .child(self.render_result_bar(&results, &meta, cx))
+                  // One area, one state (design 0005). Before this the error was a second bar
+                  // *above* the grid, so a failed query showed the error and the grid's own
+                  // "没有数据" at the same time - two answers to the same question.
+                  .child(content),
               ),
           ),
         ),
@@ -665,6 +771,7 @@ impl QueryView {
   fn render_result_bar(
     &self,
     results: &[QueryResultTab],
+    meta: &ResultMeta,
     cx: &mut Context<Self>,
   ) -> impl IntoElement {
     let border = cx.theme().border;
@@ -675,110 +782,226 @@ impl QueryView {
     let mono = cx.theme().mono_font_family.clone();
 
     let view = self.active_view();
-    let (start, end, total, pages, page, loading, elapsed_text, error) = match view.as_ref() {
-      Some(view) => {
-        let view = view.read(cx);
-        let (start, end) = view.range();
-        (
-          start,
-          end,
-          view.total(),
-          view.total_pages(),
-          view.page(),
-          view.is_loading(),
-          view.elapsed_text(),
-          view.error_text(),
-        )
-      }
-      None => (0, 0, 0, 1, 1, false, None, None),
-    };
+    let pages = meta.pages;
+    let page = meta.page;
+    let total = meta.total;
+    let loading = meta.loading;
 
     // "Never ran" is `elapsed_ms == 0` (no result yet), not "0 rows": a query that legitimately
     // returns nothing still has a duration and must say `共 0 行`.
-    let never_ran = elapsed_text.is_none() && !loading;
     let range = if loading {
       String::new()
-    } else if never_ran {
+    } else if !meta.ran() {
       "未执行".to_string()
     } else if total == 0 {
       "共 0 行".to_string()
     } else {
-      format!("第 {}-{} 行 · 共 {total} 行", start + 1, end)
+      format!("第 {}-{} 行 · 共 {total} 行", meta.start + 1, meta.end)
     };
 
-    let chips = results.iter().map(|result| {
-      let active = self.active_result.as_deref() == Some(result.id.as_str());
-      let hovered = self.hovered_result.as_deref() == Some(result.id.as_str());
-      let id = result.id.clone();
-      let hover_id = result.id.clone();
-      let close_id = result.id.clone();
+    // Collected eagerly: the tail below needs `&mut cx`, which a live iterator borrowing `cx`
+    // would forbid.
+    let chips: Vec<gpui_kit::AnyElement> = results
+      .iter()
+      .map(|result| {
+        let active = self.active_result.as_deref() == Some(result.id.as_str());
+        let hovered = self.hovered_result.as_deref() == Some(result.id.as_str());
+        let id = result.id.clone();
+        let hover_id = result.id.clone();
+        let close_id = result.id.clone();
 
-      div()
-        .id(SharedString::from(format!("result-tab-{}", result.id)))
-        .flex_shrink_0()
-        .max_w(px(200.))
-        .h(px(26.))
-        .pl(px(9.))
-        .pr(px(5.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(if active {
-          border
-        } else {
-          gpui_kit::Hsla { a: 0., ..border }
-        })
-        .when(active, |this| {
-          this
-            .bg(cx.theme().tab_bar)
-            .text_color(fg)
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-        })
-        .when(!active, |this| this.text_color(muted))
-        .when(!active && hovered, |this| {
-          this.bg(cx.theme().sidebar_accent)
-        })
-        .text_size(px(12.))
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-          let next = hovered.then(|| hover_id.clone());
-          if this.hovered_result != next {
-            this.hovered_result = next;
-            cx.notify();
-          }
-        }))
-        .on_click(cx.listener(move |this, _, _, cx| this.select_result(&id, cx)))
-        .child(
-          div()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(SharedString::from(result.display_name.clone())),
+        div()
+          .id(SharedString::from(format!("result-tab-{}", result.id)))
+          .flex_shrink_0()
+          .max_w(px(200.))
+          .h(px(26.))
+          .pl(px(9.))
+          .pr(px(5.))
+          .flex()
+          .items_center()
+          .gap(px(6.))
+          .rounded(px(5.))
+          .border_1()
+          .border_color(if active {
+            border
+          } else {
+            gpui_kit::Hsla { a: 0., ..border }
+          })
+          .when(active, |this| {
+            this
+              .bg(cx.theme().tab_bar)
+              .text_color(fg)
+              .font_weight(gpui_kit::FontWeight::MEDIUM)
+          })
+          .when(!active, |this| this.text_color(muted))
+          .when(!active && hovered, |this| {
+            this.bg(cx.theme().sidebar_accent)
+          })
+          .text_size(px(12.))
+          .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            let next = hovered.then(|| hover_id.clone());
+            if this.hovered_result != next {
+              this.hovered_result = next;
+              cx.notify();
+            }
+          }))
+          .on_click(cx.listener(move |this, _, _, cx| this.select_result(&id, cx)))
+          .child(
+            div()
+              .min_w_0()
+              .overflow_hidden()
+              .whitespace_nowrap()
+              .text_ellipsis()
+              .child(SharedString::from(result.display_name.clone())),
+          )
+          .child(
+            div()
+              .id(SharedString::from(format!("close-result-{}", result.id)))
+              .w(px(16.))
+              .h(px(16.))
+              .flex()
+              .items_center()
+              .justify_center()
+              .rounded(px(4.))
+              .opacity(if hovered { 1. } else { 0. })
+              .hover(|this| {
+                this
+                  .bg(cx.theme().secondary)
+                  .text_color(cx.theme().foreground)
+              })
+              .child(Icon::new(IconName::X).size(px(9.)))
+              .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_result(&close_id, cx);
+              })),
+          )
+          .into_any_element()
+      })
+      .collect();
+
+    // Right side, assembled per state (design 0005): the failing branch has no pager in it,
+    // so there is no greyed-out dead control to explain.
+    let mut tail: Vec<gpui_kit::AnyElement> = Vec::new();
+    if meta.error.is_some() {
+      tail.push(bar_text("失败", danger, mono.clone()).into_any_element());
+    } else if loading {
+      tail.push(bar_text("执行中", muted, mono.clone()).into_any_element());
+      tail.push(bar_vsep(border).into_any_element());
+      tail.push(
+        bar_clock(
+          meta.elapsed.clone().unwrap_or_default(),
+          marker,
+          mono.clone(),
         )
-        .child(
-          div()
-            .id(SharedString::from(format!("close-result-{}", result.id)))
-            .w(px(16.))
-            .h(px(16.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .opacity(if active || hovered { 1. } else { 0. })
-            .hover(|this| {
-              this
-                .bg(cx.theme().secondary)
-                .text_color(cx.theme().foreground)
-            })
-            .child(Icon::new(IconName::X).size(px(9.)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-              cx.stop_propagation();
-              this.close_result(&close_id, cx);
-            })),
+        .into_any_element(),
+      );
+    } else if meta.ran() {
+      tail.push(bar_text(range, muted, mono.clone()).into_any_element());
+      tail.push(bar_vsep(border).into_any_element());
+      tail.push(
+        bar_clock(
+          meta.elapsed.clone().unwrap_or_default(),
+          muted,
+          mono.clone(),
         )
-    });
+        .into_any_element(),
+      );
+    } else {
+      tail.push(bar_text("未执行", muted, mono.clone()).into_any_element());
+    }
+
+    if let Some(view) = view.as_ref() {
+      let has_error = meta.error.is_some();
+      if !has_error && meta.ran() && meta.total > 0 {
+        let prev = view.clone();
+        let next = view.clone();
+        tail.push(
+          self
+            .bar_icon(
+              "result-prev",
+              IconName::ChevronLeft,
+              muted,
+              page > 1 && !loading,
+              cx,
+              move |cx| prev.update(cx, |view, cx| view.goto_page(page.saturating_sub(1), cx)),
+            )
+            .into_any_element(),
+        );
+        tail.push(
+          self
+            .bar_icon(
+              "result-next",
+              IconName::ChevronRight,
+              muted,
+              page < pages,
+              cx,
+              move |cx| next.update(cx, |view, cx| view.goto_page(page + 1, cx)),
+            )
+            .into_any_element(),
+        );
+      }
+      // Refresh stays reachable after a failure: it is the cheapest way to retry.
+      if !loading && (meta.ran() || has_error) {
+        let refresh = view.clone();
+        tail.push(
+          self
+            .bar_icon(
+              "result-refresh",
+              IconName::RefreshCw,
+              muted,
+              true,
+              cx,
+              move |cx| refresh.update(cx, |view, cx| view.refresh(cx)),
+            )
+            .into_any_element(),
+        );
+      }
+      let more = view.clone();
+      tail.push(
+        Button::new("result-more")
+          .ghost()
+          .xsmall()
+          .icon(Icon::new(IconName::Ellipsis).size(px(14.)))
+          .tooltip("更多")
+          .dropdown_menu(move |menu, _, cx| {
+            let menu = menu.label("每页行数").separator();
+            let menu = [100usize, 500, 1000].into_iter().fold(menu, |menu, n| {
+              let view = more.clone();
+              let checked = more.read(cx).per_page() == n;
+              menu.item(
+                PopupMenuItem::new(SharedString::from(format!(
+                  "{}{n} 行",
+                  if checked { "✓ " } else { "" }
+                )))
+                .on_click(move |_, _, cx: &mut App| {
+                  view.update(cx, |view, cx| view.set_per_page(n, cx));
+                }),
+              )
+            });
+            let beautify_view = more.clone();
+            let sql_view = more.clone();
+            let export_view = more.clone();
+            menu
+              .separator()
+              .item(
+                PopupMenuItem::new("浮点精度").on_click(move |_, _, cx: &mut App| {
+                  beautify_view.update(cx, |view, cx| view.toggle_beautify(cx));
+                }),
+              )
+              .item(PopupMenuItem::new("查看 SQL").on_click(
+                move |_, window: &mut Window, cx: &mut App| {
+                  sql_view.update(cx, |view, cx| view.open_sql_dialog(window, cx));
+                },
+              ))
+              .item(PopupMenuItem::new("导出").on_click(
+                move |_, window: &mut Window, cx: &mut App| {
+                  export_view.update(cx, |view, cx| view.open_export_dialog(window, cx));
+                },
+              ))
+          })
+          .into_any_element(),
+      );
+    }
 
     div()
       .h(px(38.))
@@ -793,121 +1016,7 @@ impl QueryView {
       .border_color(border)
       .children(chips)
       .child(div().flex_1())
-      .when(loading, |this| {
-        this.child(
-          div()
-            .flex_shrink_0()
-            .text_size(px(11.))
-            .font_family(mono.clone())
-            .text_color(muted)
-            .child("执行中"),
-        )
-      })
-      .child(
-        // Empty while a query starts: the old numbers describe rows that are about to be
-        // replaced, and "共 0 行" next to "执行中" reads like a failure.
-        div()
-          .flex_shrink_0()
-          .text_size(px(11.))
-          .font_family(mono.clone())
-          .text_color(if error.is_some() { danger } else { muted })
-          .child(SharedString::from(if error.is_some() {
-            "失败".to_string()
-          } else {
-            range.clone()
-          })),
-      )
-      // Always rendered, even before the first run: the slot appearing later would shove the
-      // pager arrows sideways every time a result lands.
-      .child(div().w(px(1.)).h(px(12.)).flex_shrink_0().bg(border))
-      .when(elapsed_text.is_some(), |this| {
-        this
-          // Fixed width + tabular figures: `999 ms` → `1.00 s` must not shift the arrows.
-          .child(
-            div()
-              .w(px(52.))
-              .flex_shrink_0()
-              .text_right()
-              .text_size(px(11.))
-              .font_family(mono.clone())
-              .text_color(if loading { marker } else { muted })
-              .child(SharedString::from(elapsed_text.clone().unwrap_or_default())),
-          )
-      })
-      .when_some(view.clone(), |this, view| {
-        let prev = view.clone();
-        let next = view.clone();
-        let refresh = view.clone();
-        let more = view.clone();
-        this
-          .child(self.bar_icon(
-            "result-prev",
-            IconName::ChevronLeft,
-            muted,
-            page > 1 && !loading,
-            cx,
-            move |cx| prev.update(cx, |view, cx| view.goto_page(page.saturating_sub(1), cx)),
-          ))
-          .child(self.bar_icon(
-            "result-next",
-            IconName::ChevronRight,
-            muted,
-            page < pages,
-            cx,
-            move |cx| next.update(cx, |view, cx| view.goto_page(page + 1, cx)),
-          ))
-          .child(self.bar_icon(
-            "result-refresh",
-            IconName::RefreshCw,
-            muted,
-            !loading,
-            cx,
-            move |cx| refresh.update(cx, |view, cx| view.refresh(cx)),
-          ))
-          .child(
-            Button::new("result-more")
-              .ghost()
-              .xsmall()
-              .icon(Icon::new(IconName::Ellipsis).size(px(14.)))
-              .tooltip("更多")
-              .dropdown_menu(move |menu, _, cx| {
-                let menu = menu.label("每页行数").separator();
-                let menu = [100usize, 500, 1000].into_iter().fold(menu, |menu, n| {
-                  let view = more.clone();
-                  let checked = more.read(cx).per_page() == n;
-                  menu.item(
-                    PopupMenuItem::new(SharedString::from(format!(
-                      "{}{n} 行",
-                      if checked { "✓ " } else { "" }
-                    )))
-                    .on_click(move |_, _, cx: &mut App| {
-                      view.update(cx, |view, cx| view.set_per_page(n, cx));
-                    }),
-                  )
-                });
-                let beautify_view = more.clone();
-                let sql_view = more.clone();
-                let export_view = more.clone();
-                menu
-                  .separator()
-                  .item(
-                    PopupMenuItem::new("浮点精度").on_click(move |_, _, cx: &mut App| {
-                      beautify_view.update(cx, |view, cx| view.toggle_beautify(cx));
-                    }),
-                  )
-                  .item(PopupMenuItem::new("查看 SQL").on_click(
-                    move |_, window: &mut Window, cx: &mut App| {
-                      sql_view.update(cx, |view, cx| view.open_sql_dialog(window, cx));
-                    },
-                  ))
-                  .item(PopupMenuItem::new("导出").on_click(
-                    move |_, window: &mut Window, cx: &mut App| {
-                      export_view.update(cx, |view, cx| view.open_export_dialog(window, cx));
-                    },
-                  ))
-              }),
-          )
-      })
+      .children(tail)
   }
 
   /// A 22×22 icon button for the result bar. Greyed out (and inert) when `enabled` is false.
@@ -945,64 +1054,67 @@ impl QueryView {
       .child(Icon::new(icon).size(px(12.)))
   }
 
-  /// 32 px inline error strip: the message is mono, the strip has a left rule, and the
-  /// notification centre keeps a copy so dismissing it does not lose the text.
-  fn render_error_bar(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+  /// The failure state: a block that lives where the grid would be (design 0005).
+  ///
+  /// Two rules make it work, both learned from the screenshot it replaces:
+  ///
+  /// 1. **Height comes from content.** The old 32 px strip held a two-line DuckDB message
+  ///    (`…\n\nLINE 1: …`) centred in a fixed box, so the first line painted over the bar above
+  ///    it. Nothing here sets `h()`.
+  /// 2. **No dismiss button.** An error belongs to one run: re-running replaces it. The footer
+  ///    says so in words, which is cheaper than a control that looks like "close the panel".
+  fn render_error_block(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
     let danger = cx.theme().danger;
-    // A 7% wash of the danger hue over the canvas: enough to set the strip apart from the grid,
-    // not enough to read as a second theme colour.
-    let bg = Hsla { a: 0.07, ..danger };
+    let muted = cx.theme().muted_foreground;
+    let mono = cx.theme().mono_font_family.clone();
+    let lines = error_lines(&message);
 
-    gpui_kit::component::h_flex()
-      .h(px(32.))
-      .flex_shrink_0()
-      .w_full()
-      .pl(px(11.))
-      .pr(px(10.))
-      .gap_2()
-      .bg(bg)
-      .border_l_1()
-      .border_color(danger)
-      .text_size(px(12.))
-      .text_color(danger)
+    gpui_kit::component::v_flex()
+      .size_full()
+      .p(px(24.))
+      .items_start()
       .child(
-        Icon::new(IconName::CircleAlert)
-          .size(px(13.))
-          .text_color(danger),
-      )
-      .child(
+        // `items_start` on the column is what lets this hug its content instead of stretching
+        // to the panel width; 640 is the reading limit for a mono message.
         div()
-          .flex_1()
-          .min_w_0()
-          .overflow_hidden()
-          .whitespace_nowrap()
-          .text_ellipsis()
-          .font_family(cx.theme().mono_font_family.clone())
-          .text_size(px(11.5))
-          .child(SharedString::from(message)),
-      )
-      .child(
-        div()
-          .id("dismiss-error")
-          .w(px(18.))
-          .h(px(18.))
-          .flex_shrink_0()
-          .flex()
-          .items_center()
-          .justify_center()
-          .rounded(px(4.))
-          .opacity(0.7)
-          .hover(|this| this.opacity(1.))
-          .child(Icon::new(IconName::X).size(px(10.)))
-          .on_click(cx.listener(|this, _, _, cx| {
-            this.error = None;
-            cx.notify();
-          })),
+          .max_w(px(640.))
+          .border_l_2()
+          .border_color(danger)
+          .pl(px(12.))
+          .py(px(2.))
+          .child(
+            gpui_kit::component::h_flex()
+              .gap(px(7.))
+              .child(
+                Icon::new(IconName::CircleAlert)
+                  .size(px(13.))
+                  .text_color(danger),
+              )
+              .child(
+                div()
+                  .text_size(px(12.5))
+                  .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                  .text_color(danger)
+                  .child("查询失败"),
+              ),
+          )
+          .child(
+            gpui_kit::component::v_flex()
+              .mt(px(6.))
+              .children(lines.into_iter().take(4).map(|line| {
+                div()
+                  .text_size(px(11.5))
+                  .line_height(px(18.))
+                  .font_family(mono.clone())
+                  .text_color(muted)
+                  .child(SharedString::from(line))
+              })),
+          ),
       )
   }
 
-  /// Empty result area: a hint in the top-left corner, not centred in a void.
-  fn render_empty_results(&self, muted: Hsla, cx: &mut Context<Self>) -> impl IntoElement {
+  /// A result tab exists but its query has not produced anything yet.
+  fn render_never_ran(&self, muted: Hsla, cx: &mut Context<Self>) -> impl IntoElement {
     let border = cx.theme().border;
 
     div()
@@ -1022,9 +1134,56 @@ impl QueryView {
           .child(div().child("在新标签执行")),
       )
   }
+
+  /// The query succeeded and returned nothing. One line; the bar already carries `共 0 行`.
+  fn render_no_rows(&self, muted: Hsla) -> impl IntoElement {
+    div()
+      .size_full()
+      .p(px(20.))
+      .text_size(px(12.5))
+      .text_color(muted)
+      .child("没有返回行")
+  }
 }
 
 /// Shared helper for building completion metadata in `AppState` (avoids repeating field access).
 pub fn completion_meta(app: &AppState, db_id: &str) -> SqlCompletion {
   app.completion_for(db_id)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn error_lines_drops_the_prefix_and_blank_lines() {
+    // Exactly what DuckDB produces through `ServiceError::Query`.
+    let message = "查询失败: Parser Error: syntax error at or near \"sele\"\n\nLINE 1: sele";
+    assert_eq!(
+      error_lines(message),
+      vec![
+        "Parser Error: syntax error at or near \"sele\"".to_string(),
+        "LINE 1: sele".to_string(),
+      ]
+    );
+  }
+
+  #[test]
+  fn error_lines_keeps_a_message_that_has_no_prefix() {
+    assert_eq!(error_lines("没有可执行的 SQL"), vec!["没有可执行的 SQL"]);
+  }
+
+  #[test]
+  fn a_never_run_result_is_not_a_zero_row_result() {
+    // The distinction the bar and the empty state both depend on.
+    let never = ResultMeta::default();
+    assert!(!never.ran());
+
+    let zero_rows = ResultMeta {
+      elapsed: Some("12 ms".to_string()),
+      ..ResultMeta::default()
+    };
+    assert!(zero_rows.ran());
+    assert_eq!(zero_rows.total, 0);
+  }
 }

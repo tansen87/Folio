@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio · 结果区 · 设计稿 0005</title>
+<style>
+  :root{
+    --page:#F3F1EA;
+    --paper:#FAF8F3;
+    --paper-2:#F4F0E7;
+    --raised:#FFFFFF;
+    --canvas:#FFFFFF;
+    --ink:#211F1A;
+    --ink-2:#56514A;
+    --ink-3:#6F695C;
+    --ink-4:#A79E8E;
+    --faint:#A79E8E;
+    --line:#E7E1D5;
+    --line-soft:#EFEAE0;
+    --hover:#F2EEE6;
+    --row-hover:#FBFAF6;
+    --brass:#9A6B2F;
+    --brass-weak:rgba(154,107,47,.28);
+    --danger:#A9432A;
+    --danger-bg:#FBF2EF;
+    --danger-line:#E8C9BF;
+    --mono:"Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+    --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  }
+  [data-theme="dark"]{
+    --page:#191817;
+    --paper:#211E1B;
+    --paper-2:#2A2621;
+    --raised:#2E2B25;
+    --canvas:#2C2E30;
+    --ink:#E8E5DD;
+    --ink-2:#B5AFA3;
+    --ink-3:#9A9386;
+    --ink-4:#6E685D;
+    --faint:#8C8578;
+    --line:#3C3830;
+    --line-soft:#332F29;
+    --hover:#2C2823;
+    --row-hover:#323437;
+    --brass:#D29B46;
+    --brass-weak:rgba(210,155,70,.38);
+    --danger:#E08268;
+    --danger-bg:#2E2320;
+    --danger-line:#4A332B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--page);color:var(--ink);font-family:var(--ui);
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  .page{max-width:1280px;margin:0 auto;padding:56px 40px 96px}
+  .eyebrow{font-size:11px;color:var(--ink-3);margin:0 0 10px;letter-spacing:.02em}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0 0 10px}
+  .lede{font-size:13.5px;line-height:1.75;color:var(--ink-2);margin:0;max-width:70ch}
+  .lede code{font-family:var(--mono);font-size:12px;background:var(--paper-2);padding:1px 4px;border-radius:3px}
+  .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:32px;
+    padding-bottom:28px;border-bottom:1px solid var(--line)}
+  .stamp{font-family:var(--mono);font-size:11px;color:var(--ink-3);text-align:right;line-height:1.9;
+    white-space:nowrap;padding-top:4px}
+  .theme-toggle{border:1px solid var(--line);background:var(--paper);color:var(--ink-2);
+    height:26px;padding:0 10px;border-radius:5px;font:inherit;font-size:11.5px;cursor:pointer;margin-top:12px}
+  .theme-toggle:hover{background:var(--hover);color:var(--ink)}
+
+  h2{font-size:12px;font-weight:600;color:var(--ink-2);margin:44px 0 14px;letter-spacing:.01em}
+  h2 span{font-family:var(--mono);font-size:10px;color:var(--ink-4);margin-left:8px;font-weight:400}
+
+  .dir{display:grid;grid-template-columns:132px 1fr;gap:0;border-top:1px solid var(--line)}
+  .dir dt,.dir dd{margin:0;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12.5px;line-height:1.65}
+  .dir dt{color:var(--ink-3);font-size:11.5px;padding-top:13px}
+  .dir dd{color:var(--ink)}
+  .dir dd b{font-weight:600}
+  .dir dd code{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);background:var(--paper-2);
+    padding:1px 4px;border-radius:3px}
+
+  table.spec{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+  table.spec th{font-size:11px;font-weight:500;color:var(--ink-3);text-align:left;
+    padding:0 12px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+  table.spec td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line-soft);
+    color:var(--ink-2);vertical-align:top;line-height:1.6}
+  table.spec td.k{color:var(--ink);font-weight:500;white-space:nowrap}
+  table.spec td.n{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+  table.spec td.old{font-family:var(--mono);font-size:11.5px;color:var(--ink-4);white-space:nowrap}
+  table.spec td b{color:var(--ink);font-weight:500}
+
+  /* ---------- 应用裁切 ---------- */
+  .stage{display:flex;justify-content:center;overflow-x:auto;padding:2px 0 6px}
+  .crop{width:908px;flex:none;border:1px solid #DCD6C9;border-radius:8px;overflow:hidden;
+    background:var(--canvas);box-shadow:0 1px 2px rgba(35,29,18,.05),0 14px 36px -26px rgba(35,29,18,.3)}
+  [data-theme="dark"] .crop{border-color:#3C3830}
+  .crop .cap{display:flex;align-items:center;justify-content:space-between;padding:7px 11px;
+    border-bottom:1px solid var(--line);background:var(--paper);font-size:11.5px;color:var(--ink-3)}
+  .crop .cap b{color:var(--ink);font-weight:500}
+  .crop .cap span{font-family:var(--mono);font-size:10px;color:var(--ink-4)}
+  .crop .body{background:var(--canvas)}
+
+  .icon{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.6;
+    stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+  /* ---------- 结果条 ---------- */
+  .bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;
+    border-bottom:1px solid var(--line);background:var(--canvas)}
+  .chip{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 5px 0 9px;
+    border-radius:5px;border:1px solid var(--line);background:var(--paper);
+    font-size:12px;font-weight:500;color:var(--ink);flex:none}
+  .chip .x{width:16px;height:16px;display:flex;align-items:center;justify-content:center;
+    color:var(--ink-4);border-radius:4px}
+  .chip .x .icon{width:9px;height:9px;stroke-width:2}
+  .chip.quiet{border-color:transparent;background:none;color:var(--ink-3);font-weight:400}
+  .chip.nox{padding-right:10px}
+  .spacer{flex:1}
+  .meta{font-family:var(--mono);font-size:11px;color:var(--ink-3);white-space:nowrap;flex:none;
+    font-variant-numeric:tabular-nums}
+  .meta.fail{color:var(--danger)}
+  .vsep{width:1px;height:12px;background:var(--line);flex:none}
+  .ib{width:22px;height:22px;display:flex;align-items:center;justify-content:center;
+    border-radius:4px;color:var(--ink-3);flex:none}
+  .ib .icon{width:12px;height:12px}
+  .ib.off{opacity:.4}
+
+  /* ---------- 改前：复刻截图 ---------- */
+  .old-bar{height:38px;display:flex;align-items:center;gap:8px;padding:0 10px;
+    border-bottom:1px solid var(--line);background:var(--canvas)}
+  .old-chip{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 5px 0 9px;
+    border-radius:5px;border:1px solid var(--line);background:var(--paper);font-size:12px;font-weight:500}
+  .old-chip .x{width:16px;height:16px;display:flex;align-items:center;justify-content:center;color:var(--ink-4)}
+  .old-msg{font-size:12px;color:var(--ink-3)}
+  .old-strip{position:relative;height:32px;background:var(--danger-bg);
+    border-left:2px solid var(--danger)}
+  .old-strip .ico{position:absolute;left:11px;top:9px;color:var(--danger)}
+  .old-strip .text{position:absolute;left:34px;top:8px;font-size:12px;line-height:17px;
+    color:var(--danger)}
+  .old-strip .close{position:absolute;right:10px;top:7px;color:var(--danger);opacity:.7}
+  .old-empty{height:200px;display:flex;align-items:center;justify-content:center;gap:7px;
+    color:var(--ink-3);font-size:13px}
+  .old-empty .icon{width:15px;height:15px}
+
+  /* ---------- 改后：错误块 ---------- */
+  .errwrap{padding:24px 24px 0}
+  .err{width:fit-content;max-width:640px;border-left:2px solid var(--danger);padding:2px 0 2px 12px}
+  .err-head{display:flex;align-items:center;gap:7px}
+  .err-head .icon{width:13px;height:13px;color:var(--danger)}
+  .err-title{font-size:12.5px;font-weight:600;color:var(--danger);flex:1}
+    .err-body{margin-top:6px;font-family:var(--mono);font-size:11.5px;line-height:18px;
+    color:var(--ink-2);white-space:pre-line;
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .err-body b{color:var(--ink);font-weight:400}
+  .err-foot{margin-top:10px;font-size:11px;color:var(--ink-4)}
+
+  /* ---------- 改后：空 / 有数据 ---------- */
+  .empty{padding:20px 24px;font-size:12.5px;color:var(--ink-3)}
+  
+  table.grid{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+  table.grid th{height:32px;font-family:var(--mono);font-size:11px;font-weight:400;color:var(--ink-3);
+    text-align:left;padding:0 12px;border-bottom:1px solid var(--line);white-space:nowrap;
+    background:var(--canvas)}
+  table.grid th.num{text-align:right}
+  table.grid td{height:30px;font-size:12px;padding:0 12px;border-bottom:1px solid var(--line-soft);
+    color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  table.grid td.num{text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--ink)}
+  table.grid td.mono{font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+  table.grid td.key{color:var(--ink);font-family:var(--mono);font-size:11.5px}
+
+  .impl{border-top:1px solid var(--line);padding-top:6px}
+  .impl p{font-size:12.5px;line-height:1.75;color:var(--ink-2);margin:12px 0}
+  .impl p b{color:var(--ink);font-weight:600}
+  .impl code{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);background:var(--paper-2);
+    padding:1px 4px;border-radius:3px}
+  pre{font-family:var(--mono);font-size:11.5px;line-height:1.85;color:var(--ink-2);
+    background:var(--paper);border:1px solid var(--line);border-radius:7px;padding:12px 14px;
+    overflow-x:auto;margin:10px 0 18px;white-space:pre}
+  pre .c{color:var(--ink-4)}
+  pre .k{color:#8A5A1A}
+  [data-theme="dark"] pre .k{color:#D8A25A}
+
+  ol.check{font-size:12.5px;line-height:1.9;color:var(--ink-2);margin:0;padding-left:20px}
+  ol.check b{color:var(--ink);font-weight:500}
+  ol.check code{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
+
+  footer{display:flex;justify-content:space-between;gap:24px;margin-top:56px;padding-top:18px;
+    border-top:1px solid var(--line);font-size:11px;color:var(--ink-4);font-family:var(--mono)}
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14.5-8.5z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></symbol>
+</svg>
+
+<main class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Folio · 查询结果</p>
+      <h1>结果区</h1>
+      <p class="lede">对象只有一个：结果区在「有数据 / 空 / 出错」三种情况下怎么长。
+        截图里那处错位的根因不是间距，是<b>两条栏同时说话</b> —— 38 px 结果条和 32 px 错误条各说一句，
+        而错误消息本来就有两三行，挤在一条 32 px 的单行栏里，溢出到栏外，跟标签条撞在同一行。
+        这一稿只改一件事：<b>结果区一次只呈现一种状态</b>。</p>
+    </div>
+    <div>
+      <div class="stamp">
+        设计稿 0005<br>
+        2026-12-04<br>
+        依据 query_view.rs<br>
+        + table_view.rs<br>
+        承接 0004
+      </div>
+      <button class="theme-toggle" id="themeToggle">切换深色</button>
+    </div>
+  </header>
+
+  <h2>方向 <span>沿用 0004，不新开一套</span></h2>
+  <dl class="dir">
+    <dt>产品</dt>
+    <dd>写一句 SQL、看结果。而<b>查错是这个循环里最常见的一次"结果"</b>，它值得一块正经的地方，
+      不是一条临时贴上去的红带。</dd>
+    <dt>性格</dt>
+    <dd><b>精确、克制、纸面感</b>。错误不是警报，是校对：告诉你第几行、哪个词不对。</dd>
+    <dt>世界</dt>
+    <dd>账本与校样纸。错的地方用一条细线标出来，旁边躺着那行原文 —— 不是把整页刷成红色。</dd>
+    <dt>时刻</dt>
+    <dd>错误块里的那两行等宽文字。<b>整个界面唯一"红"的东西</b>，也是出问题时唯一需要读清楚的东西。</dd>
+    <dt>签名</dt>
+    <dd>仍是一条 <b>2 px 竖线</b>：铜色表示"你在这里"，danger 色表示"这里不对"。
+      同一种语法，两种含义，不加横幅、不加底色块。</dd>
+  </dl>
+
+  <h2>体检 <span>对着截图和源码逐条，8 处</span></h2>
+  <table class="spec">
+    <thead><tr><th style="width:26px">#</th><th style="width:40%">现状</th><th style="width:20%">原因</th><th>处理</th></tr></thead>
+    <tbody>
+      <tr><td>1</td>
+        <td>错误消息的第一行跑到结果条里去了，和「结果 1」标签撞在同一行。</td>
+        <td class="n">render_error_bar: h(32)</td>
+        <td>消息不再放栏里：错误改成内容区里的一个块，高度由内容决定。</td></tr>
+      <tr><td>2</td>
+        <td>粉底错误栏被文字顶穿：DuckDB 的消息是 <code>…\n\nLINE 1: …</code>，
+          三条等宽行约 51 px 塞进固定 32 px 且垂直居中，多出来的字直接压到栏外。</td>
+        <td class="n">whitespace_nowrap 不换行但不吞 \n</td>
+        <td>块内 <code>pre-line</code> + 正确定高；最多 4 行，超出省略。</td></tr>
+      <tr><td>3</td>
+        <td>同时显示"查询失败"和"没有数据"：一句说错了，一句说什么都没有，两个状态叠在一起。</td>
+        <td class="n">QueryView: 错误条 + DataTable 空状态</td>
+        <td>互斥：有错误就不画网格，网格里的空状态也不出现。</td></tr>
+      <tr><td>4</td>
+        <td>错误条上的 ✕ 离消息 890 px，读起来像"关掉整个面板"，而不是"收起这条提示"。</td>
+        <td class="n">dismiss-error</td>
+        <td>去掉关闭键。错误属于这一次结果，再执行一次就没了，不需要额外一个动作。</td></tr>
+      <tr><td>5</td>
+        <td>失败时右侧仍摆着翻页箭头（灰的），没有行可翻。</td>
+        <td class="n">page &lt; pages 判断</td>
+        <td>失败时只留 <code>失败</code>、刷新、⋯。死控件不画。</td></tr>
+      <tr><td>6</td>
+        <td>「失败」两个字在条的最右边，跟它描述的标签隔了 800 px。</td>
+        <td class="n">range 槽位</td>
+        <td>位置不变（右对齐的同一列），但把行数/耗时一起撤掉，右侧只剩一件事。</td></tr>
+      <tr><td>7</td>
+        <td>标签里的 ✕ 与文字只隔 6 px，激活标签常显关闭键，看着像文字被裁掉了一角。</td>
+        <td class="n">pl 9 / gap 6 / pr 5</td>
+        <td>标签内边距 10 / 间隙 8 / 关闭键 16，✕ 只在悬停时出现（激活态也收起来）。</td></tr>
+      <tr><td>8</td>
+        <td>「没有数据」横向居中、垂直居中在一个 500 px 高的空洞中间，像加载失败。</td>
+        <td class="n">DataTable 内置空状态</td>
+        <td>改为左上角一行话，和 0004 的空态一致；行数结论交给结果条说。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>改前 <span>按截图重建，1:1，908 宽</span></h2>
+  <div class="stage">
+    <div class="crop">
+      <div class="cap"><span><b>现在</b> 出错时</span><span>bar 38 + strip 32 + kit empty</span></div>
+      <div class="body">
+        <div class="old-bar">
+          <span class="old-chip">结果 1 <span class="x"><svg class="icon"><use href="#i-x"/></svg></span></span>
+          <span class="old-msg">查询失败: Parser Error: syntax error at or near "sele"</span>
+          <span class="spacer"></span>
+          <span class="meta fail">失败</span>
+          <span class="ib off"><svg class="icon"><use href="#i-chev-l"/></svg></span>
+          <span class="ib off"><svg class="icon"><use href="#i-chev-r"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-refresh"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-more"/></svg></span>
+        </div>
+        <div class="old-strip">
+          <span class="ico"><svg class="icon"><use href="#i-alert"/></svg></span>
+          <span class="text">LINE 1: sele</span>
+          <span class="close"><svg class="icon"><use href="#i-x"/></svg></span>
+        </div>
+        <div class="old-empty">
+          <svg class="icon"><use href="#i-inbox"/></svg>没有数据
+        </div>
+      </div>
+    </div>
+  </div>
+  <p style="font-size:12px;line-height:1.8;color:var(--ink-2);margin:12px 0 0;max-width:74ch">
+    截图里那条消息被撕成了两半：第一行在结果条里（和「结果 1」同一行），剩下的 `LINE 1: sele`
+    落在粉底栏里 —— 一条两三行的消息被塞进固定 32 px 的单行栏，多出来的字就溢出到栏外。
+    再往下还跟着一句"没有数据"。任何一处单独出现都不算难看，三处一起就成了一张错位的图。
+  </p>
+
+  <h2>改后 · 出错 <span>错误只有一个家</span></h2>
+  <div class="stage">
+    <div class="crop">
+      <div class="cap"><span><b>改后</b> 出错时</span><span>bar 38 + error block</span></div>
+      <div class="body">
+        <div class="bar">
+          <span class="chip nox">结果 1</span>
+          <span class="spacer"></span>
+          <span class="meta fail">失败</span>
+          <span class="ib"><svg class="icon"><use href="#i-refresh"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-more"/></svg></span>
+        </div>
+        <div class="errwrap">
+          <div class="err">
+            <div class="err-head">
+              <svg class="icon"><use href="#i-alert"/></svg>
+              <span class="err-title">查询失败</span>
+            </div>
+            <div class="err-body"><b>Parser Error</b>: syntax error at or near "sele"
+LINE 1: sele</div>
+            <div class="err-foot">再执行一次就替换掉这块</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p style="font-size:12px;line-height:1.8;color:var(--ink-2);margin:12px 0 0;max-width:74ch">
+    一条 2 px 竖线 + 12 px 内缩，就是全部装饰。标题说发生了什么，等宽两行说为什么，
+    最后一行灰字说明"它不是常驻状态"。没有关闭键：跑一次就没了。
+  </p>
+
+  <h2>改后 · 空 <span>0 行是一种正常结论</span></h2>
+  <div class="stage">
+    <div class="crop">
+      <div class="cap"><span><b>改后</b> 查询成功但 0 行</span><span>bar 说行数，内容区说没有</span></div>
+      <div class="body">
+        <div class="bar">
+          <span class="chip nox">结果 1</span>
+          <span class="spacer"></span>
+          <span class="meta">共 0 行</span>
+          <span class="vsep"></span>
+          <span class="meta">12 ms</span>
+          <span class="ib"><svg class="icon"><use href="#i-refresh"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-more"/></svg></span>
+        </div>
+        <div class="empty">没有返回行</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>改后 · 有数据 <span>和 0004 一致，只是把栏收干净</span></h2>
+  <div class="stage">
+    <div class="crop">
+      <div class="cap"><span><b>改后</b> 正常结果</span><span>bar 38 + grid</span></div>
+      <div class="body">
+        <div class="bar">
+          <span class="chip nox">结果 1</span>
+          <span class="chip quiet">结果 2</span>
+          <span class="spacer"></span>
+          <span class="meta">第 <b style="color:var(--ink-2)">1–500</b> 行 · 共 <b style="color:var(--ink-2)">12,480</b> 行</span>
+          <span class="vsep"></span>
+          <span class="meta">38 ms</span>
+          <span class="ib"><svg class="icon"><use href="#i-chev-l"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-chev-r"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-refresh"/></svg></span>
+          <span class="ib"><svg class="icon"><use href="#i-more"/></svg></span>
+        </div>
+        <table class="grid">
+          <colgroup>
+            <col style="width:110px"><col style="width:140px"><col style="width:96px">
+            <col style="width:120px"><col style="width:160px"><col style="width:110px">
+          </colgroup>
+          <thead>
+            <tr><th>order_id</th><th>cust_name</th><th>region</th><th class="num">amount</th>
+              <th>created_at</th><th>status</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="key">SO-20481</td><td>沈砚秋</td><td>华东</td><td class="num">18,420.00</td><td class="mono">2026-12-03 14:26</td><td>已出库</td></tr>
+            <tr><td class="key">SO-20477</td><td>周予安</td><td>华东</td><td class="num">16,905.50</td><td class="mono">2026-12-03 11:02</td><td>已出库</td></tr>
+            <tr><td class="key">SO-20469</td><td>陆知行</td><td>华东</td><td class="num">14,200.00</td><td class="mono">2026-12-03 09:41</td><td>待发货</td></tr>
+            <tr><td class="key">SO-20452</td><td>沈砚秋</td><td>华东</td><td class="num">12,860.00</td><td class="mono">2026-12-02 17:55</td><td>已出库</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h2>结果条规格 <span>三种状态共用一条 38 px</span></h2>
+  <table class="spec">
+    <thead><tr><th style="width:150px">项</th><th style="width:150px">改前</th><th style="width:130px">改后</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td class="k">高度</td><td class="old">38</td><td class="n">38 不变</td><td>三种状态都不改高度，切换时下面的内容不跳。</td></tr>
+      <tr><td class="k">标签内边距</td><td class="old">9 / 6 / 5</td><td class="n">10 / 8 / 6</td><td>文字与 ✕ 之间从 6 到 8，✕ 距右沿 6；26 px 高不变。</td></tr>
+      <tr><td class="k">关闭键</td><td class="old">激活常显</td><td class="n">悬停才出现</td><td>激活标签上 ✕ 也不常驻 —— 常驻的 ✕ 会让标签看着像被裁过。</td></tr>
+      <tr><td class="k">右侧元信息</td><td class="old">行数 + 耗时 + 翻页</td><td class="n">按状态出现</td>
+        <td>有数据：行数 · 耗时 · 翻页 · 刷新 · ⋯。空：行数 · 耗时 · 刷新 · ⋯。失败：<code>失败</code> · 刷新 · ⋯。</td></tr>
+      <tr><td class="k">失败时的字</td><td class="old">失败</td><td class="n">失败（danger）</td><td>占原来"第 x–y 行"的位置，右对齐同一列，不动。</td></tr>
+      <tr><td class="k">死控件</td><td class="old">灰掉的翻页</td><td class="n">不画</td><td>没有行可翻的时候，两个灰箭头只是噪音。</td></tr>
+      <tr><td class="k">数字</td><td class="old">等宽</td><td class="n">等宽 + tabular</td><td>行数、耗时同一格式；耗时定宽 52 px，看到 <code>999 ms → 1.00 s</code> 不跳位。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>错误块规格 <span>内容决定高度</span></h2>
+  <table class="spec">
+    <thead><tr><th style="width:150px">项</th><th style="width:150px">改前</th><th style="width:130px">改后</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td class="k">位置</td><td class="old">结果条下方第二条栏</td><td class="n">内容区左上，24 px 内缩</td>
+        <td>错误是结果的替代品，不是又一条工具栏。它进到网格的地盘里。</td></tr>
+      <tr><td class="k">高度</td><td class="old">固定 32</td><td class="n">由内容决定</td><td>一行消息 ≈ 64，三行 ≈ 96；不再有"固定高度 + 溢出"。</td></tr>
+      <tr><td class="k">宽度</td><td class="old">撑满</td><td class="n">≤ 640</td><td>等宽正文超过 640 就换行；读一行的眼睛不该横跨 900 px。</td></tr>
+      <tr><td class="k">左边</td><td class="old">1 px 竖线 + 全宽粉底</td><td class="n">2 px 竖线，无底</td>
+        <td>去掉整块淡粉：一条线已经足够说"这里不对"，底色会把网格区染成红色。</td></tr>
+      <tr><td class="k">标题</td><td class="old">消息自带前缀</td><td class="n">12.5 / 600 / danger</td><td>固定写"查询失败"；消息第一行里的 <code>Parser Error</code> 只是原因的一部分。</td></tr>
+      <tr><td class="k">正文</td><td class="old">12 / 系统字体</td><td class="n">11.5 mono / 18 行高</td>
+        <td><code>pre-line</code>，最多 4 行，超出省略。去掉消息里的空行，两行贴在一起读。</td></tr>
+      <tr><td class="k">关闭</td><td class="old">✕ 在最右</td><td class="n">没有</td><td>再执行一次就替换。少一个控件，少一个"我关掉了但还在报错"的困惑。</td></tr>
+      <tr><td class="k">复制</td><td class="old">无</td><td class="n">不做</td>
+        <td>试过放在标题行右侧，640 px 宽的消息只有 300 px 时，它就飘在空白中间。宁可少一个控件。</td></tr>
+      <tr><td class="k">页脚</td><td class="old">无</td><td class="n">11 / ink-4</td><td>"再执行一次就替换掉这块" —— 一句话交代生命周期，省掉关闭键。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>落地 <span>四个实现点</span></h2>
+  <div class="impl">
+    <p><b>已实现（2026-12-04）：</b>错误条已换成内容区块，三态由一处 <code>match</code> 互斥，
+      关闭键和"复制"都没有做。行数上限定为 4 行。<code>error_lines()</code> 有两条单测，
+      另加一条无头用例钉住"查询失败时不画表格"。</p>
+    <p><b>顺带去掉了一处重复：</b>查询失败过去还会 <code>push_notice</code>，被 <code>AppRoot</code>
+      变成底部 toast —— 同一句话在屏幕上下各说一遍，而 toast 上那个 ✕ 只关掉副本。
+      现在失败只写进错误块，<b>不推通知</b>；通知中心留给没有就地展示面的失败
+      （打开数据源、导入 CSV、导出）。错误是"状态"，不是"事件"：它留在原地，直到下一次执行。</p>
+    <p><b>一、消息必须先折成行，再交给渲染。</b>
+      DuckDB 的错是 <code>"…\n\nLINE 1: …"</code>，<code>whitespace_nowrap</code> 只管空格不管换行，
+      所以三行文字会照原样排出来。落地时在 `QueryView` 里做一次净化：丢掉空行、去掉服务层加的
+      "查询失败: " 前缀（标题已经有了），再交给一个能被 <code>overflow_hidden</code> 裁掉的盒子。</p>
+<pre><span class="c">// 错误文本只在这里整理一次，渲染层不再猜</span>
+<span class="k">fn</span> error_lines(message: &str) -> String {
+  message
+    .strip_prefix("查询失败: ")
+    .unwrap_or(message)
+    .lines()
+    .map(str::trim_end)
+    .filter(|line| !line.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join("\n")
+}</pre>
+
+    <p><b>二、三种状态互斥，由一处 <code>match</code> 决定。</b>
+      现在错误条和 <code>DataTable</code> 的空状态可以同时存在。改成：有错误就<b>不挂</b>表格，
+      所以 Kit 的"没有数据"根本不会被画出来。</p>
+<pre><span class="k">match</span> (error, rows) {
+  (Some(err), _) =&gt; this.child(self.render_error_block(err, cx)),
+  (None, 0) =&gt; this.child(self.render_empty_results(cx)),
+  (None, _) =&gt; this.child(view),
+}</pre>
+
+    <p><b>三、块高让内容决定，别再写死 32。</b>
+      固定高度 + 垂直居中 + 多行文本 = 上下都溢出，这是截图那处错位的直接原因。
+      块本身不设 <code>h()</code>，只设 <code>min_h</code>；三行上限靠
+      <code>line_height(px(18.))</code> × 3 的容器裁切，而不是靠截字符串。</p>
+
+    <p><b>四、结果条右侧按状态拼，不按位置摆。</b>
+      现在四个控件永远都在，只是部分变灰。改成三个分支各自拼一串子元素：
+      失败时那一串里根本没有翻页箭头，也就不存在"灰掉的死控件"。</p>
+<pre><span class="c">// 失败</span>
+.child(meta_danger("失败"))
+<span class="c">// 空</span>
+.child(meta("共 0 行")).child(vsep()).child(meta(elapsed))
+<span class="c">// 有数据</span>
+.child(meta(range)).child(vsep()).child(meta(elapsed))
+  .child(prev).child(next)
+<span class="c">// 三种都有</span>
+.child(refresh).child(more)</pre>
+  </div>
+
+  <h2>验收 <span>四条，缺一条就是没改对</span></h2>
+  <ol class="check">
+    <li><b>溢出没了</b>：把窗口拉到最小、用三行长消息，错误文字不越过自己的块，也不与结果条重叠。</li>
+    <li><b>不再同时说话</b>：出错时整块区域里找不到"没有数据"四个字，底部也不再冒一条同样的 toast。</li>
+    <li><b>三种状态高度一致</b>：从有数据切到空、切到失败，结果条不跳、网格不下坠。</li>
+    <li><b>没有死控件</b>：失败态下点不到翻页箭头，因为它们不在那儿。</li>
+  </ol>
+
+  <footer>
+    <span>Folio · 设计稿 0005 · 结果区</span>
+    <span>bar 38 不变 · 错误块内容定高 · 三态互斥</span>
+  </footer>
+</main>
+
+<script>
+  const root = document.documentElement;
+  const btn = document.getElementById('themeToggle');
+  btn.addEventListener('click', () => {
+    const dark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+    btn.textContent = dark ? '切换深色' : '切换浅色';
+  });
+</script>
+</body>
+</html>

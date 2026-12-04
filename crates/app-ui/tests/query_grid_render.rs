@@ -188,6 +188,58 @@ fn query_tab_split_leaves_room_for_the_grid(cx: &mut gpui_kit::TestAppContext) {
   );
 }
 
+/// A failed query draws the error block **instead of** the grid (design 0005).
+///
+/// Before this, the error was a second bar above the grid, so the grid still rendered its own
+/// "No data" underneath - two contradictory statements on one screen. The assertion is the
+/// absence of `table-inner`: no grid, therefore no empty state inside it.
+#[gpui_kit::test]
+fn a_failed_query_draws_no_grid(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+
+  let app: Entity<AppState> = cx.update(|cx| cx.new(AppState::new));
+  let app_for_view = app.clone();
+  let (_root, cx) = cx.add_window_view(move |window, cx| {
+    let db_id = app_for_view.update(cx, |state, cx| state.open_source(payload, cx));
+    // `form` instead of `from`: a parse error, the case the screenshot showed.
+    let tab_id = app_for_view.update(cx, |state, _| {
+      state.tabs.open_query(&db_id, "select * form t1")
+    });
+
+    let view = cx.new(|cx| QueryView::new(app_for_view.clone(), tab_id, window, cx));
+    view.update(cx, |view, cx| view.run(false, window, cx));
+    QueryHarness { view }
+  });
+
+  cx.run_until_parked();
+  let grid_height = cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+    test_support::snapshots(window)
+      .into_iter()
+      .filter(|snapshot| format!("{:?}", snapshot.path().last()).contains("table-inner"))
+      .map(|snapshot| snapshot.bounds().size.height)
+      .next()
+      .unwrap_or(px(0.))
+  });
+
+  assert_eq!(
+    grid_height,
+    px(0.),
+    "查询失败时不该画出表格: 表格一出现, 它自带的空状态就会和错误块一起说两句话"
+  );
+
+  // The same sentence must not also become a toast (and a bell entry): the error block is the
+  // one place it lives. Notices stay for failures that have no in-place surface.
+  let unread = cx.update(|_, cx| app.read(cx).unread_notices());
+  assert_eq!(
+    unread, 0,
+    "查询失败只应出现在错误块里, 不该再推一条通知 -> toast"
+  );
+}
+
 /// Column widths must come from measuring content, not from guessing a type.
 ///
 /// The reported symptom was "the rightmost values are cut off": `created_time` is a VARCHAR,

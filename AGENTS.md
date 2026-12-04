@@ -166,6 +166,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **查询结果只有一条栏**(0004): 结果标签(32)+表格工具栏(36)合并成 38 px 的 `QueryView::render_result_bar`.
   `TableView` 因此有 `Chrome::{Full, Bare}`: 作为查询结果显示时用 `Bare`(不画自己的工具栏/错误行),
   独立打开的表仍是 `Full`. 改 `Bare` 时注意 `tests/query_grid_render.rs` 对 `table-inner` 高度的断言.
+- **结果区一次只呈现一种状态**(0005): 失败 / 空 / 有数据由 `QueryView::render` 里一处
+  `if-else` 决定, **出错时不挂 `TableView`** —— 一旦挂了, Kit 的"没有数据"就会和错误块同时说话.
+  错误块在内容区左上(2 px 竖线 + 24 px 内缩, 宽度 hug 内容 ≤ 640), 高度由内容决定;
+  不要再用"固定 32 px 的条 + 居中", DuckDB 的消息是多行的, 会直接溢出到上面那条栏.
+  `error_lines()` 负责去掉 `查询失败: ` 前缀和空行, 最多 4 行.
+  **查询失败不推 `push_notice`**: `AppRoot` 会把任何新 notice 变成底部 toast, 于是同一句话
+  在错误块和 toast 上说两遍. notice 只留给没有就地展示面的失败(打开数据源/导入/导出),
+  它们没有别的地方可说.
 - **运行计时只显示、不负责总时长**: 跑的时候用 `TableView.started_at` + 100 ms 心跳([`loading`] 为循环条件,
   结束自退)显示 `format_elapsed`; 落地后换成服务层回报的 `elapsed_ms`, 两者不能混.
 - **连接按 `DialectPayload::key()`(方言|路径|cwd)缓存**在 `DbService`, 缓存的**是连接对象而非句柄**;
