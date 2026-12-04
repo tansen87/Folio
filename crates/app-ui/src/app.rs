@@ -36,7 +36,7 @@ use std::time::Duration;
 use app_service::Text;
 use app_service::dialect::DialectPayload;
 use app_service::i18n::{LanguagePreference, Locale};
-use app_service::settings::{SessionTab, SessionTabKind, ThemePreference};
+use app_service::settings::{SessionTab, SessionTabKind, SettingsService, ThemePreference};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -146,7 +146,31 @@ pub struct AppRoot {
 
 impl AppRoot {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-    let app = cx.new(AppState::new);
+    Self::with_settings(SettingsService::with_default_path(), window, cx)
+  }
+
+  /// Switch the UI language (title-bar menu; also the entry the switch tests use).
+  pub fn set_language(&mut self, preference: LanguagePreference, cx: &mut Context<Self>) {
+    self
+      .app
+      .update(cx, |state, cx| state.set_language(preference, cx));
+  }
+
+  /// The resolved language of this window.
+  pub fn locale(&self, cx: &App) -> Locale {
+    self.app.read(cx).locale
+  }
+
+  /// Same, with the settings file chosen by the caller.
+  ///
+  /// Headless tests use a temp file so they never read the developer's own configuration
+  /// (which decides the startup language and the restored session).
+  pub fn with_settings(
+    settings_service: SettingsService,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Self {
+    let app = cx.new(|cx| AppState::with_settings_service(settings_service, cx));
 
     // Apply the saved theme preference once at startup.
     let preference = app.read(cx).settings.theme;

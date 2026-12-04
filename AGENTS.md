@@ -4,9 +4,9 @@
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
 > 校准时间: 2026-12-04 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
-> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 第 1–4 步(地基 + 数据侧 + 视图接入 + 标题栏切换按钮)」·
+> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(189 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(191 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -119,6 +119,25 @@ cx.spawn(async move |this, cx| {
 
 `tests/query_grid_render.rs` 在无头窗口里真的画一帧, 断言 `table-inner` 远高于表头带, 
 改布局前先跑它.
+
+**3.8 UI 文案必须走 `Text` 目录, 不许在视图里写字面量**
+
+用户可见的中/英文字符串只能出现在 `crates/app-service/src/i18n/text.rs`(目录本身)与
+`i18n/format.rs`(带参函数).加一条文案的步骤: ① `Text` 枚举加变体 → ② `Text::get` 的
+`match (self, locale)` 两行都补上(漏一个语言编译失败, 这是选枚举而非资源文件的全部理由)
+→ ③ `ALL` 数组同步(完整性测试靠它遍历) → ④ 视图里 `locale.text(Text::X)` 或
+`i18n/format.rs` 的带参函数.带参数的文案**写成函数而不是占位符表**——中英语序不同
+(`第 1-500 行 · 共 1204 行` vs `1-500 of 1204`), 占位符表表达不了, 且少传参数会留下
+`{total}` 在界面上.
+
+语言解析只有一处 owner: `AppState.locale`(启动时从 `settings.language` resolve 一次),
+**没有全局 locale**, 测试才敢并行.切换要能到达每个视图靠 `cx.observe(&app, |_, _, cx|
+cx.notify())`(父重绘不重绘子, 新视图构造时必须挂), 常驻组件内部持有的字符串(如
+`InputState` 的 placeholder)没有 setter, 参照 `DbTreeView::sync_locale` 重建.
+
+`scripts/check-ui-strings.sh` 是门禁: 视图/服务层里出现硬编码中文(日志、断言说明、
+`#[cfg(test)]`、`i18n/` 目录豁免)即失败.`tests/i18n_switch.rs` 在无头窗口里真画一帧,
+断言切到英文后标题栏动作变宽——快照只给几何不给文本, 宽度是"label 确实换了"的代理.
 
 ## 4. 命令
 
