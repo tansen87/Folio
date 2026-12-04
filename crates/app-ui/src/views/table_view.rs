@@ -89,8 +89,9 @@ impl TableView {
     let state = cx.new(|cx| {
       TableState::new(delegate, window, cx)
         .cell_selectable(true)
-        // Kit supplies the row-number column; the old build used vtable's rowSeriesNumber.
-        .row_header(true)
+        // Kit's row header is an empty 12 px strip with no content hook; the row numbers are a
+        // delegate-owned `#` column instead (see `DataGridDelegate::column`).
+        .row_header(false)
         .col_resizable(true)
         .col_movable(true)
         .sortable(true)
@@ -277,10 +278,13 @@ impl TableView {
             let data = this.view.data.clone();
             let format = this.view.format_config();
             let order = this.view.order_by.clone();
+            let offset = this.view.pagination.offset();
             this.state.update(cx, |table, cx| {
               let delegate = table.delegate_mut();
               delegate.set_data(data, format);
               delegate.set_order_by(order);
+              // Row numbers continue from the page start (1-based across pages).
+              delegate.set_row_offset(offset);
               table.refresh(cx);
             });
           }

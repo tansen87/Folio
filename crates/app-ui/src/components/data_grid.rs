@@ -10,7 +10,7 @@
 //! | Sorting | `Column::sortable()` + [`TableDelegate::perform_sort`] feeding `order_by` |
 //! | Cell selection | `cell_selectable(true)` |
 //! | Context menu | [`TableDelegate::context_menu`]: copy / copy as CSV |
-//! | Row-number column | `row_header(true)` |
+//! | Row-number column | delegate-owned `#` column (Kit's `row_header` draws an empty strip) |
 //! | Type formatting | [`crate::format`] (decimal padding, date template, float precision) |
 //! | Greyed nulls | `render_td` colours by `is_null` |
 //! | **Transpose / pivot** | **removed**, not implemented, no entry point |
@@ -56,6 +56,19 @@ const CELL_CHROME: Pixels = px(CELL_PADDING + SORT_ICON);
 
 const MIN_COLUMN_WIDTH: Pixels = px(96.);
 
+/// Index of the synthetic row-number column.
+///
+/// Kit's `row_header(true)` reserves a 12 px strip for row selection but renders no content and
+/// exposes no hook to draw into it, so the number column is a real column owned by this delegate:
+/// column 0 is the index, columns `1..` map to the data batch at `col_ix - 1`.
+const INDEX_COL: usize = 0;
+
+/// Character advance used to size the index gutter (Consolas 14 px is ~8.4).
+const INDEX_COLUMN_CHAR: f32 = 9.;
+
+/// Floor for the index gutter, so two-digit pages do not look cramped.
+const INDEX_COLUMN_MIN: f32 = 48.;
+
 /// Column width cap. The old vtable measured content and capped it at 200 as well; this
 /// keeps the same magnitude: wider values belong in SQL truncation or an export, not in a
 /// table stretched into a single line.
@@ -93,6 +106,10 @@ pub struct DataGridDelegate {
   right_pinned: HashSet<String>,
   /// Selection (row, column) mirrored from `TableState`, used by the context menu.
   selection: Option<(usize, usize)>,
+  /// Row number of the first row on this page (page index × page size).
+  ///
+  /// The batch only knows its own rows; without the offset every page would restart at 1.
+  row_offset: usize,
   /// Content-measured column widths, indexed by column.
   ///
   /// `column()` only has `&self`, hence `RefCell`: cleared on every data change, measured once
@@ -132,6 +149,7 @@ impl DataGridDelegate {
       left_pinned: HashSet::new(),
       right_pinned: HashSet::new(),
       selection: None,
+      row_offset: 0,
       widths: RefCell::new(Vec::new()),
       sink: None,
       locale,
@@ -145,6 +163,28 @@ impl DataGridDelegate {
   /// Mirror the selection so the context menu knows what to copy.
   pub fn set_selection(&mut self, selection: Option<(usize, usize)>) {
     self.selection = selection;
+  }
+
+  /// First row number of the page currently in `data` (see `row_offset`).
+  pub fn set_row_offset(&mut self, offset: usize) {
+    self.row_offset = offset;
+  }
+
+  /// Displayed row number for a batch row: 1-based and continuous across pages.
+  fn row_number(&self, row_ix: usize) -> usize {
+    self.row_offset + row_ix + 1
+  }
+
+  /// Width of the index gutter: enough digits for the whole result, not for the page.
+  fn index_width(&self) -> Pixels {
+    let digits = self.data.total.max(1).to_string().len().max(2);
+    let text = CELL_PADDING + digits as f32 * INDEX_COLUMN_CHAR;
+    px(text.max(INDEX_COLUMN_MIN))
+  }
+
+  /// Data-batch column behind a delegate column, `None` for the index gutter.
+  fn data_col(col_ix: usize) -> Option<usize> {
+    col_ix.checked_sub(INDEX_COL + 1)
   }
 
   fn dispatch(&self, request: GridRequest, cx: &mut App) {
@@ -263,7 +303,7 @@ pub enum PinSide {
 
 impl TableDelegate for DataGridDelegate {
   fn columns_count(&self, _: &App) -> usize {
-    self.data.column_count()
+    self.data.column_count() + 1
   }
 
   fn rows_count(&self, _: &App) -> usize {
@@ -271,13 +311,26 @@ impl TableDelegate for DataGridDelegate {
   }
 
   fn column(&self, col_ix: usize, cx: &App) -> Column {
-    let Some(name) = self.data.column_name(col_ix) else {
+    // The index gutter: pinned, fixed width, not sortable or draggable. `selectable(false)`
+    // keeps cell selection and the copy menu off the row numbers.
+    if col_ix == INDEX_COL {
+      return Column::new("#", "#")
+        .width(self.index_width())
+        .text_right()
+        .fixed_left()
+        .resizable(false)
+        .movable(false)
+        .selectable(false);
+    }
+
+    let data_ix = Self::data_col(col_ix).unwrap_or_default();
+    let Some(name) = self.data.column_name(data_ix) else {
       return Column::new("", "");
     };
-    let dtype = self.data.column_type(col_ix);
+    let dtype = self.data.column_type(data_ix);
 
     let mut column = Column::new(name.to_string(), name.to_string())
-      .width(self.column_width(col_ix, cx))
+      .width(self.column_width(data_ix, cx))
       .resizable(true)
       .movable(true)
       .sortable();
@@ -308,7 +361,10 @@ impl TableDelegate for DataGridDelegate {
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) {
-    let Some(name) = self.data.column_name(col_ix).map(str::to_string) else {
+    let Some(data_ix) = Self::data_col(col_ix) else {
+      return;
+    };
+    let Some(name) = self.data.column_name(data_ix).map(str::to_string) else {
       return;
     };
 
@@ -337,7 +393,19 @@ impl TableDelegate for DataGridDelegate {
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) -> impl IntoElement {
-    let Some(array) = self.data.column(col_ix) else {
+    // Quiet, tabular row number. Muted like the null marker so it never competes with data.
+    if col_ix == INDEX_COL {
+      let muted = cx.theme().muted_foreground;
+      return div()
+        .text_color(muted)
+        .child(SharedString::from(self.row_number(row_ix).to_string()))
+        .into_any_element();
+    }
+
+    let Some(data_ix) = Self::data_col(col_ix) else {
+      return div().into_any_element();
+    };
+    let Some(array) = self.data.column(data_ix) else {
       return div().into_any_element();
     };
 
@@ -365,7 +433,15 @@ impl TableDelegate for DataGridDelegate {
     let Some((row, col)) = self.selection else {
       return menu;
     };
-    let column = self.data.column_name(col).unwrap_or_default().to_string();
+    let Some(data_col) = Self::data_col(col) else {
+      // The index gutter has nothing to copy, pin or name.
+      return menu;
+    };
+    let column = self
+      .data
+      .column_name(data_col)
+      .unwrap_or_default()
+      .to_string();
 
     // The old header menu had four items: copy field name, pin left, pin right, clear pins.
     // Header right-clicks go through the same `context_menu` in Kit (row 0 is a data row too),
@@ -421,7 +497,7 @@ impl TableDelegate for DataGridDelegate {
             state.delegate().dispatch(
               GridRequest::CopySelection {
                 rows: vec![row],
-                cols: vec![col],
+                cols: vec![data_col],
                 as_csv: false,
               },
               cx,
@@ -436,7 +512,7 @@ impl TableDelegate for DataGridDelegate {
             state.delegate().dispatch(
               GridRequest::CopySelection {
                 rows: vec![row],
-                cols: vec![col],
+                cols: vec![data_col],
                 as_csv: true,
               },
               cx,
@@ -447,9 +523,11 @@ impl TableDelegate for DataGridDelegate {
   }
 
   fn cell_text(&self, row_ix: usize, col_ix: usize, _cx: &App) -> String {
-    self
-      .data
-      .column(col_ix)
+    if col_ix == INDEX_COL {
+      return self.row_number(row_ix).to_string();
+    }
+    Self::data_col(col_ix)
+      .and_then(|data_ix| self.data.column(data_ix))
       .map(|array| crate::format::cell_copy_text(array, row_ix))
       .unwrap_or_default()
   }

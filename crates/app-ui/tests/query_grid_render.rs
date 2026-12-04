@@ -289,7 +289,8 @@ fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext)
 
   let width = cx.update(|_, cx| {
     let state = view.read(cx).state.clone();
-    state.read(cx).delegate().column(column_ix, cx).width
+    // Delegate column 0 is the row-number gutter, so data column N sits at N + 1.
+    state.read(cx).delegate().column(column_ix + 1, cx).width
   });
 
   assert!(
@@ -330,7 +331,8 @@ fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
   let result =
     pollster::block_on(app_service::DbService::new().query(sql, 0, 0, &payload)).unwrap();
   let data = Arc::new(TableData::from_result(result));
-  let last = data.column_count().saturating_sub(1);
+  // Delegate column 0 is the row-number gutter; the last data column is one past the batch.
+  let last = data.column_count();
 
   let (view, cx) = cx.add_window_view(move |window, cx| GridHarness {
     state: cx.new(|cx| {
@@ -355,8 +357,11 @@ fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
     state.read(cx).visible_range().cols().clone()
   });
 
+  // The row-number gutter is pinned left, so the horizontal range counts only scrollable
+  // columns: delegate column N is scrollable index N - 1.
+  let last_scrollable = last - 1;
   assert!(
-    cols.contains(&last),
+    cols.contains(&last_scrollable),
     "40 列 × 约 250px 一定超宽, 滚到最后一列后可见列区间是 {cols:?}, \
      说明横向滚动没有把最右边的数据带出来"
   );
