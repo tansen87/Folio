@@ -40,7 +40,6 @@ use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -51,7 +50,7 @@ use gpui_kit::{
 };
 
 use crate::dialogs::load_csv::{LoadCsvDialog, open_load_csv};
-use crate::state::{AppState, Notice, NoticeLevel, SchemaMap};
+use crate::state::{AppState, Notice, NoticeLevel, SchemaMap, TabKind};
 use crate::theme;
 use crate::tree_data::{DbNode, NodeKind};
 use crate::views::database_tree::{DbTreeView, TreeRequest};
@@ -135,6 +134,10 @@ pub struct AppRoot {
   seen_notice_id: u64,
   /// Whether the notification centre panel is open.
   notice_panel_open: bool,
+  /// Tab under the pointer, or `None`. Drives the hover background and reveals the close
+  /// button (design 0004: the ✕ is quiet until you point at it). A plain field rather than
+  /// `group_hover`, whose behaviour on hand-drawn rows has no test coverage in Kit 0.11.
+  hovered_tab: Option<String>,
 }
 
 impl AppRoot {
@@ -230,6 +233,7 @@ impl AppRoot {
       toasts: Vec::new(),
       seen_notice_id: 0,
       notice_panel_open: false,
+      hovered_tab: None,
     };
 
     // Must come after both `views` / `tree` are in place: restore creates tab entities and loads the tree.
@@ -1413,7 +1417,36 @@ fn relative_time(at: Instant) -> String {
   }
 }
 
+/// Whether a query tab's editor text differs from the SQL that produced its active result.
+///
+/// One string compare at render time; a stored flag would need every edit path to remember to
+/// set and clear it, and `Tab.sql` is already the single source of truth.
+fn tab_is_dirty(tab: &crate::state::Tab) -> bool {
+  if tab.kind != TabKind::Query {
+    return false;
+  }
+  let Some(result) = tab
+    .active_result
+    .as_ref()
+    .and_then(|id| tab.results.iter().find(|result| &result.id == id))
+  else {
+    return false;
+  };
+  result.sql != tab.sql
+}
+
 impl AppRoot {
+  /// Main tab strip (design 0004): one 36 px paper band, 30 px tabs rising out of it.
+  ///
+  /// Hand-drawn rather than `TabBar` for three reasons, all of them Kit 0.11 limits:
+  /// `Tab` paints **either** an icon or a label (never both, see `tab.rs`), it owns the
+  /// selected colours so the brass tick has nowhere to go, and it hides the close button in a
+  /// `suffix` that is always visible. Sizes come from `docs/design/0004_tabs_and_sql_panel.html`.
+  ///
+  /// The strip's hairline is an absolutely-positioned child painted **before** the tabs, so
+  /// the active tab's opaque background covers it and the tab merges into the view below.
+  /// A `border_b_1` on the container cannot do that: the scroll viewport would clip the
+  /// tab's `-1px` overhang.
   fn render_tab_bar(
     &self,
     tabs: &[crate::state::Tab],
@@ -1422,39 +1455,70 @@ impl AppRoot {
     cx: &mut Context<Self>,
   ) -> impl IntoElement {
     let border = cx.theme().border;
+    let strip = cx.theme().tab_bar;
     if tabs.is_empty() {
       return div()
-        .h(px(34.))
+        .h(px(36.))
         .border_b_1()
         .border_color(border)
         .into_any_element();
     }
 
-    let selected = active_id
-      .and_then(|id| tabs.iter().position(|tab| tab.id == id))
-      .unwrap_or(0);
+    let marker = theme::marker(cx);
+    let title = cx.theme().foreground;
+    let quiet = cx.theme().tab_foreground;
+    let hover_bg = cx.theme().sidebar_accent;
+    let view_bg = cx.theme().background;
 
     let items = tabs.iter().map(|tab| {
-      // Labels only: gpui-kit 0.11 renders an icon-only tab whenever `icon` is set, which
-      // silently drops the name ("查询 2" became an unlabeled box). The name carries more
-      // than the table / query glyph, so keep the text.
-      let item = Tab::new()
-        .label(SharedString::from(tab.display_name.clone()))
-        .small();
+      let active = active_id == Some(tab.id.as_str());
+      let hovered = self.hovered_tab.as_deref() == Some(tab.id.as_str());
+      let show_close = active || hovered;
+      let dirty = tab_is_dirty(tab);
 
+      let is_query = tab.kind == TabKind::Query;
       let id = tab.id.clone();
+      let hover_id = tab.id.clone();
       let drag_id = tab.id.clone();
       let drag_label: SharedString = tab.display_name.clone().into();
       let drop_id = tab.id.clone();
-      item
+
+      div()
+        .id(SharedString::from(format!("main-tab-{}", tab.id)))
+        .relative()
+        .flex_shrink_0()
+        .h(px(30.))
+        .max_w(px(200.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .pl(px(14.))
+        .pr(px(6.))
+        .rounded_t(px(6.))
+        .border_1()
+        .border_color(if active { border } else { strip })
+        .border_b_0()
+        .text_size(px(12.5))
+        .text_color(if active { title } else { quiet })
+        .when(active, |this| {
+          this.bg(view_bg).font_weight(FontWeight::MEDIUM)
+        })
+        // Hover only matters for inactive tabs: an active tab already sits on the canvas.
+        .when(!active, |this| {
+          this.bg(if hovered { hover_bg } else { strip })
+        })
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+          let next = hovered.then(|| hover_id.clone());
+          if this.hovered_tab != next {
+            this.hovered_tab = next;
+            cx.notify();
+          }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| this.select_tab(&id, cx)))
-        // Drag reorder (§P2-6): `Tab` implements `InteractiveElement`, so `on_drag` / `on_drop`
-        // can attach directly. `TabBar` overrides `on_click`, but dragging goes through the
-        // mouse-move path, so the two don't interfere.
         .on_drag(
           TabDrag {
             id: drag_id,
-            label: drag_label.clone(),
+            label: drag_label,
           },
           |drag: &TabDrag, _, _, cx| {
             cx.new(|_| TabDragPreview {
@@ -1462,12 +1526,7 @@ impl AppRoot {
             })
           },
         )
-        // Drop onto a tab: take its position (equivalent to inserting the source tab at that index).
-        // `move_tab` is "remove then insert", so the insert index is the final index,
-        // whether the source is left or right of the target.
-        .drag_over::<TabDrag>(|style, _, _, cx| {
-          style.bg(cx.theme().drop_target).rounded(cx.theme().radius)
-        })
+        .drag_over::<TabDrag>(|style, _, _, cx| style.bg(cx.theme().drop_target).rounded_t(px(6.)))
         .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
           let tabs = &this.app.read(cx).tabs.tabs;
           let Some(target) = tabs.iter().position(|tab| tab.id == drop_id) else {
@@ -1479,59 +1538,120 @@ impl AppRoot {
           this.move_tab(&drag.id, target, cx);
           this.select_tab(&drag.id, cx);
         }))
-        .suffix(
-          Button::new(SharedString::from(format!("close-{}", tab.id)))
-            .ghost()
-            .xsmall()
-            .icon(Icon::new(IconName::X))
-            .tooltip("关闭(Ctrl-W)")
-            .on_click(cx.listener({
-              let id = tab.id.clone();
-              move |this, _, _, cx| this.close_tab(&id, cx)
-            })),
+        // The brass tick: same detail as the active source in the tree.
+        .when(active, |this| {
+          this.child(
+            div()
+              .absolute()
+              .left(px(5.))
+              .top(px(8.))
+              .w(px(2.))
+              .h(px(14.))
+              .rounded(px(1.))
+              .bg(marker),
+          )
+        })
+        .child(
+          Icon::new(if is_query {
+            IconName::SquareTerminal
+          } else {
+            IconName::Table
+          })
+          .size(px(13.))
+          .text_color(if active {
+            cx.theme().muted_foreground
+          } else {
+            quiet
+          }),
+        )
+        .child(
+          // No `flex_1`: a zero flex-basis would let the strip size the tab from the icon
+          // alone and clip every name. Natural width + `min_w_0` shrinks (and ellipsizes) only
+          // once the tab hits its 200 px cap.
+          div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(SharedString::from(tab.display_name.clone())),
+        )
+        // Fixed 16 px slot: a dirty query shows a brass dot here, and the ✕ takes its place
+        // as soon as the pointer arrives, so the row never reflows.
+        .child(
+          div()
+            .flex_shrink_0()
+            .w(px(16.))
+            .h(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(dirty && !show_close, |this| {
+              this.child(div().w(px(5.)).h(px(5.)).rounded_full().bg(marker))
+            })
+            .when(!dirty || show_close, |this| {
+              this.child(self.render_tab_close(&tab.id, show_close, cx))
+            }),
         )
     });
 
     div()
-      .h(px(34.))
+      .relative()
+      .h(px(36.))
       .flex_shrink_0()
       .w_full()
       .flex()
-      .items_center()
-      .border_b_1()
-      .border_color(border)
-      .bg(cx.theme().tab_bar)
-      .px_1()
+      .flex_row()
+      .items_end()
+      .bg(strip)
+      // Painted first, so the active tab (a later sibling) covers it where they overlap.
       .child(
-        // `TabBar` sets no width cap itself; give it `flex_1` to consume the space beyond
-        // the trailing spacer area; it scrolls horizontally when tabs overflow.
-        div().flex_1().min_w_0().h_full().child(
-          TabBar::new("main-tabs")
-            .small()
-            .selected_index(selected)
-            .children(items)
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-              let tabs: Vec<String> = this
-                .app
-                .read(cx)
-                .tabs
-                .tabs
-                .iter()
-                .map(|tab| tab.id.clone())
-                .collect();
-              if let Some(id) = tabs.get(*index) {
-                this.select_tab(id, cx);
-              }
-            })),
-        ),
+        div()
+          .absolute()
+          .left_0()
+          .right_0()
+          .bottom_0()
+          .h(px(1.))
+          .bg(border),
       )
-      // Drop target for "drag to the end".
-      //
-      // Deliberately **not** using `TabBar::last_empty_space`: it's only rendered when `suffix`
-      // or `menu` exists (`has_suffix_or_menu`'s `then` in `tab_bar.rs`), and we set neither, so
-      // a drop target placed there would be silently dropped. A fixed-width tail gives dragging
-      // somewhere to land without stealing half of the row from the tab strip (two `flex_1`
-      // siblings split the width 50/50, which left the bar's background ending mid-window).
+      .child(
+        div()
+          .id("main-tabs")
+          .flex_1()
+          .min_w_0()
+          .h_full()
+          .flex()
+          .flex_row()
+          .items_end()
+          .gap(px(2.))
+          .overflow_x_scroll()
+          .children(items)
+          .child(
+            div()
+              .id("new-query-tab")
+              .flex_shrink_0()
+              .w(px(26.))
+              .h(px(26.))
+              .mb(px(3.))
+              .ml(px(6.))
+              .flex()
+              .items_center()
+              .justify_center()
+              .rounded(px(5.))
+              .text_color(quiet)
+              .hover(|this| {
+                this
+                  .bg(cx.theme().sidebar_accent)
+                  .text_color(cx.theme().foreground)
+              })
+              .child(Icon::new(IconName::Plus).size(px(14.)))
+              .on_click(cx.listener(|this, _, window, cx| {
+                this.open_query_tab("", "", window, cx);
+              })),
+          ),
+      )
+      // Drop target for "drag to the end". `TabBar::last_empty_space` used to be the natural
+      // home for this, but it only renders when `suffix`/`menu` exists, so it is a real
+      // placeholder outside the strip (tests/tab_drag.rs).
       .child(
         div()
           .id("tab-bar-tail")
@@ -1548,6 +1668,40 @@ impl AppRoot {
         this.child(div().text_xs().text_color(muted))
       })
       .into_any_element()
+  }
+
+  /// The ✕ in a tab: 16×16 hit area, 10 px glyph, invisible until the tab is active or hovered.
+  ///
+  /// `opacity` rather than `display: none` so the slot keeps its width; being invisible only
+  /// while the pointer is elsewhere means it is never clicked by accident.
+  fn render_tab_close(
+    &self,
+    tab_id: &str,
+    visible: bool,
+    cx: &mut Context<Self>,
+  ) -> impl IntoElement {
+    let id = tab_id.to_string();
+    div()
+      .id(SharedString::from(format!("close-{tab_id}")))
+      .w(px(16.))
+      .h(px(16.))
+      .flex()
+      .items_center()
+      .justify_center()
+      .rounded(px(4.))
+      .opacity(if visible { 1. } else { 0. })
+      .text_color(cx.theme().tab_foreground)
+      .hover(|this| {
+        this
+          .bg(cx.theme().sidebar_accent)
+          .text_color(cx.theme().foreground)
+      })
+      .child(Icon::new(IconName::X).size(px(10.)))
+      .on_click(cx.listener(move |this, _, _, cx| {
+        // The tab underneath also has an `on_click`; closing must not select it first.
+        cx.stop_propagation();
+        this.close_tab(&id, cx);
+      }))
   }
 
   fn render_empty_state(&self, muted: gpui_kit::Hsla, has_source: bool) -> impl IntoElement {

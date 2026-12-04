@@ -114,7 +114,6 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.tab_active = hsl(0., 0., 100.);
   c.tab_active_foreground = hsl(44., 12., 11.6);
   c.tab_foreground = hsl(41., 9., 40.);
-
   c.list = hsl(0., 0., 100.);
   c.list_hover = hsl(40., 32., 92.5);
   c.list_active = hsl(0., 0., 100.);
@@ -212,11 +211,14 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c.table_row_border = hsl(240., 3.7, 22.);
   c.table_foot = hsl(240., 5.9, 14.);
 
-  c.tab = hsl(240., 3.7, 15.9);
-  c.tab_bar = hsl(216., 5., 18.);
-  c.tab_active = hsl(216., 5., 22.);
-  c.tab_active_foreground = hsl(0., 0., 98.);
-  c.tab_foreground = hsl(240., 5., 64.9);
+  // Tab strip follows the paper step, not a cold grey: `tab` used to be hsl(240 3.7% 16%)
+  // while the canvas is hsl(216 5% 18%), which left a visible colour-temperature seam
+  // between the strip and the content. Active tab = background so it merges into the view.
+  c.tab = hsl(40., 8., 12.);
+  c.tab_bar = hsl(40., 8., 12.);
+  c.tab_active = hsl(216., 5., 18.);
+  c.tab_active_foreground = hsl(40., 10., 96.);
+  c.tab_foreground = hsl(40., 8., 62.);
 
   c.list = hsl(216., 5., 18.);
   c.list_hover = hsl(240., 3.7, 21.);
@@ -393,6 +395,15 @@ pub fn is_dark(cx: &App) -> bool {
   cx.theme().mode.is_dark()
 }
 
+/// The brass accent, as ink: the 2×14 tick that marks "you are here" (active source in the
+/// tree, active tab, cursor line in the editor), plus the running clock.
+///
+/// `ThemeColor` has no dedicated accent field, and `ring` is brass in light but cold in dark,
+/// so the sidebar's primary (brass in both palettes) is the only stable source.
+pub fn marker(cx: &App) -> Hsla {
+  cx.theme().sidebar_primary
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -436,5 +447,22 @@ mod tests {
     assert!(value.starts_with('#'));
     assert!(value.len() == 7 || value.len() == 9);
     assert!(gpui_kit::component::theme::try_parse_color(&value).is_ok());
+  }
+
+  #[test]
+  fn active_tab_matches_the_canvas() {
+    // The active tab's bottom edge must be invisible against the content below it (design 0004).
+    for colors in [light_colors(), dark_colors()] {
+      assert_eq!(colors.tab_active, colors.background);
+    }
+  }
+
+  #[test]
+  fn dark_tab_strip_uses_the_warm_paper_step() {
+    // Dark used to paint the strip cold (hue 240) over a cold canvas (hue 216) and left a seam.
+    let dark = dark_colors();
+    assert!((dark.tab_bar.h * 360. - 40.).abs() < 1.);
+    assert!((dark.tab_bar.l * 100. - 12.).abs() < 0.5);
+    assert_eq!(dark.tab_bar, dark.tab);
   }
 }

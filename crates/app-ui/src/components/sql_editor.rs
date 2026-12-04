@@ -33,7 +33,6 @@ use std::rc::Rc;
 use app_service::sql_completion::{
   CompletionItem as SqlItem, CompletionKind, SqlCompletion, SuggestRequest, open_string_tail,
 };
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::language_config::LanguageConfig;
 use gpui_kit::component::input::{
   Editor, EditorState, GutterStyle, InputEvent, Rope, RopeExt as _, set_language_config,
@@ -58,6 +57,9 @@ pub struct SqlEditor {
   /// external set_value triggers Change and writes back out.
   last_synced: String,
   _subscription: Subscription,
+  /// Repaints this wrapper whenever `EditorState` does, including caret moves (which emit no
+  /// `InputEvent`). Dropping it would leave the status rail showing a stale line count.
+  _caret_watch: Subscription,
 }
 
 impl SqlEditor {
@@ -101,12 +103,24 @@ impl SqlEditor {
       }
     });
 
+    // Kit emits `InputEvent` only for text changes, focus and Enter; moving the caret is just a
+    // `notify` on `EditorState`. The query view's status rail reads the editor's line count, so
+    // this wrapper has to repaint (and tell its observer) on every one of those notifies.
+    let caret_watch = cx.observe_in(&state, window, |_, _, _, cx| cx.notify());
+
     Self {
       state,
       meta,
       last_synced: initial.to_string(),
       _subscription: subscription,
+      _caret_watch: caret_watch,
     }
+  }
+
+  /// Number of lines in the document; the editor's status rail shows it.
+  pub fn line_count(&self, cx: &App) -> usize {
+    let text = self.state.read(cx).value();
+    text.bytes().filter(|byte| *byte == b'\n').count() + 1
   }
 
   pub fn state(&self) -> &Entity<EditorState> {
@@ -169,22 +183,17 @@ impl SqlEditor {
 }
 
 impl Render for SqlEditor {
-  fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-    let border = cx.theme().border;
-    div()
-      .size_full()
-      .min_h_0()
-      .border_1()
-      .border_color(border)
-      .rounded(cx.theme().radius)
-      .overflow_hidden()
-      .child(
-        Editor::new(&self.state)
-          .appearance(true)
-          .bordered(false)
-          .gutter_style(GutterStyle::default().with_gap(px(14.)))
-          .size_full(),
-      )
+  fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    // No border or rounding: in the query panel the editor sits directly on the canvas between
+    // the toolbar and the result bar (design 0004), and a boxed editor left a stray rounded
+    // rectangle floating inside the split.
+    div().size_full().min_h_0().overflow_hidden().child(
+      Editor::new(&self.state)
+        .appearance(true)
+        .bordered(false)
+        .gutter_style(GutterStyle::default().with_gap(px(14.)))
+        .size_full(),
+    )
   }
 }
 

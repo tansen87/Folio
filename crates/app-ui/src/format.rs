@@ -208,6 +208,19 @@ pub fn cell_copy_text(array: &ArrayRef, row: usize) -> String {
   }
 }
 
+/// Elapsed time for a query, in the one format the result bar uses (design 0004).
+///
+/// Milliseconds below a second, two decimals above it: a query that takes 40 ms should not read
+/// `0.04 s`, and one that takes 12 s should not read `12345 ms`. The unit switches once, at 1 s,
+/// and the caller keeps the slot at a fixed width so the digits never shift their neighbours.
+pub fn format_elapsed(elapsed: std::time::Duration) -> String {
+  if elapsed.as_millis() < 1_000 {
+    format!("{} ms", elapsed.as_millis())
+  } else {
+    format!("{:.2} s", elapsed.as_secs_f64())
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -295,5 +308,16 @@ mod tests {
   fn copy_text_blank_for_null() {
     let arr: ArrayRef = Arc::new(StringArray::from(vec![None as Option<&str>]));
     assert_eq!(cell_copy_text(&arr, 0), "");
+  }
+
+  #[test]
+  fn elapsed_switches_unit_at_one_second() {
+    use std::time::Duration;
+    assert_eq!(format_elapsed(Duration::from_millis(0)), "0 ms");
+    assert_eq!(format_elapsed(Duration::from_millis(38)), "38 ms");
+    // 999 still reads in ms; 1000 is the single hand-over point.
+    assert_eq!(format_elapsed(Duration::from_millis(999)), "999 ms");
+    assert_eq!(format_elapsed(Duration::from_millis(1_000)), "1.00 s");
+    assert_eq!(format_elapsed(Duration::from_millis(1_234)), "1.23 s");
   }
 }

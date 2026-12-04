@@ -3,9 +3,10 @@
 面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间: 2026-12-03 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名 ·
+> 校准时间: 2026-12-04 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
+> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(`tests/tab_drag.rs` 有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(153 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -157,6 +158,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **状态只有一份**: `AppState` 是唯一 `Entity`, 各视图持句柄而非复制数据.改状态必须同时 `cx.notify()`.
 - **标签的唯一事实来源是 `TabManager`**: 顺序、激活项、查询文本都在 `tabs: Vec<Tab>` 里;
   `AppRoot` 只维护 `tab_id → Entity` 的映射, 视图随标签关闭一起丢弃, 不需要额外清理路径.
+- **主标签条是自绘的, 不是 `TabBar`**(0004): 36 px 纸色带 + 30 px 标签, 图标/铜刻线/悬停才出现的
+  ✕/未执行铜点同时在位, Kit 的 `Tab` 只能二选一(设了 icon 就只画图标).
+  激活标签靠"上、左、右三条描边 + 底色等于画布"接进内容区, 条的下边线是一条**先画的 1 px 绝对定位线**,
+  被后面的标签盖住--不能用容器 `border_b_1` 加标签负 margin, 滚动视口会把那 1 px 裁掉.
+  `hovered_tab: Option<String>` 驱动悬停底色和关闭键, 不用 `group_hover`(0.11 在自绘 div 上没有覆盖).
+- **查询结果只有一条栏**(0004): 结果标签(32)+表格工具栏(36)合并成 38 px 的 `QueryView::render_result_bar`.
+  `TableView` 因此有 `Chrome::{Full, Bare}`: 作为查询结果显示时用 `Bare`(不画自己的工具栏/错误行),
+  独立打开的表仍是 `Full`. 改 `Bare` 时注意 `tests/query_grid_render.rs` 对 `table-inner` 高度的断言.
+- **运行计时只显示、不负责总时长**: 跑的时候用 `TableView.started_at` + 100 ms 心跳([`loading`] 为循环条件,
+  结束自退)显示 `format_elapsed`; 落地后换成服务层回报的 `elapsed_ms`, 两者不能混.
 - **连接按 `DialectPayload::key()`(方言|路径|cwd)缓存**在 `DbService`, 缓存的**是连接对象而非句柄**;
   `:memory:` 因此同一 key 共享同一份内存库(这是行为修正, 文档 §8.1 要求与产品确认语义).
   关闭数据源本应调 `evict()`, 但 UI 侧目前**没有"关闭数据源"入口**(`db_list.remove` / `evict` 都没被调用).
@@ -294,8 +305,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 **已知脏点**: `app-ui` 对 `datasource` 有一处类型级依赖(见 3.1);`datasource` 曾有 11 处历史 clippy 告警, 
 已在 P2 收尾时清零--新增告警不要靠 `allow` 压掉, 修掉或用 `#[expect]` 并写明原因.
-`tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `gpui-kit` 0.11 的 `TabBar` 会把 `Tab` 再包一层
-并用自己的 `Integer(i)` 当元素 id, `debug_selector` 不再注册, `drag_to("a-tab", …)` 定位不到.
+`tests/tab_drag.rs` 的 2 条拖拽用例被 `#[ignore]`: `drag_to` 通过 `gpui_base::test_support` 的
+元素注册表解析目标, 而该表只收录 Kit 自己的组件;主标签条自 0004 起是自绘的普通 `div`
+(见 §5), 于是 `registered_paths` 为空, 定位不到.
 拖拽语义本身有 `state.rs::move_tab` 的单测兜底, 丢掉的是「真实指针派发」这一层验证.
 
 ## 10. 提交与自检

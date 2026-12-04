@@ -4,27 +4,22 @@
 //!
 //! 1. GPUI only registers mouse listeners on elements with a hitbox, so a drop target must have
 //!    an `id`; `drag_over` only changes styling and never receives events.
-//! 2. `TabBar::last_empty_space` **only renders when `suffix` or `menu` exists**
-//!    (`has_suffix_or_menu.then(...)` in `tab_bar.rs`). Putting the "drop at end" target there
-//!    is silently discarded: it compiles but `on_drop` never fires. `AppRoot` therefore keeps a
-//!    real placeholder outside `TabBar`.
+//! 2. A drop target placed inside a component that skips its "empty tail" slot is silently
+//!    discarded: it compiles but `on_drop` never fires. `AppRoot` therefore keeps a real
+//!    placeholder beside the strip.
+//!
+//! Both cases are `#[ignore]`d, and the reason survived the redesign: `drag_to` resolves targets
+//! through `gpui_base::test_support`'s element registry, which only Kit's own widgets populate.
+//! The strip is hand-drawn since design 0004 (plain `div`s with ids), so `registered_paths` stays
+//! empty and there is nothing to locate. `move_tab` in `state.rs` covers the reorder semantics;
+//! what is missing here is only the pointer-dispatch half.
 //!
 //! This test mirrors `AppRoot::render_tab_bar` and uses real pointer dispatch
 //! (`TestWindowExt::drag_to`) to assert both drags land where expected.
-//!
-//! Both cases are currently `#[ignore]`: gpui-kit 0.11's `TabBar` wraps each supplied `Tab` in
-//! another one and uses its own `Integer(i)` id (see Registered paths in the failure:
-//! `... TabBar -> Tab -> Tab -> Integer(0)`), so `Tab::debug_selector` no longer registers and
-//! `drag_to("a-tab", ...)` has nothing to locate. Reviving them needs a stable tab id from Kit,
-//! or scoped lookup (`within`) in `TestWindowExt`.
-//! Drag semantics themselves are covered by `move_tab` unit tests in `state.rs`; only "pointer
-//! dispatch" is lost here.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
   AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -76,48 +71,43 @@ impl Render for Bar {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let items = self.order();
 
-    let tabs: Vec<Tab> = items
-      .iter()
-      .map(|id| {
-        let label: SharedString = id.clone().into();
-        let drag_id = id.clone();
-        let drop_id = id.clone();
-        let selector = id.clone();
-        Tab::new()
-          .label(label)
-          // The drop target and the dragged element are the same `Tab`: it implements both
-          // `StatefulInteractiveElement` traits, so both listeners can be attached.
-          .debug_selector(move || format!("{selector}-tab"))
-          .on_drag(Drag { id: drag_id }, |drag: &Drag, _, _, cx| {
-            cx.new(|_| Preview {
-              label: drag.id.clone().into(),
-            })
+    let tabs = items.iter().map(|id| {
+      let label: SharedString = id.clone().into();
+      let drag_id = id.clone();
+      let drop_id = id.clone();
+      let selector = id.clone();
+      div()
+        .id(SharedString::from(format!("{selector}-tab")))
+        .debug_selector(move || format!("{selector}-tab"))
+        .flex()
+        .items_center()
+        .h(px(30.))
+        .px_2()
+        .child(label)
+        // The drop target and the dragged element are the same node: a stateful `div`
+        // implements both listeners.
+        .on_drag(Drag { id: drag_id }, |drag: &Drag, _, _, cx| {
+          cx.new(|_| Preview {
+            label: drag.id.clone().into(),
           })
-          .drag_over::<Drag>(|style, _, _, _| style)
-          .on_drop(cx.listener(move |this, drag: &Drag, _, cx| {
-            let target = this
-              .order()
-              .iter()
-              .position(|item| item == &drop_id)
-              .unwrap_or(0);
-            this.move_to(&drag.id, target);
-            cx.notify();
-          }))
-      })
-      .collect();
+        })
+        .drag_over::<Drag>(|style, _, _, _| style)
+        .on_drop(cx.listener(move |this, drag: &Drag, _, cx| {
+          let target = this
+            .order()
+            .iter()
+            .position(|item| item == &drop_id)
+            .unwrap_or(0);
+          this.move_to(&drag.id, target);
+          cx.notify();
+        }))
+    });
 
     div()
       .flex()
-      .h(px(34.))
+      .h(px(36.))
       .w(px(600.))
-      .child(
-        div().flex_1().min_w_0().h_full().child(
-          TabBar::new("tabs")
-            .small()
-            .children(tabs)
-            .on_click(cx.listener(|_, _: &usize, _, _| {})),
-        ),
-      )
+      .child(div().flex_1().min_w_0().h_full().flex().children(tabs))
       .child(
         div()
           .id("tail")
@@ -155,11 +145,14 @@ fn build(
 }
 
 #[gpui_kit::test]
-#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id, debug_selector 失效, 见文件头"]
+#[ignore = "drag_to 的目标解析依赖 test_support 的元素注册表, 自绘 div 不在其中, 见文件头"]
 fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
   let (view, items, cx) = build(cx);
 
   // Drag a onto c: the target index is c's position (2), so the result is b, c, a.
+  cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+  });
   VisualTestContext::update(cx, |window, cx| {
     window.drag_to("a-tab", "c-tab", cx);
   });
@@ -173,11 +166,14 @@ fn dragging_a_tab_onto_another_moves_it_there(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[ignore = "gpui-kit 0.11 的 TabBar 用 Integer(i) 作为标签 id, debug_selector 失效, 见文件头"]
+#[ignore = "drag_to 的目标解析依赖 test_support 的元素注册表, 自绘 div 不在其中, 见文件头"]
 fn dropping_on_the_tail_placeholder_moves_tab_to_the_end(cx: &mut TestAppContext) {
   let (view, items, cx) = build(cx);
 
-  // Drop on the placeholder to the right of the tab bar (outside `TabBar`).
+  // Drop on the placeholder to the right of the tab bar (outside the strip).
+  cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+  });
   VisualTestContext::update(cx, |window, cx| {
     window.drag_to("a-tab", "tail", cx);
   });

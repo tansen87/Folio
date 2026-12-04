@@ -11,6 +11,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use app_service::sql_format::SqlFormatter;
 use app_service::{DbService, QueryResult};
@@ -42,6 +43,19 @@ pub enum TableViewEvent {
   Loaded { error: Option<String> },
 }
 
+/// How much chrome a table view draws for itself.
+///
+/// A query result used to stack two 36 px strips (result tabs + table toolbar) before the first
+/// data row; design 0004 merges them into one bar owned by `QueryView`. `Bare` is that mode:
+/// the grid and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chrome {
+  /// Standalone table tab: paging, per-page, elapsed, export all live in its own toolbar.
+  Full,
+  /// Embedded in a query result: the bar above already carries those numbers.
+  Bare,
+}
+
 /// Table view. Owns a `TableState<DataGridDelegate>` and its query parameters.
 pub struct TableView {
   pub view: TableViewState,
@@ -49,6 +63,10 @@ pub struct TableView {
   /// Last query's duration and SQL, shown in the toolbar.
   app: Entity<AppState>,
   query_seq: u64,
+  chrome: Chrome,
+  /// When the running query started. Feeds the ticking clock in the result bar; the number the
+  /// user sees after it lands is the service's own `elapsed_ms`, not this.
+  started_at: Option<Instant>,
 }
 
 impl TableView {
@@ -76,10 +94,18 @@ impl TableView {
       state,
       app,
       query_seq: 0,
+      chrome: Chrome::Full,
+      started_at: None,
     };
 
     this.wire_grid_sink(cx);
     this
+  }
+
+  /// Draw the grid without the view's own toolbar (query results, design 0004).
+  pub fn with_chrome(mut self, chrome: Chrome) -> Self {
+    self.chrome = chrome;
+    self
   }
 
   /// Wire grid interactions back into this view.
@@ -157,7 +183,29 @@ impl TableView {
 
     self.view.loading = true;
     self.view.error = None;
+    self.started_at = Some(Instant::now());
     cx.notify();
+
+    // 100 ms heartbeat for the running clock: rendering only reads `started_at`, so a repaint is
+    // all it takes. The loop's own condition is `loading`, so it exits on the first frame after
+    // the query lands and never keeps a task alive after that.
+    cx.spawn(async move |this, cx| {
+      loop {
+        if !this
+          .read_with(cx, |this, _| this.view.loading)
+          .unwrap_or(false)
+        {
+          break;
+        }
+        cx.background_executor()
+          .timer(Duration::from_millis(100))
+          .await;
+        if this.update(cx, |_, cx| cx.notify()).is_err() {
+          break;
+        }
+      }
+    })
+    .detach();
 
     self.query_seq += 1;
     let seq = self.query_seq;
@@ -242,6 +290,59 @@ impl TableView {
     self.view.loading
   }
 
+  /// Elapsed time for the result bar: ticking while the query runs, the service's own
+  /// measurement once it lands. `None` before the first run.
+  ///
+  /// The two numbers are deliberately not the same source. A live UI-side estimate keeps the
+  /// clock moving without asking the backend; the final value has to be DuckDB's, or it will not
+  /// match the number the same query reports elsewhere.
+  pub fn elapsed_text(&self) -> Option<String> {
+    if self.view.loading {
+      return self
+        .started_at
+        .map(|start| crate::format::format_elapsed(start.elapsed()));
+    }
+    (self.view.data.elapsed_ms > 0).then(|| {
+      crate::format::format_elapsed(Duration::from_millis(self.view.data.elapsed_ms as u64))
+    })
+  }
+
+  pub fn range(&self) -> (usize, usize) {
+    self.view.pagination.range()
+  }
+
+  pub fn total(&self) -> usize {
+    self.view.pagination.total
+  }
+
+  pub fn total_pages(&self) -> usize {
+    self.view.pagination.total_pages()
+  }
+
+  pub fn page(&self) -> usize {
+    self.view.pagination.page
+  }
+
+  pub fn per_page(&self) -> usize {
+    self.view.pagination.per_page
+  }
+
+  pub fn error_text(&self) -> Option<String> {
+    self.view.error.clone()
+  }
+
+  /// Toggle float rounding (moved from the table toolbar into the result bar's "more" menu).
+  pub fn toggle_beautify(&mut self, cx: &mut Context<Self>) {
+    self.view.beautify = !self.view.beautify;
+    let data = self.view.data.clone();
+    let format = self.view.format_config();
+    self.state.update(cx, |table, cx| {
+      table.delegate_mut().set_data(data, format);
+      table.refresh(cx);
+    });
+    cx.notify();
+  }
+
   /// Query view only: replace the SQL and reset paging to page 1.
   pub fn set_query(&mut self, sql: &str, has_limit: bool, cx: &mut Context<Self>) {
     self.view.source = QuerySource::Sql {
@@ -281,7 +382,11 @@ impl Render for TableView {
     gpui_kit::component::v_flex()
       .size_full()
       .min_h_0()
-      .child(self.render_toolbar(start, end, total_pages, cx))
+      // `Bare`: the query result bar above already shows paging / elapsed / export, so drawing
+      // this view's own toolbar would stack two strips before the first row (design 0004).
+      .when(self.chrome == Chrome::Full, |this| {
+        this.child(self.render_toolbar(start, end, total_pages, cx))
+      })
       .child(
         // This must be a **default cross-axis** container, not `h_flex()`: the latter centres
         // its children on the cross axis (see gpui-base `styled.rs`), leaving the table with the
@@ -295,7 +400,11 @@ impl Render for TableView {
           .child(DataTable::new(&self.state)),
       )
       .when_some(self.view.error.clone(), |this, err| {
-        this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
+        // In a query result the error is QueryView's 32 px inline bar; repeating it here would
+        // render the same message twice.
+        this.when(self.chrome == Chrome::Full, |this| {
+          this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
+        })
       })
   }
 }
@@ -377,16 +486,7 @@ impl TableView {
           } else {
             "浮点精度: 显示原始值"
           })
-          .on_click(cx.listener(|this, _, _, cx| {
-            this.view.beautify = !this.view.beautify;
-            let data = this.view.data.clone();
-            let format = this.view.format_config();
-            this.state.update(cx, |table, cx| {
-              table.delegate_mut().set_data(data, format);
-              table.refresh(cx);
-            });
-            cx.notify();
-          })),
+          .on_click(cx.listener(|this, _, _, cx| this.toggle_beautify(cx))),
       )
       .child(
         Button::new("refresh")
@@ -426,7 +526,7 @@ impl TableView {
   /// Uses `WindowExt::open_dialog` rather than a new window: the content is one-shot and needs
   /// no lifecycle. The builder is an `Fn` (it may re-run when the dialog repaints), so it can
   /// only borrow captured values; anything moved into a child closure must be cloned per frame.
-  fn open_sql_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub fn open_sql_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     use gpui_kit::component::WindowExt as _;
 
     let Some(sql) = self.view.data.sql.clone() else {
@@ -480,7 +580,7 @@ impl TableView {
   /// Key point (see `WindowExt::open_dialog`): **entities must exist before opening**. Calling
   /// `cx.new` inside the builder would hand out a new `InputState` on every repaint and lose
   /// what the user typed, so the state is built first and moved into the closure.
-  fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  pub fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     use app_service::{ExportFormat, SEPARATORS};
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::input::TextareaState;
