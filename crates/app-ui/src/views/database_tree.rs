@@ -186,6 +186,10 @@ impl DbTreeView {
   pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let search_locale = app.read(cx).locale;
     let search = Self::new_search(search_locale, window, cx);
+
+    // A language switch changes every render's inputs without touching domain state, so the
+    // view repaints on any `AppState` change (design 0006 §5).
+    cx.observe(&app, |_, _, cx| cx.notify()).detach();
     let tree_state = cx.new(|cx| gpui_kit::component::tree::TreeState::new(cx));
 
     Self {

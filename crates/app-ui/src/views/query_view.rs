@@ -182,6 +182,10 @@ impl QueryView {
     // the editor does (the editor notifies on every caret move).
     cx.observe(&editor, |_, _, cx| cx.notify()).detach();
 
+    // A language switch changes every render's inputs without touching domain state, so the
+    // view repaints on any `AppState` change (design 0006 §5).
+    cx.observe(&app, |_, _, cx| cx.notify()).detach();
+
     Self {
       app,
       tab_id,

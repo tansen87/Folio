@@ -10,7 +10,7 @@
 //! two nouns, the counts below pick the form with an `if n == 1`; anything richer means the
 //! catalogue should be replaced by `fluent`, not patched here (design §12).
 
-use super::{Locale, Text};
+use super::{LanguagePreference, Locale, Text};
 
 impl Locale {
   /// `第 1-500 行 · 共 1204 行` / `1-500 of 1204`.
@@ -171,6 +171,27 @@ impl Locale {
     }
   }
 
+  /// The "follow system" menu entry: `跟随系统 · 简体中文` / `System · 简体中文`.
+  ///
+  /// Kit's `PopupMenuItem` has no sub-label slot, so the resolved language rides in the label.
+  /// The language name is an endonym either way, which is what the design cares about: someone
+  /// who landed in the wrong language has to recognise their own entry.
+  pub fn system_choice(self, resolved: Locale) -> String {
+    format!("{} · {}", self.text(Text::FollowSystem), resolved.endonym())
+  }
+
+  /// Language button tooltip: `语言: 跟随系统` / `Language: System`.
+  ///
+  /// The part after the colon keeps the same rule - translated prefix, untranslated name.
+  pub fn language_tooltip(self, preference: LanguagePreference) -> String {
+    let name = match preference {
+      LanguagePreference::System => self.text(Text::FollowSystem).to_string(),
+      LanguagePreference::ZhHans => Locale::ZhHans.endonym().to_string(),
+      LanguagePreference::En => Locale::En.endonym().to_string(),
+    };
+    format!("{}: {name}", self.text(Text::Language))
+  }
+
   /// Bell tooltip: `通知 · 3 条未读` / `Notifications · 3 unread`, or just the noun when read.
   pub fn notifications_tooltip(self, unread: usize) -> String {
     match self {
@@ -256,6 +277,31 @@ mod tests {
   fn elapsed_drops_the_label_in_english() {
     assert_eq!(Locale::ZhHans.elapsed(120), "耗时 120 ms");
     assert_eq!(Locale::En.elapsed(120), "120 ms");
+  }
+
+  #[test]
+  fn the_language_menu_names_are_endonyms() {
+    assert_eq!(
+      Locale::ZhHans.system_choice(Locale::En),
+      "跟随系统 · English"
+    );
+    assert_eq!(
+      Locale::En.system_choice(Locale::ZhHans),
+      "System · 简体中文"
+    );
+    // Tooltip follows the same rule: translated prefix, untranslated name.
+    assert_eq!(
+      Locale::ZhHans.language_tooltip(LanguagePreference::System),
+      "语言: 跟随系统"
+    );
+    assert_eq!(
+      Locale::En.language_tooltip(LanguagePreference::ZhHans),
+      "Language: 简体中文"
+    );
+    assert_eq!(
+      Locale::En.language_tooltip(LanguagePreference::En),
+      "Language: English"
+    );
   }
 
   #[test]

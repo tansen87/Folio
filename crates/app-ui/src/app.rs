@@ -35,6 +35,7 @@ use std::time::Duration;
 
 use app_service::Text;
 use app_service::dialect::DialectPayload;
+use app_service::i18n::{LanguagePreference, Locale};
 use app_service::settings::{SessionTab, SessionTabKind, ThemePreference};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
@@ -1072,6 +1073,7 @@ impl AppRoot {
     let theme_label = self.theme_label(cx);
     let theme_icon = self.theme_icon(cx);
     let locale = self.app.read(cx).locale;
+    let language_preference = self.app.read(cx).settings.language;
 
     // Menu callbacks update the root later; keep handles instead of borrowing `self`.
     let file_root = cx.entity();
@@ -1162,6 +1164,59 @@ impl AppRoot {
               })
           }),
       )
+      .child(
+        // Language entry: a menu, not a cycle. With three states, two of them are
+        // indistinguishable from a bare icon, and the language names stay endonyms so they are
+        // findable from any interface language (design 0006).
+        Button::new("title-language")
+          .ghost()
+          .with_size(gpui_kit::component::Size::Medium)
+          .w(px(28.))
+          .h(px(28.))
+          .icon(Icon::new(IconName::Languages))
+          .tooltip(locale.language_tooltip(language_preference))
+          .dropdown_menu({
+            let root = cx.entity();
+            move |menu, _, cx| {
+              let state = root.read(cx).app.read(cx);
+              let preference = state.settings.language;
+              let resolved = state.locale;
+              let app_sys = root.read(cx).app.clone();
+              let app_zh = root.read(cx).app.clone();
+              let app_en = root.read(cx).app.clone();
+              menu
+                .item(
+                  PopupMenuItem::new(locale.system_choice(resolved))
+                    .checked(preference == LanguagePreference::System)
+                    .on_click(move |_, _, cx: &mut App| {
+                      app_sys.update(cx, |state, cx| {
+                        state.set_language(LanguagePreference::System, cx)
+                      });
+                    }),
+                )
+                .item(
+                  PopupMenuItem::new(Locale::ZhHans.endonym())
+                    .checked(preference == LanguagePreference::ZhHans)
+                    .on_click(move |_, _, cx: &mut App| {
+                      app_zh.update(cx, |state, cx| {
+                        state.set_language(LanguagePreference::ZhHans, cx)
+                      });
+                    }),
+                )
+                .item(
+                  PopupMenuItem::new(Locale::En.endonym())
+                    .checked(preference == LanguagePreference::En)
+                    .on_click(move |_, _, cx: &mut App| {
+                      app_en.update(cx, |state, cx| {
+                        state.set_language(LanguagePreference::En, cx)
+                      });
+                    }),
+                )
+            }
+          }),
+      )
+      // 2 px between the two icon buttons: same size, different semantics.
+      .child(div().w(px(2.)))
       .child(
         // One theme entry: light shows a moon (switch to dark), dark shows a sun.
         // `medium` sets the 16 px glyph the design asks for; the 28×28 cell is imposed below.

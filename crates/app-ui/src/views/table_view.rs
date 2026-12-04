@@ -96,6 +96,10 @@ impl TableView {
         .sortable(true)
     });
 
+    // A language switch changes every render's inputs without touching domain state, so the
+    // view repaints on any `AppState` change (design 0006 §5).
+    cx.observe(&app, |_, _, cx| cx.notify()).detach();
+
     let this = Self {
       view,
       state,

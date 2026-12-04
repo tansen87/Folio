@@ -950,6 +950,27 @@ mod tests {
     assert_eq!(status.text(locale), "Ready");
   }
 
+  /// A switch updates the resolved locale *and* the persisted preference: the menu writes
+  /// through, so a restart keeps the choice even if nothing else is saved afterwards.
+  #[gpui_kit::test]
+  fn set_language_updates_locale_and_preference(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let service = SettingsService::at(dir.path().join("settings.json"));
+    let state = cx.update(|cx| cx.new(|cx| AppState::with_settings_service(service.clone(), cx)));
+
+    cx.update(|cx| {
+      state.update(cx, |state, cx| {
+        state.set_language(LanguagePreference::En, cx)
+      });
+    });
+
+    let locale = cx.update(|cx| state.read(cx).locale);
+    let language = cx.update(|cx| state.read(cx).settings.language);
+    assert_eq!(locale, Locale::En);
+    assert_eq!(language, LanguagePreference::En);
+    assert_eq!(service.load().language, LanguagePreference::En);
+  }
+
   #[test]
   fn cache_key_is_stable() {
     assert_eq!(AppState::cache_key("db-1", "t"), "db-1::t");
