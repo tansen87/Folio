@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dialect::DialectPayload;
 use crate::error::{Result, ServiceError};
+use crate::i18n::LanguagePreference;
 
 /// Theme preference. `System` needs the UI to follow platform appearance changes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +241,8 @@ pub struct AppSettings {
   pub editor_theme: EditorTheme,
   pub ai: AiSettings,
   pub theme: ThemePreference,
+  /// UI language. Old files have no field, which `serde(default)` turns into `System`.
+  pub language: LanguagePreference,
   /// Whether to round floats to that precision; on by default before the port.
   pub beautify: bool,
   /// Rows per page, matching the old `perPage` default.
@@ -262,6 +265,7 @@ impl Default for AppSettings {
       editor_theme: EditorTheme::default(),
       ai: AiSettings::default(),
       theme: ThemePreference::default(),
+      language: LanguagePreference::default(),
       beautify: true,
       per_page: 500,
       session: SessionState::default(),
@@ -426,6 +430,39 @@ mod tests {
     assert_eq!(s.table_font_family, "Consolas");
     assert!(s.beautify);
     assert_eq!(s.theme, ThemePreference::System);
+    assert_eq!(s.language, LanguagePreference::System);
+  }
+
+  #[test]
+  fn language_survives_round_trip() {
+    let svc = SettingsService::at(temp_path("language.json"));
+    let settings = AppSettings {
+      language: LanguagePreference::En,
+      ..AppSettings::default()
+    };
+    svc.save(&settings).unwrap();
+    assert_eq!(svc.load().language, LanguagePreference::En);
+  }
+
+  #[test]
+  fn old_files_without_language_follow_the_system() {
+    let path = temp_path("no-language.json");
+    std::fs::write(&path, r#"{"precision": 2}"#).unwrap();
+    assert_eq!(
+      SettingsService::at(&path).load().language,
+      LanguagePreference::System
+    );
+  }
+
+  #[test]
+  fn language_serialises_as_snake_case() {
+    // The on-disk name is part of the file format: "zh_hans", not "ZhHans".
+    let json = serde_json::to_string(&AppSettings {
+      language: LanguagePreference::ZhHans,
+      ..AppSettings::default()
+    })
+    .unwrap();
+    assert!(json.contains(r#""language":"zh_hans""#), "{json}");
   }
 
   #[test]

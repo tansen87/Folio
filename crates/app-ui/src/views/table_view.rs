@@ -28,8 +28,12 @@ use gpui_kit::{
   Styled as _, Window, div, px,
 };
 
+use app_service::Text;
+use app_service::i18n::Locale;
+
 use crate::components::data_grid::{DataGridDelegate, GridRequest, PinSide};
-use crate::state::{AppState, NoticeLevel};
+use crate::failure::QueryFailure;
+use crate::state::{AppState, NoticeBody, NoticeLevel};
 use crate::table_data::{QuerySource, TableData, TableViewState};
 
 /// Events broadcast by the table view.
@@ -40,7 +44,7 @@ use crate::table_data::{QuerySource, TableData, TableViewState};
 #[derive(Debug, Clone)]
 pub enum TableViewEvent {
   /// A query finished (successfully or not).
-  Loaded { error: Option<String> },
+  Loaded { error: Option<QueryFailure> },
 }
 
 /// How much chrome a table view draws for itself.
@@ -67,6 +71,8 @@ pub struct TableView {
   /// When the running query started. Feeds the ticking clock in the result bar; the number the
   /// user sees after it lands is the service's own `elapsed_ms`, not this.
   started_at: Option<Instant>,
+  /// Language the grid delegate was last told about; a switch pushes the new one down.
+  delegate_locale: Locale,
 }
 
 impl TableView {
@@ -77,7 +83,8 @@ impl TableView {
     cx: &mut Context<Self>,
   ) -> Self {
     let data = Arc::new(TableData::empty());
-    let delegate = DataGridDelegate::new(data.clone(), view.format_config(), None);
+    let locale = app.read(cx).locale;
+    let delegate = DataGridDelegate::new(data.clone(), view.format_config(), None, locale);
 
     let state = cx.new(|cx| {
       TableState::new(delegate, window, cx)
@@ -96,6 +103,7 @@ impl TableView {
       query_seq: 0,
       chrome: Chrome::Full,
       started_at: None,
+      delegate_locale: locale,
     };
 
     this.wire_grid_sink(cx);
@@ -175,7 +183,7 @@ impl TableView {
       .or_else(|| self.app.read(cx).db_list.active_payload().cloned());
 
     let Some(payload) = payload else {
-      self.view.error = Some("未打开任何数据源".into());
+      self.view.error = Some(QueryFailure::NoSource);
       self.view.loading = false;
       cx.notify();
       return;
@@ -253,6 +261,7 @@ impl TableView {
         if this.query_seq != seq {
           return;
         }
+        let locale = this.app.read(cx).locale;
 
         this.view.loading = false;
         match result {
@@ -272,7 +281,7 @@ impl TableView {
             });
           }
           Err(err) => {
-            this.view.error = Some(err.to_string());
+            this.view.error = Some(QueryFailure::from_error(&err, locale));
             this.view.pagination.update_total(0);
             this.view.data = Arc::new(TableData::empty());
           }
@@ -327,7 +336,7 @@ impl TableView {
     self.view.pagination.per_page
   }
 
-  pub fn error_text(&self) -> Option<String> {
+  pub fn error_text(&self) -> Option<QueryFailure> {
     self.view.error.clone()
   }
 
@@ -379,6 +388,16 @@ impl Render for TableView {
     let total_pages = self.view.pagination.total_pages();
     let (start, end) = self.view.pagination.range();
 
+    // The grid draws its own empty state, and the delegate is the only place that has the
+    // language for it.
+    let locale = self.app.read(cx).locale;
+    if locale != self.delegate_locale {
+      self.delegate_locale = locale;
+      self
+        .state
+        .update(cx, |table, _| table.delegate_mut().set_locale(locale));
+    }
+
     gpui_kit::component::v_flex()
       .size_full()
       .min_h_0()
@@ -400,10 +419,18 @@ impl Render for TableView {
           .child(DataTable::new(&self.state)),
       )
       .when_some(self.view.error.clone(), |this, err| {
-        // In a query result the error is QueryView's 32 px inline bar; repeating it here would
+        // In a query result the error is QueryView's error block; repeating it here would
         // render the same message twice.
+        let locale = self.app.read(cx).locale;
         this.when(self.chrome == Chrome::Full, |this| {
-          this.child(div().px_3().py_1().text_sm().text_color(danger).child(err))
+          this.child(
+            div()
+              .px_3()
+              .py_1()
+              .text_sm()
+              .text_color(danger)
+              .child(SharedString::from(err.detail(locale))),
+          )
         })
       })
   }
@@ -424,12 +451,13 @@ impl TableView {
     let per_page = self.view.pagination.per_page;
     let elapsed = self.view.data.elapsed_ms;
     let loading = self.view.loading;
+    let locale = self.app.read(cx).locale;
 
     // Say it in words: `0-100 / 100` reads as neither "which rows" nor "which page".
     let range = if total == 0 {
-      "共 0 行".to_string()
+      locale.text(Text::ZeroRows).to_string()
     } else {
-      format!("第 {}-{} 行 · 共 {total} 行", start + 1, end)
+      locale.row_range(start, end, total)
     };
 
     gpui_kit::component::h_flex()
@@ -455,7 +483,12 @@ impl TableView {
       .child(
         gpui_kit::component::h_flex()
           .gap_1()
-          .child(div().text_xs().text_color(muted).child("每页"))
+          .child(
+            div()
+              .text_xs()
+              .text_color(muted)
+              .child(locale.text(Text::PerPage)),
+          )
           .children([100usize, 500, 1000].map(|n| {
             // The active page size needs a selected state, or all three buttons look the same.
             let button = Button::new(SharedString::from(format!("per-page-{n}")))
@@ -474,7 +507,7 @@ impl TableView {
         div()
           .text_xs()
           .text_color(muted)
-          .child(format!("耗时 {elapsed} ms")),
+          .child(locale.elapsed(elapsed)),
       )
       .child(
         Button::new("toggle-beautify")
@@ -482,9 +515,9 @@ impl TableView {
           .ghost()
           .icon(Icon::new(IconName::Sigma))
           .tooltip(if self.view.beautify {
-            "浮点精度: 已按设置截断"
+            locale.text(Text::FloatPrecisionTruncated)
           } else {
-            "浮点精度: 显示原始值"
+            locale.text(Text::FloatPrecisionExact)
           })
           .on_click(cx.listener(|this, _, _, cx| this.toggle_beautify(cx))),
       )
@@ -493,7 +526,7 @@ impl TableView {
           .small()
           .ghost()
           .icon(Icon::new(IconName::RefreshCw))
-          .tooltip("刷新")
+          .tooltip(locale.text(Text::Refresh))
           .disabled(loading)
           .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
       )
@@ -504,7 +537,7 @@ impl TableView {
           .small()
           .ghost()
           .icon(Icon::new(IconName::Code))
-          .tooltip("查看 SQL")
+          .tooltip(locale.text(Text::ViewSql))
           .disabled(self.view.data.sql.is_none())
           .on_click(cx.listener(|this, _, window, cx| this.open_sql_dialog(window, cx))),
       )
@@ -513,11 +546,16 @@ impl TableView {
           .small()
           .ghost()
           .icon(Icon::new(IconName::Download))
-          .tooltip("导出")
+          .tooltip(locale.text(Text::Export))
           .on_click(cx.listener(|this, _, window, cx| this.open_export_dialog(window, cx))),
       )
       .when(loading, |this| {
-        this.child(div().text_xs().text_color(muted).child("查询中…"))
+        this.child(
+          div()
+            .text_xs()
+            .text_color(muted)
+            .child(locale.text(Text::Querying)),
+        )
       })
   }
 
@@ -532,6 +570,7 @@ impl TableView {
     let Some(sql) = self.view.data.sql.clone() else {
       return;
     };
+    let locale = self.app.read(cx).locale;
     let text: SharedString = sql.into();
 
     window.open_dialog(cx, move |dialog, _, _| {
@@ -562,7 +601,7 @@ impl TableView {
             .child(
               Button::new("copy-sql")
                 .small()
-                .label("复制")
+                .label(locale.text(Text::Copy))
                 .on_click(move |_, _, cx| {
                   cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_text.to_string()));
                 }),
@@ -581,7 +620,7 @@ impl TableView {
   /// `cx.new` inside the builder would hand out a new `InputState` on every repaint and lose
   /// what the user typed, so the state is built first and moved into the closure.
   pub fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    use app_service::{ExportFormat, SEPARATORS};
+    use app_service::{ExportFormat, SEPARATOR_VALUES};
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::input::TextareaState;
     use gpui_kit::component::select::{SearchableVec, Select, SelectState};
@@ -597,14 +636,15 @@ impl TableView {
       .unwrap_or_default();
     let suggested = format!("{}.csv", sanitize_file_stem(&self.view.display_name));
 
+    let locale = self.app.read(cx).locale;
     let path_input = cx.new(|cx| {
       InputState::new(window, cx)
-        .placeholder("导出文件路径, 例如 C:/tmp/out.csv")
+        .placeholder(locale.text(Text::ExportPathPlaceholder))
         .default_value(suggested)
     });
     let sql_input = cx.new(|cx| {
       TextareaState::new(window, cx)
-        .placeholder("留空则使用当前结果的 SQL")
+        .placeholder(locale.text(Text::SqlPlaceholder))
         .rows(6)
         .default_value(initial_sql.clone())
     });
@@ -617,13 +657,25 @@ impl TableView {
       );
       SelectState::new(items, None, window, cx)
     });
+    // Values come from the service layer; their names are UI text (design 0006 §6). Built
+    // outside `cx.new` because the builder must not capture `self`.
+    let separator_items: Vec<String> = {
+      let locale = self.app.read(cx).locale;
+      let labels = [
+        Text::SeparatorComma,
+        Text::SeparatorPipe,
+        Text::SeparatorSemicolon,
+        Text::SeparatorCaret,
+        Text::SeparatorTab,
+      ];
+      SEPARATOR_VALUES
+        .iter()
+        .zip(labels)
+        .map(|(value, key)| format!("{value}\u{1}{}", locale.text(key)))
+        .collect()
+    };
     let separator_select = cx.new(|cx| {
-      let items = SearchableVec::new(
-        SEPARATORS
-          .iter()
-          .map(|(value, label)| format!("{value}\u{1}{label}"))
-          .collect::<Vec<_>>(),
-      );
+      let items = SearchableVec::new(separator_items);
       SelectState::new(items, None, window, cx)
     });
 
@@ -654,7 +706,7 @@ impl TableView {
       );
 
       dialog
-        .title("导出数据")
+        .title(locale.text(Text::ExportTitle))
         .w(px(680.))
         .content(move |content, _, cx| {
           let muted = cx.theme().muted_foreground;
@@ -663,14 +715,14 @@ impl TableView {
               gpui_kit::component::v_flex()
                 .gap_2()
                 .w_full()
-                .child(field_label("文件路径", muted))
+                .child(field_label(locale.text(Text::FilePath), muted))
                 .child(Input::new(&p)),
             )
             .child(
               gpui_kit::component::v_flex()
                 .gap_2()
                 .w_full()
-                .child(field_label("SQL(可选, 留空用当前结果)", muted))
+                .child(field_label(locale.text(Text::SqlOptional), muted))
                 .child(gpui_kit::component::input::Textarea::new(&s)),
             )
             .child(
@@ -681,14 +733,14 @@ impl TableView {
                   gpui_kit::component::v_flex()
                     .flex_1()
                     .gap_2()
-                    .child(field_label("格式", muted))
+                    .child(field_label(locale.text(Text::FormatLabel), muted))
                     .child(Select::new(&f).w_full()),
                 )
                 .child(
                   gpui_kit::component::v_flex()
                     .flex_1()
                     .gap_2()
-                    .child(field_label("分隔符(CSV)", muted))
+                    .child(field_label(locale.text(Text::Separator), muted))
                     .child(Select::new(&sep).w_full()),
                 ),
             )
@@ -701,14 +753,14 @@ impl TableView {
             .child(
               Button::new("export-cancel")
                 .small()
-                .label("取消")
+                .label(locale.text(Text::Cancel))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
               Button::new("export-ok")
                 .small()
                 .primary()
-                .label("导出")
+                .label(locale.text(Text::Export))
                 .on_click({
                   let (p, s, f, sep) = (
                     path_input.clone(),
@@ -725,7 +777,8 @@ impl TableView {
                     let file = p.read(cx).value().to_string();
                     if file.trim().is_empty() {
                       app.update(cx, |state, cx| {
-                        state.push_notice(NoticeLevel::Error, "文件路径不能为空");
+                        state
+                          .push_notice(NoticeLevel::Error, NoticeBody::sentence(Text::EmptyPath));
                         cx.notify();
                       });
                       return;
@@ -736,7 +789,10 @@ impl TableView {
                     };
                     if sql.trim().is_empty() {
                       app.update(cx, |state, cx| {
-                        state.push_notice(NoticeLevel::Error, "没有可导出的 SQL");
+                        state.push_notice(
+                          NoticeLevel::Error,
+                          NoticeBody::sentence(Text::NoExportableSql),
+                        );
                         cx.notify();
                       });
                       return;
@@ -749,7 +805,10 @@ impl TableView {
 
                     let Some(payload) = payload.clone() else {
                       app.update(cx, |state, cx| {
-                        state.push_notice(NoticeLevel::Error, "没有可用的数据源");
+                        state.push_notice(
+                          NoticeLevel::Error,
+                          NoticeBody::sentence(Text::NoSourceAvailable),
+                        );
                         cx.notify();
                       });
                       return;
@@ -774,12 +833,22 @@ impl TableView {
 
                       app.update(cx, |state, cx| match result {
                         Ok(summary) => state.set_status(
-                          format!("已导出 {}({} ms)", summary.path, summary.elapsed_ms),
+                          crate::state::StatusLine::Exported {
+                            path: summary.path,
+                            millis: summary.elapsed_ms,
+                          },
                           cx,
                         ),
                         Err(err) => {
-                          state.set_status(format!("导出失败: {err}"), cx);
-                          state.push_notice(NoticeLevel::Error, format!("导出失败: {err}"));
+                          let locale = state.locale;
+                          state.set_status(
+                            crate::state::StatusLine::failed(Text::ExportFailed, &err, locale),
+                            cx,
+                          );
+                          state.push_notice(
+                            NoticeLevel::Error,
+                            NoticeBody::failed(Text::ExportFailed, &err, locale),
+                          );
                           cx.notify();
                         }
                       });

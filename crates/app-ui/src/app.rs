@@ -31,8 +31,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use app_service::Text;
 use app_service::dialect::DialectPayload;
 use app_service::settings::{SessionTab, SessionTabKind, ThemePreference};
 use gpui_kit::assets::IconName;
@@ -50,7 +51,9 @@ use gpui_kit::{
 };
 
 use crate::dialogs::load_csv::{LoadCsvDialog, open_load_csv};
-use crate::state::{AppState, Notice, NoticeLevel, SchemaMap, TabKind};
+use crate::state::{
+  AppState, Notice, NoticeBody, NoticeLevel, SchemaMap, StatusLine, TabKind, TabTitle,
+};
 use crate::theme;
 use crate::tree_data::{DbNode, NodeKind};
 use crate::views::database_tree::{DbTreeView, TreeRequest};
@@ -178,7 +181,8 @@ impl AppRoot {
       }));
     });
 
-    let load_csv = cx.new(|cx| LoadCsvDialog::new(window, cx));
+    let locale = app.read(cx).locale;
+    let load_csv = cx.new(|cx| LoadCsvDialog::new(locale, window, cx));
 
     // Repaint the status bar when AppState changes, and turn each new notice into a toast.
     //
@@ -331,10 +335,17 @@ impl AppRoot {
     cx: &mut Context<Self>,
   ) -> String {
     let app = self.app.clone();
+    // `target` ending in `.*` is what marks a schema tab; the suffix is UI text and must not be
+    // read back from the session file.
+    let title = if tab.target.ends_with(".*") {
+      TabTitle::Schema(tab.display_name.clone())
+    } else {
+      TabTitle::Name(tab.display_name.clone())
+    };
     let tab_id = app.update(cx, |state, cx| {
       let id = state
         .tabs
-        .open_table(db_id, &tab.target, tab.schema.as_deref(), &tab.display_name);
+        .open_table(db_id, &tab.target, tab.schema.as_deref(), title);
       cx.notify();
       id
     });
@@ -363,11 +374,9 @@ impl AppRoot {
   ) -> String {
     let app = self.app.clone();
     let tab_id = app.update(cx, |state, cx| {
+      // Titles are regenerated from the tab order, so a restored query tab needs no extra
+      // bookkeeping here (`SessionTab::display_name` is empty for query tabs by design).
       let id = state.tabs.open_query(db_id, &tab.sql);
-      // `open_query` names tabs "Query N" by count; restore must reproduce the title the user saw.
-      if let Some(restored) = state.tabs.tab_mut(&id) {
-        restored.display_name = tab.display_name.clone();
-      }
       cx.notify();
       id
     });
@@ -486,7 +495,7 @@ impl AppRoot {
     }
 
     self.app.update(cx, |state, cx| {
-      state.set_status(format!("已关闭 {name}"), cx)
+      state.set_status(StatusLine::SourceClosed { name }, cx)
     });
     cx.notify();
   }
@@ -536,14 +545,15 @@ impl AppRoot {
   /// §5.1 warns that `blocking_*` deadlocks on the GPUI main thread, so go through the
   /// `prompt_for_paths` oneshot channel and await the result in the background.
   pub fn pick_source(&mut self, folders: bool, _window: &mut Window, cx: &mut Context<Self>) {
+    let locale = self.app.read(cx).locale;
     let receiver = cx.prompt_for_paths(PathPromptOptions {
       files: !folders,
       directories: folders,
       multiple: false,
       prompt: Some(if folders {
-        "选择数据文件夹".into()
+        locale.text(Text::SelectFolder).into()
       } else {
-        "选择 .duckdb / .parquet / .csv 文件".into()
+        locale.text(Text::SelectFile).into()
       }),
     });
 
@@ -605,10 +615,9 @@ impl AppRoot {
 
     self.app.update(cx, |state, cx| {
       state.set_status(
-        format!(
-          "正在读取 {} 的结构…",
-          payload.path.clone().unwrap_or_default()
-        ),
+        StatusLine::Reading {
+          name: payload.path.clone().unwrap_or_default(),
+        },
         cx,
       );
     });
@@ -663,7 +672,7 @@ impl AppRoot {
               default_database.clone(),
             );
             if is_active {
-              state.set_status(format!("已打开 · {count} 张表"), cx);
+              state.set_status(StatusLine::SourceOpened { tables: count }, cx);
             }
           });
         }
@@ -673,8 +682,12 @@ impl AppRoot {
             payload_for_meta.path.as_deref().unwrap_or("-")
           );
           root.app.update(cx, |state, cx| {
-            state.set_status(format!("打开失败: {err}"), cx);
-            state.push_notice(NoticeLevel::Error, format!("打开数据源失败: {err}"));
+            let locale = state.locale;
+            state.set_status(StatusLine::failed(Text::OpenFailed, &err, locale), cx);
+            state.push_notice(
+              NoticeLevel::Error,
+              NoticeBody::failed(Text::OpenSourceFailed, &err, locale),
+            );
             cx.notify();
           });
         }
@@ -698,14 +711,22 @@ impl AppRoot {
 
     // The old version opened an information_schema table view for schema nodes;
     // P1 queries tables under the tree by the `schema.` prefix directly, avoiding another command for a view.
-    let (target, display) = match node.kind {
-      NodeKind::Schema => (format!("{}.*", node.id), format!("{} (结构)", node.name)),
-      _ => (node.id.clone(), node.name.clone()),
+    let (target, title, display) = match node.kind {
+      NodeKind::Schema => (
+        format!("{}.*", node.id),
+        TabTitle::Schema(node.name.clone()),
+        node.name.clone(),
+      ),
+      _ => (
+        node.id.clone(),
+        TabTitle::Name(node.name.clone()),
+        node.name.clone(),
+      ),
     };
 
     let app = self.app.clone();
     let tab_id = app.update(cx, |state, cx| {
-      let id = state.tabs.open_table(db_id, &target, None, &display);
+      let id = state.tabs.open_table(db_id, &target, None, title);
       cx.notify();
       id
     });
@@ -737,9 +758,9 @@ impl AppRoot {
       match self.app.read(cx).db_list.active_id.clone() {
         Some(id) => id,
         None => {
-          self
-            .app
-            .update(cx, |state, cx| state.set_status("先打开一个数据源", cx));
+          self.app.update(cx, |state, cx| {
+            state.set_status(StatusLine::NoSourceSelected, cx)
+          });
           return;
         }
       }
@@ -849,11 +870,13 @@ impl AppRoot {
   }
 
   fn theme_label(&self, cx: &App) -> &'static str {
-    match self.app.read(cx).settings.theme {
-      ThemePreference::System => "跟随系统",
-      ThemePreference::Light => "浅色",
-      ThemePreference::Dark => "深色",
-    }
+    let state = self.app.read(cx);
+    let key = match state.settings.theme {
+      ThemePreference::System => Text::FollowSystem,
+      ThemePreference::Light => Text::Light,
+      ThemePreference::Dark => Text::Dark,
+    };
+    state.locale.text(key)
   }
 
   /// Icon for the theme entry.
@@ -876,6 +899,7 @@ impl Render for AppRoot {
     let active = self.active_view(cx);
     let has_active = active.is_some();
     let status = self.app.read(cx).status.clone();
+    let locale = self.app.read(cx).locale;
     let tabs = self.app.read(cx).tabs.tabs.clone();
     let active_id = self.app.read(cx).tabs.active_id.clone();
     let db_name = self
@@ -884,7 +908,7 @@ impl Render for AppRoot {
       .db_list
       .active()
       .map(|entry| entry.display_name.clone())
-      .unwrap_or_else(|| "未打开数据源".into());
+      .unwrap_or_else(|| locale.text(Text::NoSource).to_string());
     let has_source = self.app.read(cx).db_list.active().is_some();
     let unread = self.app.read(cx).unread_notices();
     let notices = self.app.read(cx).notices.clone();
@@ -956,7 +980,7 @@ impl Render for AppRoot {
                   // No active tab shows the empty state: with multiple sources, "tabs exist but none selected"
                   // is normal (just switched to a db that has no tabs yet).
                   .when(!has_active, |this| {
-                    this.child(self.render_empty_state(muted, has_source))
+                    this.child(self.render_empty_state(muted, has_source, cx))
                   }),
               ),
           ),
@@ -965,7 +989,11 @@ impl Render for AppRoot {
         StatusBar::new()
           .left(div().text_xs().child(SharedString::from(db_name)))
           .left(div().text_xs().child(" · "))
-          .left(div().text_xs().child(SharedString::from(status)))
+          .left(
+            div()
+              .text_xs()
+              .child(SharedString::from(status.text(locale))),
+          )
           .right(
             // Notification centre: a dot marks unread entries; the panel lists history.
             div()
@@ -975,11 +1003,7 @@ impl Render for AppRoot {
                   .ghost()
                   .xsmall()
                   .icon(Icon::new(IconName::Bell))
-                  .tooltip(if unread > 0 {
-                    format!("通知 · {unread} 条未读")
-                  } else {
-                    "通知".to_string()
-                  })
+                  .tooltip(locale.notifications_tooltip(unread))
                   .on_click(cx.listener(|this, _, _, cx| {
                     this.notice_panel_open = !this.notice_panel_open;
                     if this.notice_panel_open {
@@ -1047,6 +1071,7 @@ impl AppRoot {
     };
     let theme_label = self.theme_label(cx);
     let theme_icon = self.theme_icon(cx);
+    let locale = self.app.read(cx).locale;
 
     // Menu callbacks update the root later; keep handles instead of borrowing `self`.
     let file_root = cx.entity();
@@ -1085,22 +1110,22 @@ impl AppRoot {
               .ghost()
               .small()
               .h(px(28.))
-              .label("打开")
+              .label(locale.text(Text::Open))
               .dropdown_caret(true)
               .dropdown_menu(move |menu, _, _| {
                 let file_root = file_root.clone();
                 let folder_root = folder_root.clone();
                 menu
-                  .item(
-                    PopupMenuItem::new("打开文件").on_click(move |_, window, cx| {
+                  .item(PopupMenuItem::new(locale.text(Text::OpenFile)).on_click(
+                    move |_, window, cx| {
                       file_root.update(cx, |root, cx| root.pick_source(false, window, cx));
-                    }),
-                  )
-                  .item(
-                    PopupMenuItem::new("打开文件夹").on_click(move |_, window, cx| {
+                    },
+                  ))
+                  .item(PopupMenuItem::new(locale.text(Text::OpenFolder)).on_click(
+                    move |_, window, cx| {
                       folder_root.update(cx, |root, cx| root.pick_source(true, window, cx));
-                    }),
-                  )
+                    },
+                  ))
               }),
           )
           .child(
@@ -1108,8 +1133,8 @@ impl AppRoot {
               .ghost()
               .small()
               .h(px(28.))
-              .label("新建")
-              .tooltip("新建查询(Ctrl-N)")
+              .label(locale.text(Text::New))
+              .tooltip(locale.text(Text::NewQueryShortcut))
               .on_click(cx.listener(|this, _, window, cx| this.open_query_tab("", "", window, cx))),
           )
           .child(
@@ -1117,8 +1142,8 @@ impl AppRoot {
               .ghost()
               .small()
               .h(px(28.))
-              .label("导入")
-              .tooltip("导入 CSV")
+              .label(locale.text(Text::Import))
+              .tooltip(locale.text(Text::ImportCsv))
               .on_click(cx.listener(|this, _, window, cx| this.open_load_csv(window, cx))),
           ),
       )
@@ -1249,6 +1274,7 @@ impl AppRoot {
   fn render_toast(&self, notice: &Notice, cx: &mut Context<Self>) -> gpui_kit::Div {
     let (icon, color) = self.notice_visual(notice.level, cx);
     let id = notice.id;
+    let locale = self.app.read(cx).locale;
 
     gpui_kit::component::h_flex()
       .w(px(480.))
@@ -1268,7 +1294,7 @@ impl AppRoot {
           .flex_1()
           .min_w_0()
           .text_sm()
-          .child(notice.message.clone()),
+          .child(SharedString::from(notice.body.text(locale))),
       )
       .child(
         Button::new(SharedString::from(format!("toast-close-{id}")))
@@ -1285,6 +1311,7 @@ impl AppRoot {
   /// Notification centre panel, anchored above the bell.
   fn render_notice_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
+    let locale = self.app.read(cx).locale;
     let (bg, border, muted, fg, radius) = (
       theme.popover,
       theme.border,
@@ -1312,12 +1339,17 @@ impl AppRoot {
               .flex_1()
               .min_w_0()
               .gap_1()
-              .child(div().text_sm().text_color(fg).child(notice.message.clone()))
+              .child(
+                div()
+                  .text_sm()
+                  .text_color(fg)
+                  .child(SharedString::from(notice.body.text(locale))),
+              )
               .child(
                 div()
                   .text_xs()
                   .text_color(muted)
-                  .child(relative_time(notice.at)),
+                  .child(locale.relative_time(notice.at.elapsed().as_secs())),
               ),
           ),
       );
@@ -1348,7 +1380,7 @@ impl AppRoot {
             div()
               .text_sm()
               .font_weight(FontWeight::SEMIBOLD)
-              .child("通知"),
+              .child(locale.text(Text::Notifications)),
           )
           .child(
             gpui_kit::component::h_flex()
@@ -1359,7 +1391,7 @@ impl AppRoot {
                   Button::new("notice-clear")
                     .ghost()
                     .xsmall()
-                    .label("清空")
+                    .label(locale.text(Text::Clear))
                     .on_click(cx.listener(|this, _, _, cx| {
                       this.app.update(cx, |state, cx| {
                         state.clear_notices();
@@ -1390,7 +1422,7 @@ impl AppRoot {
             .justify_center()
             .text_xs()
             .text_color(muted)
-            .child("暂无通知"),
+            .child(locale.text(Text::NoNotifications)),
         )
       })
       .when(!empty, |this| {
@@ -1402,18 +1434,6 @@ impl AppRoot {
             .children(rows),
         )
       })
-  }
-}
-
-/// Coarse relative time for notification rows ("刚刚" / "3 分钟前").
-fn relative_time(at: Instant) -> String {
-  let seconds = at.elapsed().as_secs();
-  match seconds {
-    0..=30 => "刚刚".into(),
-    31..=59 => "不到 1 分钟前".into(),
-    _ if seconds < 3_600 => format!("{} 分钟前", seconds / 60),
-    _ if seconds < 86_400 => format!("{} 小时前", seconds / 3_600),
-    _ => format!("{} 天前", seconds / 86_400),
   }
 }
 
@@ -1469,6 +1489,7 @@ impl AppRoot {
     let quiet = cx.theme().tab_foreground;
     let hover_bg = cx.theme().sidebar_accent;
     let view_bg = cx.theme().background;
+    let locale = self.app.read(cx).locale;
 
     let items = tabs.iter().map(|tab| {
       let active = active_id == Some(tab.id.as_str());
@@ -1480,7 +1501,7 @@ impl AppRoot {
       let id = tab.id.clone();
       let hover_id = tab.id.clone();
       let drag_id = tab.id.clone();
-      let drag_label: SharedString = tab.display_name.clone().into();
+      let drag_label: SharedString = tab.title.render(locale);
       let drop_id = tab.id.clone();
 
       div()
@@ -1573,7 +1594,7 @@ impl AppRoot {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .child(SharedString::from(tab.display_name.clone())),
+            .child(tab.title.render(locale)),
         )
         // Fixed 16 px slot: a dirty query shows a brass dot here, and the ✕ takes its place
         // as soon as the pointer arrives, so the row never reflows.
@@ -1704,20 +1725,21 @@ impl AppRoot {
       }))
   }
 
-  fn render_empty_state(&self, muted: gpui_kit::Hsla, has_source: bool) -> impl IntoElement {
+  fn render_empty_state(
+    &self,
+    muted: gpui_kit::Hsla,
+    has_source: bool,
+    cx: &mut Context<Self>,
+  ) -> impl IntoElement {
+    let locale = self.app.read(cx).locale;
     // With a source restored but no tabs, don't prompt "open a source" again-that makes it look
     // like the previous session failed to restore.
     let (title, hint) = if has_source {
-      (
-        "从左侧选择一个表开始浏览",
-        "Ctrl-N 新建查询 · 双击表名直接打开",
-      )
+      (Text::EmptyPickTable, Text::EmptyShortcuts)
     } else {
-      (
-        "打开一个 .duckdb 或文件夹开始浏览",
-        "Ctrl-N 新建查询 · Ctrl-Shift-O 打开文件夹",
-      )
+      (Text::EmptyOpenSource, Text::EmptyOpenShortcuts)
     };
+    let (title, hint) = (locale.text(title), locale.text(hint));
 
     gpui_kit::component::v_flex()
       .size_full()

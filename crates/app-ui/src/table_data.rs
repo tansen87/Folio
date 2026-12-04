@@ -269,7 +269,7 @@ pub struct TableViewState {
   pub order_by_sql: String,
   pub data: Arc<TableData>,
   pub loading: bool,
-  pub error: Option<String>,
+  pub error: Option<crate::failure::QueryFailure>,
   /// Whether floats are rounded to the configured precision.
   pub beautify: bool,
   pub precision: usize,

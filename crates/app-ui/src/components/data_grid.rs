@@ -29,6 +29,9 @@ use gpui_kit::{
   Window, WindowTextSystem, div, px,
 };
 
+use app_service::Text;
+use app_service::i18n::Locale;
+
 use crate::format::{FormatConfig, format_cell, is_numeric};
 use crate::table_data::{OrderBy, TableData};
 use crate::tree_data::{DbNode, DbTree};
@@ -98,6 +101,9 @@ pub struct DataGridDelegate {
   widths: RefCell<Vec<Option<Pixels>>>,
   /// Request outlet; when unset, interactions only mutate local state.
   sink: Option<GridSink>,
+  /// Language for the empty-state line. Not read from a global: `TableView` keeps it in step
+  /// with `AppState.locale` (design 0006 §5).
+  locale: Locale,
 }
 
 /// Callback that pushes grid requests to the outer view.
@@ -108,7 +114,17 @@ pub struct DataGridDelegate {
 pub type GridSink = Rc<dyn Fn(GridRequest, &mut App)>;
 
 impl DataGridDelegate {
-  pub fn new(data: Arc<TableData>, format: FormatConfig, order_by: Option<OrderBy>) -> Self {
+  /// Keep the empty-state line in step with the window language.
+  pub fn set_locale(&mut self, locale: Locale) {
+    self.locale = locale;
+  }
+
+  pub fn new(
+    data: Arc<TableData>,
+    format: FormatConfig,
+    order_by: Option<OrderBy>,
+    locale: Locale,
+  ) -> Self {
     Self {
       data,
       format,
@@ -118,6 +134,7 @@ impl DataGridDelegate {
       selection: None,
       widths: RefCell::new(Vec::new()),
       sink: None,
+      locale,
     }
   }
 
@@ -454,7 +471,7 @@ impl TableDelegate for DataGridDelegate {
       .gap_2()
       .text_color(muted)
       .child(Icon::new(IconName::Inbox).small())
-      .child("没有数据")
+      .child(self.locale.text(Text::NoData))
   }
 }
 

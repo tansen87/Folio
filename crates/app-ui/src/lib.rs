@@ -22,6 +22,7 @@
 pub mod app;
 pub mod components;
 pub mod dialogs;
+pub mod failure;
 pub mod format;
 pub mod state;
 pub mod table_data;

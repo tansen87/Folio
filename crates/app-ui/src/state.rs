@@ -19,10 +19,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use app_service::DbService;
+use app_service::ServiceError;
 use app_service::dialect::DialectPayload;
+use app_service::i18n::{LanguagePreference, Locale, Text};
 use app_service::settings::{
   AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService,
 };
+use gpui_kit::SharedString;
 use gpui_kit::prelude::*;
 
 use crate::tree_data::DbTree;
@@ -198,12 +201,64 @@ pub enum TabKind {
   Query,
 }
 
+/// How a tab's title is produced (design 0006 §6).
+///
+/// A table tab is named after the table or file, which is data and never translated. Query
+/// and result tabs are numbered, and that number is a *title*, not data - storing the finished
+/// sentence would freeze "查询 1" into the session file and into an English UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabTitle {
+  /// Table / file name; shown verbatim.
+  Name(String),
+  /// A schema node: `users (结构)` / `users (structure)`. The name is data, the suffix is not.
+  Schema(String),
+  /// `查询 2` / `Query 2`.
+  Query(usize),
+  /// `结果 2` / `Result 2`.
+  Result(usize),
+}
+
+impl TabTitle {
+  pub fn render(&self, locale: Locale) -> SharedString {
+    match self {
+      Self::Name(name) => SharedString::from(name.clone()),
+      Self::Schema(name) => SharedString::from(locale.structure_title(name)),
+      Self::Query(index) => SharedString::from(locale.query_tab(*index)),
+      Self::Result(seq) => SharedString::from(locale.result_tab(*seq)),
+    }
+  }
+
+  /// The text to persist.
+  ///
+  /// Numbered titles are regenerated on restore, so they save as empty; a schema title saves
+  /// its bare name and `restore_table_tab` rebuilds the suffix from `target` ending in `.*`.
+  pub fn persisted(&self) -> String {
+    match self {
+      Self::Name(name) | Self::Schema(name) => name.clone(),
+      Self::Query(_) | Self::Result(_) => String::new(),
+    }
+  }
+}
+
+/// Plain names are the common case; the other variants are spelled out at the call site.
+impl From<&str> for TabTitle {
+  fn from(name: &str) -> Self {
+    Self::Name(name.to_string())
+  }
+}
+
+impl From<String> for TabTitle {
+  fn from(name: String) -> Self {
+    Self::Name(name)
+  }
+}
+
 #[derive(Debug, Clone)]
 pub struct Tab {
   pub id: String,
   pub kind: TabKind,
   pub db_id: String,
-  pub display_name: String,
+  pub title: TabTitle,
   /// Table name / schema name / path, depending on `kind`.
   pub target: String,
   pub schema: Option<String>,
@@ -221,7 +276,8 @@ pub struct Tab {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryResultTab {
   pub id: String,
-  pub display_name: String,
+  /// 1-based sequence within the query tab; the title is `locale.result_tab(seq)`.
+  pub seq: usize,
   pub sql: String,
   /// Whether to apply `limit/offset` to the result (old toolbar's limit toggle).
   pub has_limit: bool,
@@ -266,7 +322,7 @@ impl TabManager {
     db_id: &str,
     target: &str,
     schema: Option<&str>,
-    display_name: &str,
+    title: impl Into<TabTitle>,
   ) -> String {
     if let Some(existing) = self
       .tabs
@@ -282,7 +338,7 @@ impl TabManager {
       id: id.clone(),
       kind: TabKind::Table,
       db_id: db_id.to_string(),
-      display_name: display_name.to_string(),
+      title: title.into(),
       target: target.to_string(),
       schema: schema.map(str::to_string),
       sql: String::new(),
@@ -309,7 +365,7 @@ impl TabManager {
       id: id.clone(),
       kind: TabKind::Query,
       db_id: db_id.to_string(),
-      display_name: format!("查询 {index}"),
+      title: TabTitle::Query(index),
       target: String::new(),
       schema: None,
       sql: sql.into(),
@@ -335,7 +391,7 @@ impl TabManager {
     let id = format!("{tab_id}@r{seq}");
     tab.results.push(QueryResultTab {
       id: id.clone(),
-      display_name: format!("结果 {seq}"),
+      seq,
       sql: sql.to_string(),
       has_limit,
     });
@@ -419,6 +475,54 @@ pub enum NoticeLevel {
   Error,
 }
 
+/// What a notice says, stored structurally rather than as a finished sentence (design 0006 §6).
+///
+/// The notice centre keeps up to 50 entries and they outlive a language switch: holding the
+/// rendered Chinese text would leave a half-translated panel behind for the rest of the
+/// session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeBody {
+  /// `heading: detail`, where `detail` is engine/OS text and stays untranslated.
+  Failed { title: Text, detail: String },
+  /// A whole sentence from the catalogue.
+  Sentence(Text),
+}
+
+impl NoticeBody {
+  /// A failure that carries its own heading.
+  pub fn failed(title: Text, err: &ServiceError, locale: Locale) -> Self {
+    Self::Failed {
+      title,
+      detail: err.detail(locale).into_owned(),
+    }
+  }
+
+  /// Any error, with the heading the service layer suggests.
+  ///
+  /// Validation failures are a complete sentence already ("CSV path is required"), so they are
+  /// not wrapped in a heading - that is how the dialog used to show them.
+  pub fn from_error(err: &ServiceError, locale: Locale) -> Self {
+    match err {
+      ServiceError::InvalidInput(input) => Self::Sentence(input.text()),
+      _ => Self::Failed {
+        title: err.title(),
+        detail: err.detail(locale).into_owned(),
+      },
+    }
+  }
+
+  pub fn sentence(key: Text) -> Self {
+    Self::Sentence(key)
+  }
+
+  pub fn text(&self, locale: Locale) -> String {
+    match self {
+      Self::Failed { title, detail } => locale.labelled(*title, detail),
+      Self::Sentence(key) => locale.text(*key).to_string(),
+    }
+  }
+}
+
 /// One entry in the notification centre (title-bar bell).
 ///
 /// Runtime only: the session stores configuration, not results, so notices are not persisted.
@@ -426,8 +530,62 @@ pub enum NoticeLevel {
 pub struct Notice {
   pub id: u64,
   pub level: NoticeLevel,
-  pub message: String,
+  pub body: NoticeBody,
   pub at: Instant,
+}
+
+/// The status bar's message (design 0006 §6).
+///
+/// Same reason as [`NoticeBody`]: the status line is on screen while the language changes, so
+/// it cannot hold a finished string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusLine {
+  Ready,
+  /// No source is open at all.
+  NoSource,
+  /// An action needed a source that is not there.
+  NoSourceSelected,
+  SourceOpened {
+    tables: usize,
+  },
+  SourceClosed {
+    name: String,
+  },
+  Reading {
+    name: String,
+  },
+  /// `heading: detail`; the heading depends on what was being attempted.
+  Failed {
+    title: Text,
+    detail: String,
+  },
+  Exported {
+    path: String,
+    millis: u128,
+  },
+}
+
+impl StatusLine {
+  /// A failure carrying the caller's heading (`OpenFailed`, `ExportFailed`, …).
+  pub fn failed(title: Text, err: &ServiceError, locale: Locale) -> Self {
+    Self::Failed {
+      title,
+      detail: err.detail(locale).into_owned(),
+    }
+  }
+
+  pub fn text(&self, locale: Locale) -> String {
+    match self {
+      Self::Ready => locale.text(Text::Ready).to_string(),
+      Self::NoSource => locale.text(Text::NoSource).to_string(),
+      Self::NoSourceSelected => locale.text(Text::OpenSourceFirst).to_string(),
+      Self::SourceOpened { tables } => locale.source_opened(*tables),
+      Self::SourceClosed { name } => locale.source_closed(name),
+      Self::Reading { name } => locale.reading(name),
+      Self::Failed { title, detail } => locale.labelled(*title, detail),
+      Self::Exported { path, millis } => locale.exported(path, *millis),
+    }
+  }
 }
 
 /// Keep a bounded history; the panel shows the newest first.
@@ -440,10 +598,15 @@ pub struct AppState {
   pub settings: AppSettings,
   pub settings_service: SettingsService,
   pub service: Arc<DbService>,
+  /// Resolved UI language (design 0006).
+  ///
+  /// The single owner: no global `set_locale`, so tests can run in parallel and a second
+  /// window could speak another language. Views read it and pass it to the catalogue.
+  pub locale: Locale,
   /// Table-data cache: `db_id::target -> loaded result`, avoiding re-query on tab switch.
   pub cache: HashMap<String, Arc<crate::table_data::TableData>>,
-  /// Current status-bar text.
-  pub status: String,
+  /// Current status-bar message, kept structural so it can be re-rendered on a language switch.
+  pub status: StatusLine,
   /// Newest first.
   pub notices: Vec<Notice>,
   next_notice_id: u64,
@@ -451,9 +614,18 @@ pub struct AppState {
 }
 
 impl AppState {
-  pub fn new(_cx: &mut Context<Self>) -> Self {
-    let settings_service = SettingsService::with_default_path();
+  pub fn new(cx: &mut Context<Self>) -> Self {
+    Self::with_settings_service(SettingsService::with_default_path(), cx)
+  }
+
+  /// Same, with the settings file chosen by the caller.
+  ///
+  /// Exists so the startup language can be tested against a known file instead of the
+  /// developer's own `settings.json`.
+  pub fn with_settings_service(settings_service: SettingsService, _cx: &mut Context<Self>) -> Self {
     let settings = settings_service.load();
+    // Resolve once: "follow system" is a startup decision, not a per-frame query (design §9).
+    let locale = settings.language.resolve();
 
     Self {
       db_list: DbList::new(),
@@ -461,21 +633,22 @@ impl AppState {
       settings,
       settings_service,
       service: Arc::new(DbService::new()),
+      locale,
       cache: HashMap::new(),
-      status: "就绪".into(),
+      status: StatusLine::Ready,
       notices: Vec::new(),
       next_notice_id: 0,
       last_read_id: 0,
     }
   }
 
-  pub fn set_status(&mut self, status: impl Into<String>, cx: &mut Context<Self>) {
-    self.status = status.into();
+  pub fn set_status(&mut self, status: StatusLine, cx: &mut Context<Self>) {
+    self.status = status;
     cx.notify();
   }
 
   /// Append a notification and return its id; the root view turns new ids into toasts.
-  pub fn push_notice(&mut self, level: NoticeLevel, message: impl Into<String>) -> u64 {
+  pub fn push_notice(&mut self, level: NoticeLevel, body: NoticeBody) -> u64 {
     self.next_notice_id = self.next_notice_id.saturating_add(1);
     let id = self.next_notice_id;
     self.notices.insert(
@@ -483,12 +656,18 @@ impl AppState {
       Notice {
         id,
         level,
-        message: message.into(),
+        body,
         at: Instant::now(),
       },
     );
     self.notices.truncate(MAX_NOTICES);
     id
+  }
+
+  /// Shorthand for the common case: an error notice phrased by the service layer.
+  pub fn push_error(&mut self, err: &ServiceError) -> u64 {
+    let body = NoticeBody::from_error(err, self.locale);
+    self.push_notice(NoticeLevel::Error, body)
   }
 
   /// Highest issued id; the root compares it with its own cursor to spot new notices.
@@ -553,7 +732,21 @@ impl AppState {
   pub fn save_settings(&mut self, cx: &mut Context<Self>) {
     if let Err(err) = self.settings_service.save(&self.settings) {
       log::error!("保存设置失败: {err}");
-      self.status = format!("保存设置失败: {err}");
+      self.status = StatusLine::failed(Text::SettingsSaveFailed, &err, self.locale);
+    }
+    cx.notify();
+  }
+
+  /// Switch the UI language and persist the choice.
+  ///
+  /// A failed write is logged only: the window keeps the language the user just picked, and
+  /// the next successful save will write it. Reverting the UI under the user's cursor would be
+  /// worse than starting in the old language once.
+  pub fn set_language(&mut self, preference: LanguagePreference, cx: &mut Context<Self>) {
+    self.settings.language = preference;
+    self.locale = preference.resolve();
+    if let Err(err) = self.settings_service.save(&self.settings) {
+      log::warn!("保存语言失败: {err}");
     }
     cx.notify();
   }
@@ -615,7 +808,7 @@ pub fn session_snapshot(db_list: &DbList, tab_manager: &TabManager) -> SessionSt
           source,
           target: tab.target.clone(),
           schema: tab.schema.clone(),
-          display_name: tab.display_name.clone(),
+          display_name: tab.title.persisted(),
           sql: tab.sql.clone(),
         });
       }
@@ -734,6 +927,27 @@ mod tests {
     let b = tabs.open_table("db-1", "b", None, "b");
     tabs.close(&b);
     assert_eq!(tabs.active_id.as_deref(), Some(a.as_str()));
+  }
+
+  /// The startup language is whatever the settings file says - the one line that wires the
+  /// preference to the window, and the only one a compiler cannot check for us.
+  #[gpui_kit::test]
+  fn the_starting_language_comes_from_the_settings_file(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let service = SettingsService::at(dir.path().join("settings.json"));
+    service
+      .save(&AppSettings {
+        language: LanguagePreference::En,
+        ..AppSettings::default()
+      })
+      .expect("写入设置");
+
+    let state = cx.update(|cx| cx.new(|cx| AppState::with_settings_service(service, cx)));
+    let locale = cx.update(|cx| state.read(cx).locale);
+    assert_eq!(locale, Locale::En);
+    // The status line follows it without being rebuilt: it is stored as a shape.
+    let status = cx.update(|cx| state.read(cx).status.clone());
+    assert_eq!(status.text(locale), "Ready");
   }
 
   #[test]
@@ -878,6 +1092,45 @@ mod tests {
     assert_eq!(session.tabs[1].source, 0);
     assert_eq!(session.tabs[1].sql, "select 1");
     assert_eq!(session.active_tab, Some(1));
+  }
+
+  /// The status bar is on screen while the language changes, so it stores a shape, not a
+  /// sentence (design 0006 §6).
+  #[test]
+  fn the_status_line_is_rendered_through_the_locale() {
+    let opened = StatusLine::SourceOpened { tables: 3 };
+    assert_eq!(opened.text(Locale::ZhHans), "已打开 · 3 张表");
+    assert_eq!(opened.text(Locale::En), "Opened · 3 tables");
+
+    let closed = StatusLine::SourceClosed {
+      name: "a.duckdb".into(),
+    };
+    assert_eq!(closed.text(Locale::ZhHans), "已关闭 a.duckdb");
+    assert_eq!(closed.text(Locale::En), "Closed a.duckdb");
+  }
+
+  /// Same reason: the notice centre keeps up to 50 entries across a language switch.
+  #[test]
+  fn a_notice_body_can_be_re_rendered_in_either_language() {
+    let body = NoticeBody::Sentence(Text::EmptyPath);
+    assert_eq!(body.text(Locale::ZhHans), "文件路径不能为空");
+    assert_eq!(body.text(Locale::En), "File path is required");
+
+    let failed = NoticeBody::Failed {
+      title: Text::CsvImportFailed,
+      detail: "Parser Error".into(),
+    };
+    assert_eq!(failed.text(Locale::ZhHans), "CSV 导入失败: Parser Error");
+    assert_eq!(failed.text(Locale::En), "CSV import failed: Parser Error");
+  }
+
+  /// Numbered tab titles are generated at render time, so the persisted session never carries
+  /// a Chinese sentence into an English UI.
+  #[test]
+  fn numbered_titles_are_not_persisted() {
+    assert_eq!(TabTitle::Query(2).persisted(), "");
+    assert_eq!(TabTitle::Result(1).persisted(), "");
+    assert_eq!(TabTitle::Name("users".into()).persisted(), "users");
   }
 
   /// With no data source open, the snapshot is empty-the startup flow uses this to skip

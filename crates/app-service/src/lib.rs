@@ -14,6 +14,7 @@ pub mod db_service;
 pub mod dialect;
 pub mod error;
 pub mod export;
+pub mod i18n;
 pub mod settings;
 pub mod sql_completion;
 pub mod sql_format;
@@ -22,8 +23,9 @@ pub use db_service::{
   CsvLoadReport, DbService, ExportSummary, LoadCsvOptions, OpenedFiles, QueryResult,
 };
 pub use dialect::DialectPayload;
-pub use error::{Result, ServiceError};
-pub use export::{ExportFormat, SEPARATORS, normalize_separator};
+pub use error::{InputError, Result, ServiceError};
+pub use export::{ExportFormat, SEPARATOR_VALUES, normalize_separator};
+pub use i18n::{LanguagePreference, Locale, Text};
 pub use settings::{AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService};
 pub use sql_completion::{
   Columns, CompletionContext, CompletionItem, CompletionKind, SchemaIndex, SqlCompletion,

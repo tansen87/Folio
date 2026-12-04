@@ -4,9 +4,9 @@
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
 > 校准时间: 2026-12-04 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
-> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」·
+> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 第 1–3 步(地基 + 数据侧结构化 + 全部视图接入)」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(153 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(187 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -32,14 +32,16 @@ README 已按 P1/P2 现状重写(含截图), 但验收与架构仍**以代码和
 | `docs/tauri-to-gpui-migration.md` | **唯一权威设计文档**(1300 行), 含分层、命令映射、组件映射、风险、验收 | 做任何非琐碎改动前 |
 | `docs/p0-report.md` | P0 实测结论(性能、IME、阻塞卸载) | 怀疑性能/输入法问题时 |
 | `scripts/verify-probes.sh` | 四个可行性探针一键复现 | 升级 `gpui-kit` 后回归 |
+| `scripts/check-ui-strings.sh` | 用户可见文案必须走 `Text` 目录, 硬编码中文即失败 | 加/改 UI 文案后 |
 
 `app-service` 内部按域拆分, 改哪块一目了然: `db_service.rs`(查询/导出/CSV 导入)、`dialect.rs`
 (数据源描述 + 连接构造 + 缓存键)、`settings.rs`(JSON 配置)、`sql_completion.rs`(补全, 
 纯函数, 922 行是最大单文件)、`sql_format.rs`(格式化 + 剥离分页包装)、`export.rs`(格式与分隔符校验)、
-`error.rs`(`ServiceError`).
+`error.rs`(`ServiceError`)、`i18n/`(语言解析 + 文案表, 见 `docs/design/0006_i18n.html`).
 
-`app-ui` 内部: `state.rs` 是状态中心(`AppState` / `DbList` / `TabManager`), `table_data.rs` 管
-`RecordBatch` 与分页簿记, `tree_data.rs` 是树的数据模型(可无窗口单测), 
+`app-ui` 内部: `state.rs` 是状态中心(`AppState` / `DbList` / `TabManager` / `locale`),
+`table_data.rs` 管 `RecordBatch` 与分页簿记, `tree_data.rs` 是树的数据模型(可无窗口单测),
+`failure.rs` 是查询失败的结构化形态(错误块与结果条共用), 
 `components/data_grid.rs` 与 `components/sql_editor.rs` 是两个重组件;
 `app.rs` 里标题栏 = `render_title_bar`(打开 / 新建 / 导入 / 主题), 侧栏 = `DbTreeView` 的多源合并树, 
 切换逻辑在 `activate_source` / `close_source` / `open_node`.

@@ -34,7 +34,10 @@ use gpui_kit::{
   Styled as _, Window, div, px,
 };
 
-use crate::state::{AppState, NoticeLevel};
+use app_service::Text;
+use app_service::i18n::Locale;
+
+use crate::state::{AppState, NoticeBody, NoticeLevel};
 
 /// CSV import dialog state.
 ///
@@ -51,23 +54,24 @@ pub struct LoadCsvDialog {
 }
 
 impl LoadCsvDialog {
-  pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+  pub fn new(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let defaults = LoadCsvOptions::new("");
     Self {
-      path: cx.new(|cx| InputState::new(window, cx).placeholder("CSV 文件路径")),
+      path: cx
+        .new(|cx| InputState::new(window, cx).placeholder(locale.text(Text::CsvPathPlaceholder))),
       quote: cx.new(|cx| {
         InputState::new(window, cx)
-          .placeholder("引号字符")
+          .placeholder(locale.text(Text::QuotePlaceholder))
           .default_value(defaults.quote.clone())
       }),
       table_name: cx.new(|cx| {
         InputState::new(window, cx)
-          .placeholder("目标表名")
+          .placeholder(locale.text(Text::TableNamePlaceholder))
           .default_value(defaults.table_name.clone())
       }),
       chunk_size: cx.new(|cx| {
         InputState::new(window, cx)
-          .placeholder("0 = 不切块")
+          .placeholder(locale.text(Text::ChunkRowsPlaceholder))
           .default_value(
             defaults
               .chunk_size
@@ -129,6 +133,7 @@ pub fn open_load_csv(
   let on_done: Done = Rc::new(on_done);
 
   window.open_dialog(cx, move |dialog, window, cx| {
+    let locale = app.read(cx).locale;
     if focus_once.replace(false) {
       let path = state.read(cx).path.clone();
       path.update(cx, |input, cx| input.focus(window, cx));
@@ -143,16 +148,16 @@ pub fn open_load_csv(
     let running = state.read(cx).running;
 
     dialog
-      .title("导入 CSV 到 DuckDB")
+      .title(locale.text(Text::ImportCsvTitle))
       .w(px(620.))
       .content(move |content, _, cx| {
         let s = &content_state;
         let muted = cx.theme().muted_foreground;
-        let preview = duckdb_preview(&s.read(cx).options(cx));
+        let preview = duckdb_preview(&s.read(cx).options(cx), locale);
         content
           .child(
             field(muted)
-              .child(label("CSV 路径", muted))
+              .child(label(locale.text(Text::CsvPath), muted))
               .child(Input::new(&s.read(cx).path)),
           )
           .child(
@@ -162,13 +167,13 @@ pub fn open_load_csv(
               .child(
                 field(muted)
                   .flex_1()
-                  .child(label("引号", muted))
+                  .child(label(locale.text(Text::Quote), muted))
                   .child(Input::new(&s.read(cx).quote)),
               )
               .child(
                 field(muted)
                   .flex_1()
-                  .child(label("表名", muted))
+                  .child(label(locale.text(Text::TableName), muted))
                   .child(Input::new(&s.read(cx).table_name)),
               ),
           )
@@ -180,12 +185,12 @@ pub fn open_load_csv(
               .child(
                 field(muted)
                   .flex_1()
-                  .child(label("每块行数", muted))
+                  .child(label(locale.text(Text::ChunkRows), muted))
                   .child(Input::new(&s.read(cx).chunk_size)),
               )
               .child(
                 Checkbox::new("all-varchar")
-                  .label("全部按 VARCHAR 读入")
+                  .label(locale.text(Text::AllVarchar))
                   .checked(s.read(cx).all_varchar)
                   .on_click({
                     let s = s.clone();
@@ -208,7 +213,12 @@ pub fn open_load_csv(
                   .child(SharedString::from(preview)),
               )
               .when(running, |this| {
-                this.child(div().text_xs().text_color(muted).child("导入中, 请稍候…"))
+                this.child(
+                  div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(locale.text(Text::ImportingWait)),
+                )
               }),
           )
       })
@@ -220,7 +230,7 @@ pub fn open_load_csv(
           .child(
             Button::new("load-csv-cancel")
               .small()
-              .label("取消")
+              .label(locale.text(Text::Cancel))
               .on_click(|_, window, cx| window.close_dialog(cx)),
           )
           .child(
@@ -228,9 +238,9 @@ pub fn open_load_csv(
               .small()
               .primary()
               .label(if running {
-                "导入中…"
+                locale.text(Text::Importing)
               } else {
-                "开始导入"
+                locale.text(Text::StartImport)
               })
               .disabled(running)
               .on_click({
@@ -242,7 +252,7 @@ pub fn open_load_csv(
                   let options = s.read(cx).options(cx);
                   if let Err(err) = options.normalized_path() {
                     app.update(cx, |state, cx| {
-                      state.push_notice(NoticeLevel::Error, err.to_string());
+                      state.push_error(&err);
                       cx.notify();
                     });
                     return;
@@ -283,9 +293,12 @@ pub fn open_load_csv(
                       }
                       Err(err) => {
                         log::error!("CSV 导入失败: {err}");
-                        let message = format!("CSV 导入失败: {err}");
                         app.update(cx, |state, cx| {
-                          state.push_notice(NoticeLevel::Error, message);
+                          let locale = state.locale;
+                          state.push_notice(
+                            NoticeLevel::Error,
+                            NoticeBody::failed(Text::CsvImportFailed, &err, locale),
+                          );
                           cx.notify();
                         });
                       }
@@ -309,11 +322,11 @@ fn label(text: &'static str, color: Hsla) -> impl IntoElement {
 }
 
 /// "Will write to xxx.duckdb" hint. Shows a placeholder when the path is empty.
-fn duckdb_preview(options: &LoadCsvOptions) -> String {
+fn duckdb_preview(options: &LoadCsvOptions, locale: Locale) -> String {
   let path = options.path.trim();
   if path.is_empty() {
-    return "目标库: 与 CSV 同目录的同名 .duckdb".to_string();
+    return locale.text(Text::TargetDbSameDir).to_string();
   }
   let path = std::path::Path::new(path);
-  format!("目标库: {}", options.duckdb_path(path).to_string_lossy())
+  locale.target_db(&options.duckdb_path(path).to_string_lossy())
 }

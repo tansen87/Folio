@@ -274,7 +274,12 @@ fn long_text_columns_are_measured_not_guessed(cx: &mut gpui_kit::TestAppContext)
     move |window, cx| GridHarness {
       state: cx.new(|cx| {
         TableState::new(
-          DataGridDelegate::new(data, FormatConfig::default(), None),
+          DataGridDelegate::new(
+            data,
+            FormatConfig::default(),
+            None,
+            app_service::i18n::Locale::ZhHans,
+          ),
           window,
           cx,
         )
@@ -330,7 +335,12 @@ fn the_rightmost_column_can_be_scrolled_to(cx: &mut gpui_kit::TestAppContext) {
   let (view, cx) = cx.add_window_view(move |window, cx| GridHarness {
     state: cx.new(|cx| {
       TableState::new(
-        DataGridDelegate::new(data, FormatConfig::default(), None),
+        DataGridDelegate::new(
+          data,
+          FormatConfig::default(),
+          None,
+          app_service::i18n::Locale::ZhHans,
+        ),
         window,
         cx,
       )

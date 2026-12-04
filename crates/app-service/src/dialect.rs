@@ -82,10 +82,9 @@ pub fn build_connection(payload: &DialectPayload) -> Result<Arc<dyn Connection>>
 }
 
 fn require_path(payload: &DialectPayload) -> Result<String> {
-  payload
-    .path
-    .clone()
-    .ok_or_else(|| ServiceError::UnsupportedDialect(format!("{} 数据源缺少 path", payload.dialect)))
+  payload.path.clone().ok_or_else(|| {
+    ServiceError::UnsupportedDialect(format!("{} data source has no path", payload.dialect))
+  })
 }
 
 #[cfg(test)]

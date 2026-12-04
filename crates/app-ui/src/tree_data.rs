@@ -70,6 +70,28 @@ impl NodeKind {
   }
 }
 
+/// Count shown at the right of a source root row (design 0006 §6).
+///
+/// The finished string used to be built here (`"3 表"`), which put a Chinese label inside the
+/// data model and left the sidebar in the old language after a switch. A count is data; the
+/// wording belongs to the locale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootMeta {
+  Tables(usize),
+  Files(usize),
+  Columns(usize),
+}
+
+impl RootMeta {
+  pub fn text(self, locale: app_service::i18n::Locale) -> String {
+    match self {
+      Self::Tables(count) => locale.count_tables(count),
+      Self::Files(count) => locale.count_files(count),
+      Self::Columns(count) => locale.count_columns(count),
+    }
+  }
+}
+
 /// Flat static structure of a tree. Expanded state lives in Kit's `TreeState`; this is data only.
 #[derive(Debug, Clone)]
 pub struct DbNode {
@@ -78,6 +100,8 @@ pub struct DbNode {
   pub kind: NodeKind,
   /// Column type (column nodes only), shown at the end of the row.
   pub detail: Option<String>,
+  /// Count for a source root row; mutually exclusive with `detail`.
+  pub meta: Option<RootMeta>,
   pub children: Vec<DbNode>,
 }
 
@@ -206,19 +230,19 @@ impl SourceTree {
     file_columns + count_where(&self.roots, |kind| matches!(kind, NodeKind::Column))
   }
 
-  /// Text on the right of the root row: table count for db, file count for folder, column count
-  /// for a single file.
+  /// Count on the right of the root row: tables for a database, files for a folder, columns for
+  /// a single file.
   ///
   /// A file whose fields could not be described has no column nodes; show nothing rather than
-  /// "0 列".
-  pub fn meta(&self) -> Option<String> {
+  /// a zero.
+  pub fn meta(&self) -> Option<RootMeta> {
     match self.dialect.as_str() {
       "file" => {
         let columns = self.column_count();
-        (columns > 0).then(|| format!("{columns} 列"))
+        (columns > 0).then_some(RootMeta::Columns(columns))
       }
-      "folder" => Some(format!("{} 文件", self.file_count())),
-      _ => Some(format!("{} 表", self.table_count())),
+      "folder" => Some(RootMeta::Files(self.file_count())),
+      _ => Some(RootMeta::Tables(self.table_count())),
     }
   }
 
@@ -304,6 +328,7 @@ fn convert(node: &TreeNode) -> DbNode {
     kind: NodeKind::from_type(&node.node_type),
     // The old build put column types in `comment` (see datasource's build_tree).
     detail: node.comment.clone(),
+    meta: None,
     children: node
       .children
       .as_ref()
@@ -331,6 +356,7 @@ fn filter_node(node: &DbNode, query: &str) -> Option<DbNode> {
       name: node.name.clone(),
       kind: node.kind.clone(),
       detail: node.detail.clone(),
+      meta: None,
       children,
     })
   }
@@ -354,17 +380,20 @@ mod tests {
         name: "main".into(),
         kind: NodeKind::Schema,
         detail: None,
+        meta: None,
         children: vec![
           DbNode {
             id: "db.main.users".into(),
             name: "users".into(),
             kind: NodeKind::Table,
             detail: None,
+            meta: None,
             children: vec![DbNode {
               id: "db.main.users.email".into(),
               name: "email".into(),
               kind: NodeKind::Column,
               detail: Some("VARCHAR".into()),
+              meta: None,
               children: vec![],
             }],
           },
@@ -373,6 +402,7 @@ mod tests {
             name: "orders".into(),
             kind: NodeKind::Table,
             detail: None,
+            meta: None,
             children: vec![],
           },
         ],
@@ -492,7 +522,18 @@ mod tests {
   #[test]
   fn source_meta_depends_on_dialect() {
     let db = SourceTree::new("db-1", "a.duckdb", "duckdb", &db_root());
-    assert_eq!(db.meta().as_deref(), Some("1 表"));
+    assert_eq!(db.meta(), Some(RootMeta::Tables(1)));
+    // The wording is the locale's job; the count is the model's.
+    assert_eq!(
+      db.meta()
+        .map(|meta| meta.text(app_service::i18n::Locale::ZhHans)),
+      Some("1 表".to_string())
+    );
+    assert_eq!(
+      db.meta()
+        .map(|meta| meta.text(app_service::i18n::Locale::En)),
+      Some("1 table".to_string())
+    );
 
     let file = SourceTree::new("db-2", "a.csv", "file", &file_root());
     assert_eq!(file.meta(), None, "没有列信息时不写 0 列");
@@ -541,7 +582,7 @@ mod tests {
       "字段行要带类型"
     );
     assert_eq!(source.column_count(), 2);
-    assert_eq!(source.meta().as_deref(), Some("2 列"));
+    assert_eq!(source.meta(), Some(RootMeta::Columns(2)));
   }
 
   #[test]

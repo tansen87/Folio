@@ -17,6 +17,7 @@ sqlformat = { workspace = true }
 thiserror = { workspace = true }
 dirs = { workspace = true }
 pollster = { workspace = true }
+sys-locale = { workspace = true }
 
 [dev-dependencies]
 duckdb = { workspace = true }

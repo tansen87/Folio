@@ -18,6 +18,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use app_service::Text;
+use app_service::i18n::Locale;
 use datasource::types::TreeNode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -131,14 +133,19 @@ pub struct DbTreeView {
   index: HashMap<String, (String, DbNode)>,
   /// Number of matches for the current filter; 0 when the query is empty.
   matches: usize,
+  /// Locale the search box was built with. Kit's `InputState` exposes a placeholder getter but
+  /// no setter, so a language switch rebuilds the box (keeping what the user typed).
+  search_locale: Locale,
   sink: Option<TreeSink>,
 }
 
 impl DbTreeView {
-  pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+  /// The search box, subscribed to `InputEvent::Change`.
+  fn new_search(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    let placeholder = locale.text(Text::SearchPlaceholder);
     let search = cx.new(|cx| {
       InputState::new(window, cx)
-        .placeholder("搜索数据源和表")
+        .placeholder(placeholder)
         .clean_on_escape()
     });
 
@@ -149,7 +156,36 @@ impl DbTreeView {
       }
     })
     .detach();
+    search
+  }
 
+  /// Rebuild the search box when the UI language changed, keeping the typed text.
+  fn sync_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    let locale = self.app.read(cx).locale;
+    if locale == self.search_locale {
+      return;
+    }
+    self.search_locale = locale;
+    let value = self.search.read(cx).value().to_string();
+    let placeholder = locale.text(Text::SearchPlaceholder);
+    let search = cx.new(|cx| {
+      InputState::new(window, cx)
+        .placeholder(placeholder)
+        .default_value(value)
+        .clean_on_escape()
+    });
+    cx.subscribe(&search, |this, _, event, cx| {
+      if matches!(event, InputEvent::Change) {
+        this.rebuild(true, cx);
+      }
+    })
+    .detach();
+    self.search = search;
+  }
+
+  pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    let search_locale = app.read(cx).locale;
+    let search = Self::new_search(search_locale, window, cx);
     let tree_state = cx.new(|cx| gpui_kit::component::tree::TreeState::new(cx));
 
     Self {
@@ -158,6 +194,7 @@ impl DbTreeView {
       search,
       sources: Vec::new(),
       index: HashMap::new(),
+      search_locale,
       matches: 0,
       sink: None,
     }
@@ -275,7 +312,8 @@ impl DbTreeView {
       id: String::new(),
       name: source.display_name.clone(),
       kind: NodeKind::Source,
-      detail: source.meta(),
+      detail: None,
+      meta: source.meta(),
       children: Vec::new(),
     };
     self
@@ -362,10 +400,11 @@ impl DbTreeView {
   fn render_head(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
     let searching = !self.search.read(cx).value().trim().is_empty();
+    let locale = self.app.read(cx).locale;
     let label = if searching {
-      format!("{} 个匹配", self.matches)
+      locale.match_count(self.matches)
     } else {
-      format!("{} 个数据源", self.sources.len())
+      locale.source_count(self.sources.len())
     };
     let hint = theme.sidebar_foreground.opacity(0.55);
 
@@ -391,7 +430,7 @@ impl DbTreeView {
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::ChevronsUpDown).xsmall())
-          .tooltip("全部展开")
+          .tooltip(locale.text(Text::ExpandAll))
           .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
       )
       .child(
@@ -399,7 +438,7 @@ impl DbTreeView {
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::ChevronsDownUp).xsmall())
-          .tooltip("全部折叠")
+          .tooltip(locale.text(Text::CollapseAll))
           .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
       )
   }
@@ -407,6 +446,7 @@ impl DbTreeView {
   fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
     let sink = self.sink.clone();
+    let locale = self.app.read(cx).locale;
 
     gpui_kit::component::v_flex()
       .flex_1()
@@ -424,14 +464,14 @@ impl DbTreeView {
         div()
           .text_size(px(11.5))
           .text_color(theme.sidebar_foreground.opacity(0.6))
-          .child("还没有打开数据源"),
+          .child(locale.text(Text::NoSourceYet)),
       )
       .child(
         Button::new("tree-empty-open")
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::Plus).xsmall())
-          .label("打开文件")
+          .label(locale.text(Text::OpenFile))
           .on_click(cx.listener(move |_, _, window, cx| {
             emit(&sink, TreeRequest::OpenFile, window, cx);
           })),
@@ -578,12 +618,15 @@ impl DbTreeView {
     // One trailing rail for every row: detail column, then the action slot. The detail is the
     // source's table count, a table's column count, or a column's type; schemas and folders
     // leave it empty but still occupy the width, so the rail never moves between rows.
-    let detail = if is_column || is_source {
+    let locale = self.app.read(cx).locale;
+    let detail = if is_source {
+      node.meta.map(|meta| meta.text(locale)).unwrap_or_default()
+    } else if is_column {
       node.detail.clone().unwrap_or_default()
     } else {
       match node.kind {
         NodeKind::Table | NodeKind::View | NodeKind::File(_) => {
-          format!("{} 列", node.children.len())
+          locale.count_columns(node.children.len())
         }
         _ => String::new(),
       }
@@ -612,7 +655,7 @@ impl DbTreeView {
         .ghost()
         .xsmall()
         .icon(Icon::new(IconName::X).xsmall())
-        .tooltip("关闭数据源(连同它的标签)")
+        .tooltip(locale.text(Text::CloseSourceWithTabs))
         .opacity(if is_active { 1. } else { 0.35 })
         .on_click(move |_, window, cx: &mut App| {
           emit(
@@ -665,12 +708,14 @@ impl DbTreeView {
 }
 
 impl Render for DbTreeView {
-  fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     // Read colours into values (`Hsla` is `Copy`): holding `&Theme` would block the mutable
     // borrow `render_empty(cx)` needs below.
     let paper = cx.theme().sidebar;
     let view = cx.entity();
     let sink = self.sink.clone();
+    self.sync_locale(window, cx);
+    let app_for_menu = self.app.clone();
 
     let body = if self.sources.is_empty() {
       self.render_empty(cx).into_any_element()
@@ -687,7 +732,8 @@ impl Render for DbTreeView {
                 .render_item(&entry.item().id, entry, selected, &*cx)
             },
           )
-          .context_menu(move |_ix, entry, menu, _window, _cx| {
+          .context_menu(move |_ix, entry, menu, _window, cx| {
+            let locale = app_for_menu.read(cx).locale;
             let raw = entry.item().id.to_string();
             let (db_id, node_id) = raw
               .split_once(SEP)
@@ -697,7 +743,7 @@ impl Render for DbTreeView {
             let sink_for_menu = sink.clone();
 
             let menu = menu
-              .item(PopupMenuItem::new("复制路径").on_click({
+              .item(PopupMenuItem::new(locale.text(Text::CopyPath)).on_click({
                 let path = if is_source {
                   db_id.clone()
                 } else {
@@ -708,7 +754,7 @@ impl Render for DbTreeView {
                 }
               }))
               .when(!is_source, |this| {
-                this.item(PopupMenuItem::new("打开").on_click({
+                this.item(PopupMenuItem::new(locale.text(Text::Open)).on_click({
                   let db_id = db_id.clone();
                   let node_id = node_id.clone();
                   let sink = sink_for_menu.clone();
@@ -726,7 +772,7 @@ impl Render for DbTreeView {
                 }))
               })
               .separator()
-              .item(PopupMenuItem::new("新建查询").on_click({
+              .item(PopupMenuItem::new(locale.text(Text::NewQuery)).on_click({
                 let db_id = db_id.clone();
                 let sink = sink_for_menu.clone();
                 move |_, window, cx: &mut App| {
@@ -740,7 +786,7 @@ impl Render for DbTreeView {
                   );
                 }
               }))
-              .item(PopupMenuItem::new("导入 CSV").on_click({
+              .item(PopupMenuItem::new(locale.text(Text::ImportCsv)).on_click({
                 let sink = sink_for_menu.clone();
                 move |_, window, cx: &mut App| emit(&sink, TreeRequest::LoadCsv, window, cx)
               }));
@@ -750,8 +796,8 @@ impl Render for DbTreeView {
               let sink = sink_for_menu.clone();
               menu
                 .separator()
-                .item(
-                  PopupMenuItem::new("关闭数据源").on_click(move |_, window, cx: &mut App| {
+                .item(PopupMenuItem::new(locale.text(Text::CloseSource)).on_click(
+                  move |_, window, cx: &mut App| {
                     emit(
                       &sink,
                       TreeRequest::CloseSource {
@@ -760,8 +806,8 @@ impl Render for DbTreeView {
                       window,
                       cx,
                     );
-                  }),
-                )
+                  },
+                ))
             } else {
               menu
             }

@@ -16,7 +16,7 @@
 //! so the binary keeps this file name.
 
 use app_service::dialect::DialectPayload;
-use app_service::{DbService, LoadCsvOptions};
+use app_service::{DbService, InputError, LoadCsvOptions, ServiceError};
 
 fn seeded(dir: &tempfile::TempDir) -> DialectPayload {
   let path = dir.path().join("s.duckdb");
@@ -44,7 +44,7 @@ fn export_without_format_or_extension_is_rejected_before_writing() {
   .expect_err("无扩展名且未指定格式必须失败");
 
   assert!(
-    err.to_string().contains("无法从文件名推断"),
+    err.to_string().contains("cannot infer the export format"),
     "实际错误: {err}"
   );
   assert!(!out.exists(), "校验失败时不能留下半个产物文件");
@@ -66,7 +66,7 @@ fn export_with_unknown_format_is_rejected() {
   ))
   .expect_err("不支持的格式必须失败");
   assert!(
-    err.to_string().contains("不支持的导出格式"),
+    err.to_string().contains("unsupported export format"),
     "实际错误: {err}"
   );
   assert!(!out.exists());
@@ -87,7 +87,7 @@ fn export_rejects_multi_character_separator() {
     &payload,
   ))
   .expect_err("多字符分隔符必须失败");
-  assert!(err.to_string().contains("单个字符"), "实际错误: {err}");
+  assert!(err.to_string().contains("one character"), "实际错误: {err}");
   assert!(!out.exists());
 }
 
@@ -119,7 +119,11 @@ fn load_csv_validates_path_and_options_before_spawning() {
 
   let missing = LoadCsvOptions::new(dir.path().join("absent.csv").to_string_lossy().to_string());
   let err = pollster::block_on(service.load_csv(missing)).expect_err("缺文件必须失败");
-  assert!(err.to_string().contains("不存在"), "实际错误: {err}");
+  // A typed cause, not a message: the UI phrases it from `InputError::FileMissing`.
+  assert!(
+    matches!(err, ServiceError::InvalidInput(InputError::FileMissing)),
+    "实际错误: {err}"
+  );
 
   let empty = LoadCsvOptions::new("");
   assert!(pollster::block_on(service.load_csv(empty)).is_err());

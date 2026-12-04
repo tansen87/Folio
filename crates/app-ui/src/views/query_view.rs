@@ -48,10 +48,12 @@ use gpui_kit::{
 };
 
 use crate::components::sql_editor::SqlEditor;
+use crate::failure::QueryFailure;
 use crate::state::{AppState, QueryResultTab};
 use crate::table_data::TableViewState;
 use crate::theme;
 use crate::views::table_view::{Chrome, TableView, TableViewEvent};
+use app_service::Text;
 
 /// A 11 px mono meta run in the result bar: counts, elapsed, failure.
 fn bar_text(text: impl Into<SharedString>, color: Hsla, mono: SharedString) -> gpui_kit::Div {
@@ -90,7 +92,7 @@ struct ResultMeta {
   page: usize,
   loading: bool,
   elapsed: Option<String>,
-  error: Option<String>,
+  error: Option<QueryFailure>,
 }
 
 impl Default for ResultMeta {
@@ -118,22 +120,6 @@ impl ResultMeta {
   }
 }
 
-/// Split a service error into display lines.
-///
-/// Two cleanups, both display-level: drop the `查询失败: ` prefix (the block has its own title)
-/// and drop blank lines - DuckDB separates the message from its `LINE n:` context with one, and
-/// inside a four-line block that blank line is just spent height.
-fn error_lines(message: &str) -> Vec<String> {
-  message
-    .strip_prefix("查询失败: ")
-    .unwrap_or(message)
-    .lines()
-    .map(str::trim_end)
-    .filter(|line| !line.trim().is_empty())
-    .map(str::to_string)
-    .collect()
-}
-
 /// Query view. One query tab maps to one [`QueryView`].
 pub struct QueryView {
   app: Entity<AppState>,
@@ -147,7 +133,7 @@ pub struct QueryView {
   has_limit: bool,
   /// Running: guards against double submission.
   running: bool,
-  error: Option<String>,
+  error: Option<QueryFailure>,
   /// Result chip under the pointer; reveals its ✕ without a second hover layer.
   hovered_result: Option<String>,
 }
@@ -227,7 +213,7 @@ impl QueryView {
       return;
     }
     let Some(sql) = self.editor.read(cx).executable_sql(cx) else {
-      self.report_error("没有可执行的 SQL", cx);
+      self.report_error(QueryFailure::NoSql, cx);
       return;
     };
 
@@ -244,7 +230,7 @@ impl QueryView {
     // Here we only check the source is still in `db_list`: the result view performs the query
     // and resolves the same payload from `db_id` itself.
     if payload.is_none() {
-      self.report_error("没有可用的数据源", cx);
+      self.report_error(QueryFailure::NoSource, cx);
       return;
     }
 
@@ -267,7 +253,7 @@ impl QueryView {
       })
     };
     let Some(result_id) = target_result else {
-      self.report_error("无法创建结果标签", cx);
+      self.report_error(QueryFailure::NoResultTab, cx);
       return;
     };
 
@@ -278,7 +264,9 @@ impl QueryView {
 
     // Reuse an existing result view or create a new one.
     if !self.results.iter().any(|(id, _)| id == &result_id) {
-      let state = TableViewState::new_query(&db_id, &sql, self.has_limit, "结果");
+      // The display name is unused for an embedded result (`Chrome::Bare`); the title comes
+      // from `QueryResultTab::seq` through the locale.
+      let state = TableViewState::new_query(&db_id, &sql, self.has_limit, "");
       let app = self.app.clone();
       let view = cx.new(|cx| TableView::new(app, state, window, cx).with_chrome(Chrome::Bare));
 
@@ -322,8 +310,8 @@ impl QueryView {
   /// error is state, not an event: it stays until the next run. The notification centre is
   /// still used for things that happen *outside* the current view (a source that failed to
   /// open, a CSV import that failed, an export that failed).
-  fn report_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-    self.error = Some(message.into());
+  fn report_error(&mut self, failure: QueryFailure, cx: &mut Context<Self>) {
+    self.error = Some(failure);
     cx.notify();
   }
 
@@ -423,12 +411,13 @@ impl QueryView {
 
   fn current_db_name(&self, cx: &App) -> String {
     let state = self.app.read(cx);
+    let locale = state.locale;
     state
       .tabs
       .tab(&self.tab_id)
       .and_then(|tab| state.db_list.entry(&tab.db_id))
       .map(|entry| entry.display_name.clone())
-      .unwrap_or_else(|| "未选择数据源".into())
+      .unwrap_or_else(|| locale.text(Text::NoSourceSelected).to_string())
   }
 }
 
@@ -451,11 +440,13 @@ impl Render for QueryView {
     // Exactly one of these branches produces the content area. Order matters: a failure hides
     // both the grid and every "nothing here" message, which is the whole point of 0005.
     let content: gpui_kit::AnyElement = if let Some(err) = error {
-      self.render_error_block(err, cx).into_any_element()
+      self.render_error_block(&err, cx).into_any_element()
     } else if results.is_empty() || !meta.ran() {
       self.render_never_ran(muted, cx).into_any_element()
     } else if meta.total == 0 {
-      self.render_no_rows(muted).into_any_element()
+      self
+        .render_no_rows(muted, self.app.read(cx).locale)
+        .into_any_element()
     } else if let Some(view) = active {
       view.into_any_element()
     } else {
@@ -560,6 +551,7 @@ impl QueryView {
   fn render_editor_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     let lines = self.editor.read(cx).line_count(cx);
+    let locale = self.app.read(cx).locale;
 
     gpui_kit::component::h_flex()
       .h(px(24.))
@@ -569,13 +561,20 @@ impl QueryView {
       .text_size(px(10.5))
       .font_family(cx.theme().mono_font_family.clone())
       .text_color(muted)
-      .child(div().child(format!("{lines} 行")))
+      .child(div().child(locale.lines_label(lines)))
       .child(div().flex_1())
       .child(
         gpui_kit::component::h_flex()
           .gap_1()
-          .child(div().child("Ctrl ↵ 执行"))
-          .child(self.keycap("选区优先", Hsla { a: 0.8, ..muted }, cx)),
+          .child(div().child(SharedString::from(format!(
+            "Ctrl ↵ {}",
+            locale.text(Text::Run)
+          ))))
+          .child(self.keycap(
+            locale.text(Text::SelectionFirst),
+            Hsla { a: 0.8, ..muted },
+            cx,
+          )),
       )
   }
 
@@ -601,6 +600,7 @@ impl QueryView {
     let surface = cx.theme().background;
     let hover_bg = cx.theme().sidebar_accent;
     let marker = theme::marker(cx);
+    let locale = self.app.read(cx).locale;
     let db_name = self.current_db_name(cx);
     let running = self.running;
 
@@ -631,7 +631,7 @@ impl QueryView {
               .bg(hover_bg)
               .text_color(muted)
               .child(Icon::new(IconName::Play).size(px(13.)).text_color(muted))
-              .child(div().child("执行中"))
+              .child(div().child(locale.text(Text::Running)))
           })
           .when(!running, |this| {
             this
@@ -645,7 +645,7 @@ impl QueryView {
               )
               // No keycap here: the button stays one word wide, and the shortcut lives in the
               // editor's status rail where it does not widen a filled control.
-              .child(div().child("运行"))
+              .child(div().child(locale.text(Text::Run)))
               .on_click(cx.listener(|this, _, window, cx| this.run(false, window, cx)))
           }),
       )
@@ -668,7 +668,7 @@ impl QueryView {
               .on_click(cx.listener(|this, _, window, cx| this.run(true, window, cx)))
           })
           .child(Icon::new(IconName::Plus).size(px(13.)).text_color(muted))
-          .child(div().child("新标签")),
+          .child(div().child(locale.text(Text::NewTab))),
       )
       .child(div().w(px(1.)).h(px(18.)).flex_shrink_0().bg(border))
       .child(
@@ -689,7 +689,7 @@ impl QueryView {
               .size(px(13.))
               .text_color(muted),
           )
-          .child(div().child("格式化"))
+          .child(div().child(locale.text(Text::FormatSql)))
           .on_click(cx.listener(|this, _, window, cx| this.format_sql(window, cx))),
       )
       // Pagination switch as a value, not an icon: swapping `Ban`/`CirclePlay` read as
@@ -753,7 +753,7 @@ impl QueryView {
           // `DropdownMenu` trait, whose content is built only when opened and re-reads the
           // source list every time, so a tab never keeps a stale snapshot.
           .dropdown_menu(move |menu, _, _cx| {
-            let menu = menu.label("数据源").separator();
+            let menu = menu.label(locale.text(Text::DataSources)).separator();
             dbs.iter().fold(menu, |menu, (id, name)| {
               let id = id.clone();
               let view = view.clone();
@@ -780,6 +780,7 @@ impl QueryView {
     let danger = cx.theme().danger;
     let marker = theme::marker(cx);
     let mono = cx.theme().mono_font_family.clone();
+    let locale = self.app.read(cx).locale;
 
     let view = self.active_view();
     let pages = meta.pages;
@@ -792,11 +793,11 @@ impl QueryView {
     let range = if loading {
       String::new()
     } else if !meta.ran() {
-      "未执行".to_string()
+      locale.text(Text::NotRun).to_string()
     } else if total == 0 {
-      "共 0 行".to_string()
+      locale.text(Text::ZeroRows).to_string()
     } else {
-      format!("第 {}-{} 行 · 共 {total} 行", meta.start + 1, meta.end)
+      locale.row_range(meta.start, meta.end, total)
     };
 
     // Collected eagerly: the tail below needs `&mut cx`, which a live iterator borrowing `cx`
@@ -852,7 +853,7 @@ impl QueryView {
               .overflow_hidden()
               .whitespace_nowrap()
               .text_ellipsis()
-              .child(SharedString::from(result.display_name.clone())),
+              .child(SharedString::from(locale.result_tab(result.seq))),
           )
           .child(
             div()
@@ -883,9 +884,9 @@ impl QueryView {
     // so there is no greyed-out dead control to explain.
     let mut tail: Vec<gpui_kit::AnyElement> = Vec::new();
     if meta.error.is_some() {
-      tail.push(bar_text("失败", danger, mono.clone()).into_any_element());
+      tail.push(bar_text(locale.text(Text::Failed), danger, mono.clone()).into_any_element());
     } else if loading {
-      tail.push(bar_text("执行中", muted, mono.clone()).into_any_element());
+      tail.push(bar_text(locale.text(Text::Running), muted, mono.clone()).into_any_element());
       tail.push(bar_vsep(border).into_any_element());
       tail.push(
         bar_clock(
@@ -907,7 +908,7 @@ impl QueryView {
         .into_any_element(),
       );
     } else {
-      tail.push(bar_text("未执行", muted, mono.clone()).into_any_element());
+      tail.push(bar_text(locale.text(Text::NotRun), muted, mono.clone()).into_any_element());
     }
 
     if let Some(view) = view.as_ref() {
@@ -962,16 +963,17 @@ impl QueryView {
           .ghost()
           .xsmall()
           .icon(Icon::new(IconName::Ellipsis).size(px(14.)))
-          .tooltip("更多")
+          .tooltip(locale.text(Text::More))
           .dropdown_menu(move |menu, _, cx| {
-            let menu = menu.label("每页行数").separator();
+            let menu = menu.label(locale.text(Text::RowsPerPage)).separator();
             let menu = [100usize, 500, 1000].into_iter().fold(menu, |menu, n| {
               let view = more.clone();
               let checked = more.read(cx).per_page() == n;
               menu.item(
                 PopupMenuItem::new(SharedString::from(format!(
-                  "{}{n} 行",
-                  if checked { "✓ " } else { "" }
+                  "{}{}",
+                  if checked { "✓ " } else { "" },
+                  locale.rows_per_page_option(n)
                 )))
                 .on_click(move |_, _, cx: &mut App| {
                   view.update(cx, |view, cx| view.set_per_page(n, cx));
@@ -984,16 +986,18 @@ impl QueryView {
             menu
               .separator()
               .item(
-                PopupMenuItem::new("浮点精度").on_click(move |_, _, cx: &mut App| {
-                  beautify_view.update(cx, |view, cx| view.toggle_beautify(cx));
-                }),
+                PopupMenuItem::new(locale.text(Text::FloatPrecision)).on_click(
+                  move |_, _, cx: &mut App| {
+                    beautify_view.update(cx, |view, cx| view.toggle_beautify(cx));
+                  },
+                ),
               )
-              .item(PopupMenuItem::new("查看 SQL").on_click(
+              .item(PopupMenuItem::new(locale.text(Text::ViewSql)).on_click(
                 move |_, window: &mut Window, cx: &mut App| {
                   sql_view.update(cx, |view, cx| view.open_sql_dialog(window, cx));
                 },
               ))
-              .item(PopupMenuItem::new("导出").on_click(
+              .item(PopupMenuItem::new(locale.text(Text::Export)).on_click(
                 move |_, window: &mut Window, cx: &mut App| {
                   export_view.update(cx, |view, cx| view.open_export_dialog(window, cx));
                 },
@@ -1063,11 +1067,12 @@ impl QueryView {
   ///    it. Nothing here sets `h()`.
   /// 2. **No dismiss button.** An error belongs to one run: re-running replaces it. The footer
   ///    says so in words, which is cheaper than a control that looks like "close the panel".
-  fn render_error_block(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+  fn render_error_block(&self, failure: &QueryFailure, cx: &mut Context<Self>) -> impl IntoElement {
     let danger = cx.theme().danger;
     let muted = cx.theme().muted_foreground;
     let mono = cx.theme().mono_font_family.clone();
-    let lines = error_lines(&message);
+    let locale = self.app.read(cx).locale;
+    let lines = failure.lines(locale);
 
     gpui_kit::component::v_flex()
       .size_full()
@@ -1095,7 +1100,7 @@ impl QueryView {
                   .text_size(px(12.5))
                   .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                   .text_color(danger)
-                  .child("查询失败"),
+                  .child(failure.title().get(locale)),
               ),
           )
           .child(
@@ -1116,33 +1121,34 @@ impl QueryView {
   /// A result tab exists but its query has not produced anything yet.
   fn render_never_ran(&self, muted: Hsla, cx: &mut Context<Self>) -> impl IntoElement {
     let border = cx.theme().border;
+    let locale = self.app.read(cx).locale;
 
     div()
       .size_full()
       .p(px(16.))
       .text_size(px(12.))
       .text_color(muted)
-      .child(div().child("结果会显示在这里"))
+      .child(div().child(locale.text(Text::ResultWillAppear)))
       .child(
         gpui_kit::component::h_flex()
           .mt(px(8.))
           .gap_2()
           .child(self.keycap("Ctrl ↵", muted, cx))
-          .child(div().child("执行"))
+          .child(div().child(locale.text(Text::Run)))
           .child(div().w(px(1.)).h(px(10.)).flex_shrink_0().bg(border))
           .child(self.keycap("Ctrl Shift ↵", Hsla { a: 0.8, ..muted }, cx))
-          .child(div().child("在新标签执行")),
+          .child(div().child(locale.text(Text::RunInNewTab))),
       )
   }
 
   /// The query succeeded and returned nothing. One line; the bar already carries `共 0 行`.
-  fn render_no_rows(&self, muted: Hsla) -> impl IntoElement {
+  fn render_no_rows(&self, muted: Hsla, locale: app_service::i18n::Locale) -> impl IntoElement {
     div()
       .size_full()
       .p(px(20.))
       .text_size(px(12.5))
       .text_color(muted)
-      .child("没有返回行")
+      .child(locale.text(Text::NoRows))
   }
 }
 
@@ -1154,13 +1160,17 @@ pub fn completion_meta(app: &AppState, db_id: &str) -> SqlCompletion {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use app_service::i18n::Locale;
 
+  /// The old implementation stripped a `"查询失败: "` prefix off this string. The heading is a
+  /// catalogue key now, so nothing has to be parsed - this only checks the lines survive.
   #[test]
-  fn error_lines_drops_the_prefix_and_blank_lines() {
-    // Exactly what DuckDB produces through `ServiceError::Query`.
-    let message = "查询失败: Parser Error: syntax error at or near \"sele\"\n\nLINE 1: sele";
+  fn engine_errors_keep_their_text_and_lose_blank_lines() {
+    let failure = QueryFailure::Service {
+      detail: "Parser Error: syntax error at or near \"sele\"\n\nLINE 1: sele".into(),
+    };
     assert_eq!(
-      error_lines(message),
+      failure.lines(Locale::En),
       vec![
         "Parser Error: syntax error at or near \"sele\"".to_string(),
         "LINE 1: sele".to_string(),
@@ -1168,9 +1178,17 @@ mod tests {
     );
   }
 
+  /// Our own failures are a sentence in the catalogue, not a service payload.
   #[test]
-  fn error_lines_keeps_a_message_that_has_no_prefix() {
-    assert_eq!(error_lines("没有可执行的 SQL"), vec!["没有可执行的 SQL"]);
+  fn local_failures_are_phrased_by_the_catalogue() {
+    assert_eq!(
+      QueryFailure::NoSql.lines(Locale::ZhHans),
+      vec!["没有可执行的 SQL"]
+    );
+    assert_eq!(
+      QueryFailure::NoSql.lines(Locale::En),
+      vec!["Nothing to run"]
+    );
   }
 
   #[test]

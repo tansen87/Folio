@@ -35,7 +35,9 @@ impl ExportFormat {
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.to_lowercase())
         .ok_or_else(|| {
-          ServiceError::Export(format!("无法从文件名推断导出格式, 且未指定 format: {file}"))
+          ServiceError::Export(format!(
+            "cannot infer the export format from the file name: {file}"
+          ))
         })?,
     };
 
@@ -43,7 +45,9 @@ impl ExportFormat {
       "csv" => Ok(Self::Csv),
       "parquet" => Ok(Self::Parquet),
       "xlsx" => Ok(Self::Xlsx),
-      other => Err(ServiceError::Export(format!("不支持的导出格式: {other}"))),
+      other => Err(ServiceError::Export(format!(
+        "unsupported export format: {other}"
+      ))),
     }
   }
 
@@ -60,14 +64,12 @@ impl ExportFormat {
   }
 }
 
-/// Separator candidates, one per dropdown item of the old `ExportFileDialog`.
-pub const SEPARATORS: [(&str, &str); 5] = [
-  (",", "逗号 ,"),
-  ("|", "竖线 |"),
-  (";", "分号 ;"),
-  ("^", "脱字符 ^"),
-  ("\t", "制表符 \\t"),
-];
+/// Separator candidates, one per dropdown item, **values only**.
+///
+/// The display name used to live here (`("逗号 ,", ...)`), which put a Chinese label inside the
+/// service layer and made it impossible to translate. The UI now pairs each value with its
+/// `Text::Separator*` entry, in this order.
+pub const SEPARATOR_VALUES: [&str; 5] = [",", "|", ";", "^", "\t"];
 
 /// Normalise a separator: empty means `None` (the writer default), >1 char is an error.
 ///
@@ -89,7 +91,7 @@ pub fn normalize_separator(separator: Option<&str>) -> Result<Option<String>> {
   let first = chars.next().expect("checked non-empty");
   if chars.next().is_some() {
     return Err(ServiceError::Export(format!(
-      "分隔符必须是单个字符: {separator:?}"
+      "separator must be one character: {separator:?}"
     )));
   }
 

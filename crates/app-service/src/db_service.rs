@@ -24,7 +24,7 @@ use datasource::dialect::duckdb::csv::csv2duckdb_with_options;
 use datasource::types::{Metadata, RawArrowData, Title, TreeNode};
 
 use crate::dialect::{DialectPayload, build_connection};
-use crate::error::{Result, ServiceError};
+use crate::error::{InputError, Result, ServiceError};
 use crate::export::{ExportFormat, normalize_separator};
 use crate::sql_format::SqlFormatter;
 
@@ -403,20 +403,17 @@ impl LoadCsvOptions {
   pub fn normalized_path(&self) -> Result<std::path::PathBuf> {
     let trimmed = self.path.trim();
     if trimmed.is_empty() {
-      return Err(ServiceError::Csv("CSV 路径不能为空".into()));
+      return Err(ServiceError::invalid(InputError::PathEmpty));
     }
     let path = std::path::PathBuf::from(trimmed);
     if !path.is_file() {
-      return Err(ServiceError::Csv(format!("CSV 文件不存在: {trimmed}")));
+      return Err(ServiceError::invalid(InputError::FileMissing));
     }
     if self.table_name.trim().is_empty() {
-      return Err(ServiceError::Csv("表名不能为空".into()));
+      return Err(ServiceError::invalid(InputError::EmptyTable));
     }
     if self.quote.chars().count() != 1 {
-      return Err(ServiceError::Csv(format!(
-        "引号必须是单个字符: {:?}",
-        self.quote
-      )));
+      return Err(ServiceError::invalid(InputError::QuoteLen));
     }
     Ok(path)
   }
