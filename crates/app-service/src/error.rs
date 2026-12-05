@@ -59,6 +59,14 @@ pub enum ServiceError {
   #[error("CSV import failed: {0}")]
   Csv(String),
 
+  /// Checking for or downloading an update failed (network, HTTP, malformed manifest).
+  #[error("update failed: {0}")]
+  Update(String),
+
+  /// The downloaded installer did not match the minisign signature.
+  #[error("signature verification failed: {0}")]
+  Signature(String),
+
   #[error("I/O error: {0}")]
   Io(#[from] std::io::Error),
 
@@ -107,6 +115,8 @@ impl ServiceError {
       Self::Query(_) => Text::QueryFailed,
       Self::Export(_) => Text::ExportFailed,
       Self::Csv(_) | Self::InvalidInput(_) => Text::CsvImportFailed,
+      Self::Update(_) => Text::UpdateCheckFailed,
+      Self::Signature(_) => Text::UpdateSignatureFailed,
       Self::NoActiveSource => Text::NoSourceAvailable,
       Self::Io(_) | Self::Serde(_) | Self::Other(_) => Text::OperationFailed,
     }
@@ -123,6 +133,8 @@ impl ServiceError {
       | Self::Query(detail)
       | Self::Export(detail)
       | Self::Csv(detail)
+      | Self::Update(detail)
+      | Self::Signature(detail)
       | Self::Other(detail) => Cow::Borrowed(detail.as_str()),
       Self::Io(err) => Cow::Owned(err.to_string()),
       Self::Serde(err) => Cow::Owned(err.to_string()),
@@ -180,5 +192,16 @@ mod tests {
     let err = ServiceError::NoActiveSource;
     assert_eq!(err.detail(Locale::ZhHans), "没有可用的数据源");
     assert_eq!(err.detail(Locale::En), "No data source available");
+  }
+
+  #[test]
+  fn update_failures_have_their_own_headings() {
+    let err = ServiceError::Update("connection timed out".into());
+    assert_eq!(err.title().get(Locale::ZhHans), "检查更新失败");
+    assert_eq!(err.detail(Locale::En), "connection timed out");
+
+    let err = ServiceError::Signature("signature does not match".into());
+    assert_eq!(err.title().get(Locale::ZhHans), "签名校验未通过");
+    assert_eq!(err.detail(Locale::En), "signature does not match");
   }
 }

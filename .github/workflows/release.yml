@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v (for example 0.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "${{ inputs.version }}"
+          } else {
+            $env:GITHUB_REF_NAME -replace '^v', ''
+          }
+          if (-not $version) { throw "A release version is required" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the app
+        run: cargo build -p folio --release --locked
+
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DVERSION=$env:VERSION" "installer\folio.nsi"
+
+      - name: Sign and verify the installer
+        shell: pwsh
+        env:
+          FOLIO_MINISIGN_KEY: ${{ secrets.FOLIO_MINISIGN_KEY }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "minisign.zip"
+          Invoke-WebRequest `
+            -Uri "https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip" `
+            -OutFile $archive
+          $tools = Join-Path $env:RUNNER_TEMP "minisign"
+          Expand-Archive $archive -DestinationPath $tools -Force
+          $minisign = Get-ChildItem $tools -Recurse -Filter minisign.exe |
+            Select-Object -First 1 -ExpandProperty FullName
+
+          $key = Join-Path $env:RUNNER_TEMP "folio-minisign.key"
+          [IO.File]::WriteAllText($key, $env:FOLIO_MINISIGN_KEY)
+
+          $installer = "installer\Folio_${env:VERSION}_x64-setup.exe"
+          & $minisign -S -s $key -m $installer -x "$installer.minisig"
+          if ($LASTEXITCODE -ne 0) { throw "minisign failed to sign the installer" }
+
+          # Fail the release if the artifact does not verify against the bundled key.
+          & $minisign -Vm $installer -x "$installer.minisig" -P "RWQvub01DSPW57eNqN9chexnDiuJjnjCGGvu70OHrYKW1FUeuk8B3Nhf"
+          if ($LASTEXITCODE -ne 0) { throw "the installer does not verify against UPDATE_PUBKEY" }
+
+      - name: Write latest.json
+        shell: pwsh
+        run: |
+          $installer = "installer\Folio_${env:VERSION}_x64-setup.exe"
+          $manifest = @{
+            version = $env:VERSION
+            notes = (git log -1 --pretty=%s)
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{
+                url = "https://github.com/tansen87/folio/releases/download/v${env:VERSION}/Folio_${env:VERSION}_x64-setup.exe"
+                signature = (Get-Content "$installer.minisig" -Raw)
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          [IO.File]::WriteAllText(
+            "latest.json",
+            $manifest,
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+
+      - name: Publish the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v$env:VERSION" `
+            "installer\Folio_${env:VERSION}_x64-setup.exe" `
+            "installer\Folio_${env:VERSION}_x64-setup.exe.minisig" `
+            "latest.json" `
+            --repo "tansen87/folio" `
+            --title "Folio $env:VERSION" `
+            --generate-notes

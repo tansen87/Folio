@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio · 自动检查更新 · 设计稿 0007</title>
+<style>
+  :root{
+    --page:#F3F1EA;
+    --paper:#FAF8F3;
+    --paper-2:#F4F0E7;
+    --raised:#FFFFFF;
+    --canvas:#FFFFFF;
+    --ink:#211F1A;
+    --ink-2:#56514A;
+    --ink-3:#6F695C;
+    --ink-4:#A79E8E;
+    --faint:#A79E8E;
+    --line:#E7E1D5;
+    --line-soft:#EFEAE0;
+    --hover:#F2EEE6;
+    --row-hover:#FBFAF6;
+    --brass:#9A6B2F;
+    --brass-solid:#8F5F26;
+    --brass-weak:rgba(154,107,47,.28);
+    --ok:#4A6B3A;
+    --danger:#A9432A;
+    --danger-bg:#FBF2EF;
+    --danger-line:#E8C9BF;
+    --mono:"Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+    --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  }
+  [data-theme="dark"]{
+    --page:#191817;
+    --paper:#211E1B;
+    --paper-2:#2A2621;
+    --raised:#2E2B25;
+    --canvas:#2C2E30;
+    --ink:#E8E5DD;
+    --ink-2:#B5AFA3;
+    --ink-3:#9A9386;
+    --ink-4:#6E685D;
+    --faint:#8C8578;
+    --line:#3C3830;
+    --line-soft:#332F29;
+    --hover:#2C2823;
+    --row-hover:#323437;
+    --brass:#D29B46;
+    --brass-solid:#D29B46;
+    --brass-weak:rgba(210,155,70,.38);
+    --ok:#8FB072;
+    --danger:#E08268;
+    --danger-bg:#2E2320;
+    --danger-line:#4A332B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--page);color:var(--ink);font-family:var(--ui);
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  .page{max-width:1280px;margin:0 auto;padding:56px 40px 96px}
+  .eyebrow{font-size:11px;color:var(--ink-3);margin:0 0 10px;letter-spacing:.02em}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0 0 10px}
+  .lede{font-size:13.5px;line-height:1.75;color:var(--ink-2);margin:0;max-width:72ch}
+  .lede code{font-family:var(--mono);font-size:12px;background:var(--paper-2);padding:1px 4px;border-radius:3px}
+  .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:32px;
+    padding-bottom:28px;border-bottom:1px solid var(--line)}
+  .stamp{font-family:var(--mono);font-size:11px;color:var(--ink-3);text-align:right;line-height:1.9;
+    white-space:nowrap;padding-top:4px}
+  .theme-toggle{border:1px solid var(--line);background:var(--paper);color:var(--ink-2);
+    height:26px;padding:0 10px;border-radius:5px;font:inherit;font-size:11.5px;cursor:pointer;margin-top:12px}
+  .theme-toggle:hover{background:var(--hover);color:var(--ink)}
+
+  h2{font-size:12px;font-weight:600;color:var(--ink-2);margin:44px 0 14px;letter-spacing:.01em}
+  h2 span{font-family:var(--mono);font-size:10px;color:var(--ink-4);margin-left:8px;font-weight:400}
+
+  .dir{display:grid;grid-template-columns:132px 1fr;gap:0;border-top:1px solid var(--line);margin:0}
+  .dir dt,.dir dd{margin:0;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12.5px;line-height:1.65}
+  .dir dt{color:var(--ink-3);font-size:11.5px;padding-top:13px}
+  .dir dd{color:var(--ink)}
+  .dir dd b{font-weight:600}
+  .dir dd code{font-family:var(--mono);font-size:11.5px;color:var(--ink-2);background:var(--paper-2);
+    padding:1px 4px;border-radius:3px}
+
+  table.spec{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+  table.spec th{font-size:11px;font-weight:500;color:var(--ink-3);text-align:left;
+    padding:7px 10px 7px 0;border-bottom:1px solid var(--line);vertical-align:bottom}
+  table.spec td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line-soft);
+    color:var(--ink-2);vertical-align:top;line-height:1.6}
+  table.spec td.k{color:var(--ink);font-weight:500;white-space:nowrap}
+  table.spec td.n{font-family:var(--mono);font-size:11px;color:var(--ink-3);white-space:nowrap}
+  table.spec td.old{font-family:var(--mono);font-size:11px;color:var(--ink-4);white-space:nowrap}
+  table.spec td b{color:var(--ink);font-weight:500}
+  table.spec td code,pre code{font-family:var(--mono);font-size:11px;color:var(--ink);
+    background:var(--paper-2);padding:1px 4px;border-radius:3px}
+  .tag{display:inline-block;font:500 10px var(--mono);padding:1px 5px;border-radius:3px;
+    border:1px solid var(--line);color:var(--ink-3);background:var(--paper);vertical-align:1px}
+  .tag.must{border-color:var(--danger);color:var(--danger)}
+  .tag.keep{border-color:var(--ok);color:var(--ok)}
+
+  /* ---------- 应用裁切 ---------- */
+  .stage{display:flex;justify-content:center;overflow-x:auto;padding:2px 0 6px}
+  .crop{width:908px;flex:none;border:1px solid #DCD6C9;border-radius:8px;overflow:hidden;
+    background:var(--canvas);position:relative;
+    box-shadow:0 1px 2px rgba(35,29,18,.05),0 14px 36px -26px rgba(35,29,18,.3)}
+  [data-theme="dark"] .crop{border-color:#3C3830}
+  .crop .crop-head{display:flex;align-items:center;justify-content:space-between;padding:7px 11px;
+    border-bottom:1px solid var(--line);background:var(--paper);font-size:11.5px;color:var(--ink-3)}
+  .crop .crop-head b{color:var(--ink);font-weight:500}
+  .crop .crop-head span{font-family:var(--mono);font-size:10px;color:var(--ink-4)}
+  .crop .body{background:var(--canvas);position:relative}
+  .crop .body.has-panel{padding-bottom:196px}
+  .crop .fill{height:44px;background:var(--canvas)}
+
+  /* ---------- 标题栏 ---------- */
+  .bar{display:flex;align-items:center;height:36px;background:var(--paper);
+    border-bottom:1px solid var(--line);padding-left:12px;position:relative;width:100%;min-width:0}
+  .brand{font-size:13px;font-weight:600;color:var(--ink);flex:none}
+  .vsep{width:1px;height:16px;background:var(--line);flex:none;margin:0 12px}
+  .vsep.cap-sep{margin:0 0 0 10px}
+  .actions{display:flex;align-items:center;gap:4px;flex:none}
+  .action{height:28px;padding:0 8px;border:0;background:none;border-radius:5px;
+    font:500 12.5px/1 var(--ui);color:var(--ink-2);display:flex;align-items:center;gap:4px;
+    cursor:default;white-space:nowrap}
+  .action:hover,.action.is-hover{background:var(--hover);color:var(--ink)}
+  .action .i{width:12px;height:12px;color:var(--ink-3);stroke-width:1.6}
+  .drag{flex:1;min-width:24px;height:100%}
+  .theme-btn{width:28px;height:28px;border:0;background:none;border-radius:5px;color:var(--ink-3);
+    display:flex;align-items:center;justify-content:center;flex:none;padding:0;cursor:default;position:relative}
+  .theme-btn:hover,.theme-btn.is-open{background:var(--hover);color:var(--ink)}
+  .theme-btn .i{width:16px;height:16px;stroke-width:1.5}
+  .theme-btn.upd{margin-right:2px}
+  .theme-btn.lang{margin-right:2px}
+  .dot{position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--brass)}
+  .captions{display:flex;align-items:stretch;height:100%;flex:none}
+  .cap{width:44px;height:100%;border:0;background:none;padding:0;display:flex;align-items:center;
+    justify-content:center;color:var(--ink-2);cursor:default}
+  .cap .i{width:12px;height:12px;stroke-width:1.25}
+  .cap:hover{background:var(--hover);color:var(--ink)}
+  .cap.close:hover{background:var(--danger);color:#fff}
+
+  /* ---------- 更新面板 ---------- */
+  .upd-panel{position:absolute;right:203px;top:38px;width:320px;background:var(--raised);
+    border:1px solid var(--line);border-radius:7px;z-index:3;overflow:hidden;
+    box-shadow:0 12px 32px -18px rgba(35,29,18,.35),0 2px 6px -3px rgba(35,29,18,.18);
+    padding:12px 12px 10px}
+  .upd-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+  .upd-head b{font-size:12.5px;font-weight:600;color:var(--ink)}
+  .upd-head .ver{font-family:var(--mono);font-size:10.5px;color:var(--ink-4)}
+  .upd-row{display:flex;align-items:flex-start;gap:8px;font-size:11.5px;line-height:1.65;color:var(--ink-2)}
+  .upd-row .i{width:13px;height:13px;stroke-width:1.6;color:var(--ink-3);margin-top:2px}
+  .upd-row.ok .i{color:var(--ok)}
+  .upd-row.warn .i{color:var(--brass)}
+  .upd-row.bad .i{color:var(--danger)}
+  .upd-row b{color:var(--ink);font-weight:500}
+  .upd-note{margin:8px 0 0;padding:8px 10px;background:var(--paper-2);border-radius:5px;
+    font-size:11px;line-height:1.6;color:var(--ink-3);max-height:104px;overflow:hidden}
+  .upd-note b{color:var(--ink-2);font-weight:500}
+  .meter{margin:10px 0 4px;height:4px;border-radius:2px;background:var(--line-soft);overflow:hidden}
+  .meter>i{display:block;height:100%;background:var(--brass);border-radius:2px}
+  .meter-meta{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink-4)}
+  .upd-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px}
+  .pbtn{height:26px;padding:0 10px;border:1px solid var(--line);background:var(--paper);
+    border-radius:5px;font:500 11.5px var(--ui);color:var(--ink-2);cursor:default;white-space:nowrap}
+  .pbtn:hover{background:var(--hover);color:var(--ink)}
+  .pbtn:disabled{color:var(--ink-4);border-color:var(--line-soft);background:transparent}
+  .pbtn.primary{background:var(--brass-solid);border-color:var(--brass-solid);color:#FBF7EE}
+  .pbtn.primary:hover{background:var(--brass);border-color:var(--brass)}
+  [data-theme="dark"] .pbtn.primary{color:#1B1A17}
+  .upd-check{display:flex;align-items:center;gap:6px;margin-top:10px;padding-top:9px;
+    border-top:1px solid var(--line-soft);font-size:11px;color:var(--ink-3)}
+  .upd-check .box{width:12px;height:12px;border:1px solid var(--ink-4);border-radius:3px;
+    display:flex;align-items:center;justify-content:center;color:var(--brass)}
+  .upd-check .box .i{width:9px;height:9px;stroke-width:2.4}
+  .upd-check.on .box{border-color:var(--brass);background:var(--brass-weak)}
+
+  /* ---------- 状态网格 ---------- */
+  .states{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+  .state{border:1px solid var(--line);border-radius:8px;background:var(--paper);overflow:hidden}
+  .state .sh{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;
+    border-bottom:1px solid var(--line);font-size:11px;color:var(--ink-3)}
+  .state .sh b{color:var(--ink);font-weight:500}
+  .state .sh span{font-family:var(--mono);font-size:9.5px;color:var(--ink-4)}
+  .state .sb{padding:10px;background:var(--raised)}
+  .state .upd-panel{position:static;width:auto;right:auto;top:auto;box-shadow:none;border:0;
+    border-radius:0;padding:0}
+
+  /* ---------- 尺寸说明 ---------- */
+  .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line-soft);
+    border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:14px}
+  .fact{background:var(--paper);padding:12px 14px}
+  .fact .v{font-family:var(--mono);font-size:15px;color:var(--ink);line-height:1.2}
+  .fact .v small{font-size:10px;color:var(--ink-4);margin-left:2px}
+  .fact .l{font-size:10.5px;color:var(--ink-3);margin-top:4px}
+
+  /* ---------- 数据流 ---------- */
+  .chain{display:flex;align-items:center;gap:0;flex-wrap:wrap;margin-top:16px}
+  .chain .node{border:1px solid var(--line);border-radius:6px;background:var(--paper);
+    padding:11px 14px;min-width:0;flex:1 1 0}
+  .chain .node b{display:block;font-family:var(--mono);font-size:11px;color:var(--ink);font-weight:500}
+  .chain .node span{display:block;font-size:10.5px;color:var(--ink-3);margin-top:3px}
+  .chain .arrow{width:26px;height:1px;background:var(--brass-weak);flex:none;position:relative}
+  .chain .arrow::after{content:"";position:absolute;right:-1px;top:-2.5px;width:5px;height:5px;
+    border-top:1px solid var(--brass);border-right:1px solid var(--brass);transform:rotate(45deg)}
+
+  /* ---------- 正文块 ---------- */
+  .impl{border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:16px 18px;margin-top:14px}
+  .impl p{margin:0 0 10px;font-size:12.5px;line-height:1.8;color:var(--ink-2)}
+  .impl p:last-child{margin-bottom:0}
+  .impl b{color:var(--ink);font-weight:600}
+  pre{margin:10px 0 0;padding:12px 14px;background:var(--paper-2);border-radius:6px;overflow:auto;
+    font-family:var(--mono);font-size:11px;line-height:1.72;color:var(--ink-2)}
+  pre .k{color:var(--brass);font-weight:500}
+  pre .c{color:var(--ink-4)}
+  pre .bad{color:var(--danger)}
+
+  .legend{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+  .legend li{position:relative;padding-left:20px;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
+  .legend li b{color:var(--ink-2);font-weight:500}
+  .legend li::before{content:"";position:absolute;left:2px;top:8px;width:5px;height:5px;
+    border-radius:50%;background:var(--brass-weak)}
+
+  .steps{margin:14px 0 0;padding:0;list-style:none;counter-reset:s}
+  .steps li{counter-increment:s;position:relative;padding:10px 0 10px 38px;font-size:12.5px;
+    line-height:1.7;color:var(--ink-2);border-bottom:1px solid var(--line-soft)}
+  .steps li b{color:var(--ink);font-weight:600}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:0;top:11px;
+    font:500 10px var(--mono);color:var(--brass);border:1px solid var(--brass-weak);
+    border-radius:4px;padding:1px 4px}
+  .steps li code{font-family:var(--mono);font-size:11px;background:var(--paper-2);padding:1px 4px;border-radius:3px}
+
+  footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--line);display:flex;
+    justify-content:space-between;font:10.5px var(--mono);color:var(--ink-4)}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+  .i{stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  @media (max-width:980px){
+    .page{padding:40px 20px 72px}
+    .page-head{flex-direction:column;gap:16px}
+    .stamp{text-align:left}
+    .facts,.states{grid-template-columns:1fr 1fr}
+  }
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-caret" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5"/></symbol>
+  <symbol id="i-languages" viewBox="0 0 24 24"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6.2 10.2 3.9 3.9 0 0 0 7 19Z"/></symbol>
+  <symbol id="i-upline" viewBox="0 0 24 24"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.5"/></symbol>
+  <symbol id="i-min" viewBox="0 0 12 12"><path d="M3 6h6"/></symbol>
+  <symbol id="i-max" viewBox="0 0 12 12"><rect x="3" y="3" width="6" height="6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></symbol>
+</svg>
+
+<main class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Folio · 设计稿 0007 · 自动检查更新</p>
+      <h1>一个按钮、一个面板、一条签名</h1>
+      <p class="lede">入口放在标题栏右上角、<strong>语言按钮左边</strong>:28×28 图标按钮,点开是 320 px 的更新面板,
+        五档状态全在这一个面板里说完.真正的风险不在这个按钮,而在<strong>它背后连着什么</strong>——
+        清单从哪来、签名用谁的密钥、下载完谁负责替换 exe.这三件事任何一件含糊,自动更新就会变成
+        "点了没反应"或"装了打不开".所以这份稿子的篇幅主要在链路和验收上,不在像素上.</p>
+    </div>
+    <div>
+      <div class="stamp">0007_auto_update.html<br>2026-12-04 · 待实现</div>
+      <button class="theme-toggle" type="button" id="themeBtn">切换明暗</button>
+    </div>
+  </header>
+
+  <h2>方向<span>one button, one panel</span></h2>
+  <dl class="dir">
+    <dt>入口</dt>
+    <dd>标题栏右侧图标组的最左一个:<code>[更新] 2 [语言] 2 [主题]</code>,三者同为
+      28×28 / 圆角 5 / hover 底色 <code>list_hover</code>.不新增分组、不加分隔线——
+      它们都是"对应用本身的操作",属于同一段节奏.</dd>
+
+    <dt>形态</dt>
+    <dd><b>按钮 + 面板</b>,不是对话框.检查是异步的、结果通常只有一行("已是最新"),
+      用模态对话框会为了一个"没有变化"的结论挡住整屏数据.只有<b>下载完成后</b>才需要一次
+      真正的确认——那一步用对话框(见第 6 节),因为要退出程序.</dd>
+
+    <dt>提示</dt>
+    <dd>发现新版本时,按钮右上出现 5 px 铜点(与状态栏铃铛的未读点是同一个符号、同一个色);
+      <b>不自动展开面板</b>、不弹 toast.理由与 0005 的"查询失败不推 notice"一致:
+      同一件事只说一次,而且要在用户视线已经在那个按钮上时说.</dd>
+
+    <dt>默认</dt>
+    <dd><b>不自动检查</b>.设置里已有 <code>AppSettings.auto_update</code>(默认 <code>false</code>,
+      从旧版 <code>defaultSettings.auto_update</code> 原样迁来),本稿把它接上,面板底部一个复选框就是它.
+      P3-2 的设置页还没做,所以这个开关暂时<b>只有这一个入口</b>——比"藏在没有的设置页里"诚实.</dd>
+
+    <dt>检查</dt>
+    <dd>手动点按钮即检查(有节流,见第 9 节);开启自动检查后,启动 30 秒后查一次,之后每 24 小时一次,
+      同一进程内不重复.查不到、超时、清单 404 <b>都算"检查失败"而不是"已是最新"</b>.</dd>
+
+    <dt>安全</dt>
+    <dd>清单与安装包必须 <b>HTTPS</b>;安装包必须通过 <b>minisign 签名校验</b>才允许执行,
+      校验失败一律删除临时文件并报错.不做"跳过校验继续安装"的开关.</dd>
+
+    <dt>安装</dt>
+    <dd>不自己替换正在运行的 exe(Windows 文件锁 + UAC 都会让这一步变得不可靠).
+      下载并校验后<b>交给安装器</b>:启动 NSIS 安装包 → 应用退出 → 安装器覆盖 → 用户从开始菜单启动.
+      macOS / Linux 本期只到"下载好并打开所在目录",见第 6 节的范围表.</dd>
+
+    <dt>不做</dt>
+    <dd>不做增量差分更新、不做灰度/多渠道、不做静默安装(无提示地替换用户程序)、
+      不做后台常驻检查线程;不引入 Tauri 的 <code>updater</code> 插件(它已随 <code>src-tauri/</code> 一起移除).</dd>
+  </dl>
+
+  <h2>位置与形态<span>28 px, left of the language button</span></h2>
+  <p class="lede" style="margin-bottom:18px">0006 已经把图标组定成"语言 + 2 px + 主题".
+    更新插在语言左边,于是图标组变成三个:<code>更新 · 语言 · 主题</code>,
+    间距仍是 2 px.顺序不是随手排的:<b>更新</b>是低频、有外部依赖的动作,离窗口控制最远;
+    <b>主题</b>是最高频的,紧贴竖线.越靠右越常用.</p>
+
+  <div class="stage">
+    <div class="crop">
+      <div class="crop-head"><b>中文 · 常态(无新版本)</b><span>908 × 36 · 图标组 28 + 2 + 28 + 2 + 28</span></div>
+      <div class="body">
+        <div class="bar">
+          <span class="brand">Folio</span>
+          <i class="vsep"></i>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn upd" type="button" title="检查更新">
+            <svg class="i"><use href="#i-upline"/></svg>
+          </button>
+          <button class="theme-btn lang" type="button" title="语言: 跟随系统">
+            <svg class="i"><use href="#i-languages"/></svg>
+          </button>
+          <button class="theme-btn" type="button" title="主题: 跟随系统">
+            <svg class="i"><use href="#i-cloud"/></svg>
+          </button>
+          <i class="vsep cap-sep"></i>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div class="fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><div class="v">28<small>×28</small></div><div class="l">按钮边长,与语言/主题一致</div></div>
+    <div class="fact"><div class="v">2<small>px</small></div><div class="l">三个图标之间,语义不同不贴死</div></div>
+    <div class="fact"><div class="v">16<small>px</small></div><div class="l">图标字形,1.5 描边</div></div>
+    <div class="fact"><div class="v">320<small>px</small></div><div class="l">面板宽度,右缘对齐按钮</div></div>
+  </div>
+
+  <p class="lede" style="margin-top:22px">图标用 Lucide 的 <code>arrow-up-to-line</code>(箭头抵住顶线),
+    含义是"这条线之上还有一个版本".它和"下载"划清界限的方式不是换个修饰,而是换掉整个动词方向:
+    下载是往<b>自己这边</b>取,更新是往<b>上一档</b>走.</p>
+  <ul class="legend">
+    <li><b>不用 <code>arrow-down-to-line</code></b>(上一稿):它就是"存到本地"的通用写法,
+      与导出按钮的 <code>download</code> 只差一条底线,在这个标题栏里会被读成"下载数据".
+      图标一旦和旁边的实际功能对不上,tooltip 也救不回来.</li>
+    <li><b>不用 <code>circle-arrow-up</code></b>:16 px 下 20 px 直径的圆只剩 1 px 多一点的弧,
+      1.5 描边糊成一团;它同时也是 <code>IconName::CircleArrowUp</code> 在"上传"语境里的常见替身.
+      带外圈的箭头一律排除.</li>
+    <li><b>不用 <code>refresh-cw</code> / <code>rotate-cw</code></b>:那是表格工具栏的"刷新"
+      (<code>table_view.rs</code> / <code>query_view.rs</code>),在同一窗口里表示"重新查询".
+      同一个圆弧不能既刷新数据又查新版本.</li>
+    <li><b>不用 <code>cloud-download</code></b>:<code>IconName::Cloud</code> 已被"跟随系统"主题占用
+      (<code>app.rs</code> 的 <code>theme_icon</code>),标题栏里出现第二个云会被读成"主题的另一种状态".</li>
+    <li><b>不用 <code>package</code> / <code>sparkles</code></b>:前者是"打包/依赖",后者是
+      通用 AI 装饰.两个都与版本无关,后者还正是要避开的那种视觉习惯.</li>
+    <li><b>检查中换成 <code>IconName::Loader</code></b>(Kit <code>Spinner</code> 的默认图标):
+      此时需要的是"在转",不是"再刷新一次".检查态的图标<b>不带铜色</b>——
+      铜色只标"有一个结果值得看",正在转的时候还没有结果.</li>
+  </ul>
+
+  <div class="stage" style="margin-top:22px">
+    <div class="crop">
+      <div class="crop-head"><b>中文 · 有新版本</b><span>5 px 铜点 · 悬停才出现 tooltip · 不改变按钮几何</span></div>
+      <div class="body">
+        <div class="bar">
+          <span class="brand">Folio</span>
+          <i class="vsep"></i>
+          <div class="actions">
+            <button class="action" type="button">打开<svg class="i"><use href="#i-caret"/></svg></button>
+            <button class="action" type="button">新建</button>
+            <button class="action" type="button">导入</button>
+          </div>
+          <div class="drag"></div>
+          <button class="theme-btn upd" type="button" title="有新版本 0.2.0">
+            <svg class="i"><use href="#i-upline"/></svg>
+            <span class="dot"></span>
+          </button>
+          <button class="theme-btn lang" type="button">
+            <svg class="i"><use href="#i-languages"/></svg>
+          </button>
+          <button class="theme-btn" type="button">
+            <svg class="i"><use href="#i-cloud"/></svg>
+          </button>
+          <i class="vsep cap-sep"></i>
+          <div class="captions">
+            <button class="cap" type="button"><svg class="i"><use href="#i-min"/></svg></button>
+            <button class="cap" type="button"><svg class="i"><use href="#i-max"/></svg></button>
+            <button class="cap close" type="button"><svg class="i"><use href="#i-close"/></svg></button>
+          </div>
+        </div>
+        <div class="fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <ul class="legend">
+    <li><b>角标不挤动布局</b>:5 px 绝对定位在 <code>top:3 right:3</code>,按钮仍是 28×28,
+      与语言按钮的间距仍是 2 px.任何"发现新版本就把按钮变宽"的做法都会让整条图标组在检查前后跳动.</li>
+    <li><b>颜色只有铜色一种</b>:<code>theme.sidebar_primary</code>,与铃铛未读点、语言菜单的对勾同源.
+      新版本不是错误,不用 danger.</li>
+    <li><b>tooltip 带上版本号</b>("有新版本 0.2.0"):悬停是零成本的信息位,
+      不该只写"检查更新".</li>
+  </ul>
+  <h2>面板与七档状态<span>one panel, seven answers</span></h2>
+  <p class="lede" style="margin-bottom:16px">面板是 320×自适应 的弹层,锚在按钮左下(按钮右缘对齐面板右缘),
+    宽度取 320 是为了让"正在下载 18.4 / 29.7 MB"这类一行放得下,同时不遮挡侧栏.
+    七档状态全部落在同一个面板里,<b>不出现第二种容器</b>——除了第 6 节的安装确认对话框.
+    面板底部固定一条"启动时自动检查更新",任何状态下都在原位,不让开关随状态上下跳.</p>
+
+  <div class="states">
+    <div class="state">
+      <div class="sh"><b>① 未检查</b><span>Idle</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
+          <div class="upd-row">
+            <div>点「检查更新」查看是否有新版本.</div></div>
+          <div class="upd-actions"><button class="pbtn primary" type="button">检查更新</button></div>
+          <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <div class="sh"><b>② 检查中</b><span>Checking</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
+          <div class="upd-row"><svg class="i"><use href="#i-loader"/></svg>
+            <div>正在检查…</div></div>
+          <div class="upd-actions"><button class="pbtn" type="button" disabled>检查中</button></div>
+          <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <div class="sh"><b>③ 已是最新</b><span>UpToDate</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
+          <div class="upd-row ok"><svg class="i"><use href="#i-check"/></svg>
+            <div><b>已是最新版本</b><br>上次检查:2 分钟前</div></div>
+          <div class="upd-actions"><button class="pbtn" type="button">重新检查</button></div>
+          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <div class="sh"><b>④ 有新版本</b><span>Available</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>发现新版本</b><span class="ver">v0.1.0 → v0.2.0</span></div>
+          <div class="upd-row warn"><svg class="i"><use href="#i-upline"/></svg>
+            <div>Windows 安装包 · 29.7 MB · 2026-12-01</div></div>
+          <div class="upd-note"><b>更新内容</b><br>侧栏支持按表名过滤;导出对话框记住上次格式;
+            修复 CSV 首列为空时的类型推断错误.</div>
+          <div class="upd-actions">
+            <button class="pbtn" type="button">稍后</button>
+            <button class="pbtn primary" type="button">下载并安装</button>
+          </div>
+          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="lede" style="margin-top:16px">后三档是"下载—校验—安装"的三步,各自单独一屏.
+    把它们合成一个"正在更新"会让失败时说不清断在哪一步,而这三步的失败处理完全不同:
+    下载失败可以重试,签名不对必须<b>丢弃文件</b>,安装失败要用户手动处理.</p>
+
+  <div class="states">
+    <div class="state">
+      <div class="sh"><b>⑤ 下载中</b><span>Downloading</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>正在下载 0.2.0</b><span class="ver">62%</span></div>
+          <div class="meter"><i style="width:62%"></i></div>
+          <div class="meter-meta"><span>18.4 / 29.7 MB</span><span>2.1 MB/s</span></div>
+          <div class="upd-actions"><button class="pbtn" type="button">取消</button></div>
+          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <div class="sh"><b>⑥ 已校验,待安装</b><span>Ready</span></div>
+      <div class="sb">
+        <div class="upd-panel">
+          <div class="upd-head"><b>0.2.0 已就绪</b><span class="ver">签名已校验</span></div>
+          <div class="upd-row ok"><svg class="i"><use href="#i-check"/></svg>
+            <div>安装程序已下载并通过签名校验.<br>安装时 Folio 会退出.</div></div>
+          <div class="upd-actions">
+            <button class="pbtn" type="button">打开所在文件夹</button>
+            <button class="pbtn primary" type="button">立即安装</button>
+          </div>
+          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state" style="grid-column:1 / -1">
+      <div class="sh"><b>⑦ 失败(三类,同一造型)</b><span>Error · network / http / signature</span></div>
+      <div class="sb" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+        <div class="upd-panel">
+          <div class="upd-head"><b>检查失败</b><span class="ver">v0.1.0</span></div>
+          <div class="upd-row bad"><svg class="i"><use href="#i-alert"/></svg>
+            <div><b>无法连接更新服务器</b><br>connection timed out after 8s</div></div>
+          <div class="upd-actions"><button class="pbtn" type="button">重试</button></div>
+        </div>
+        <div class="upd-panel">
+          <div class="upd-head"><b>安装包被拒绝</b><span class="ver">不安装</span></div>
+          <div class="upd-row bad"><svg class="i"><use href="#i-alert"/></svg>
+            <div><b>签名校验未通过</b><br>signature does not match the embedded key</div></div>
+          <div class="upd-actions"><button class="pbtn" type="button">打开下载页</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <ul class="legend">
+    <li><b>第一行永远是"结论",第二行才是"原因".</b>结论走 <code>Text</code>(会被翻译),
+      原因保留引擎/系统的原话(英文,不翻译)——与 <code>ServiceError::detail</code> 的分工完全一致,
+      这样截图报障时用户给的和对得上.</li>
+    <li><b>失败不改按钮造型</b>:铜点不变成红点.版本检查失败不该像数据查询失败那样抢注意力;
+      用户不点它,生活照常.</li>
+    <li><b>"稍后"只是收起面板</b>,不写"不再提示".发现新版本的记忆活到本次进程结束,
+      下次启动若开了自动检查会重新发现——因为确实还有新版本.</li>
+    <li><b>签名失败没有"仍然安装"</b>.这是全篇唯一硬性的界面约束:
+      按钮只留"打开下载页",让用户在浏览器里自己决定.</li>
+    <li><b>进度条只有下载才有</b>.检查通常 200 ms 内结束,给检查配进度条等于给"等待"加戏.</li>
+  </ul>
+
+  <h2>尺寸规格<span>reuse, don't invent</span></h2>
+  <table class="spec">
+    <thead><tr><th>项</th><th>值</th><th>来源 / 理由</th></tr></thead>
+    <tbody>
+      <tr><td class="k">按钮</td><td class="n">28 × 28 · r=5 · 透明底</td>
+        <td>与 <code>title-language</code> / <code>title-theme</code> 同一行代码形状:
+          <code>Button::new("title-update").ghost().with_size(Medium).w(28).h(28)</code></td></tr>
+      <tr><td class="k">图标</td><td class="n">16 px · stroke 1.5</td>
+        <td><code>IconName::ArrowUpToLine</code>;<code>Loader</code> 用于"检查中".
+          排除 Cloud / RefreshCw / Download / CircleArrowUp / Package(见上节)</td></tr>
+      <tr><td class="k">图标组间距</td><td class="n">2 px × 2</td>
+        <td>沿用 0006 定的 2 px,不新增数值;顺序是 更新 · 语言 · 主题</td></tr>
+      <tr><td class="k">与右侧竖线</td><td class="n">10 px</td>
+        <td>仍是 <code>cap-sep</code> 的 <code>ml(10)</code>,主题按钮依旧紧贴它</td></tr>
+      <tr><td class="k">角标</td><td class="n">5 px 圆点 · top 3 / right 3</td>
+        <td>与状态栏未读铃铛同尺寸同色(<code>sidebar_primary</code>);绝对定位,不参与布局</td></tr>
+      <tr><td class="k">面板</td><td class="n">320 宽 · padding 12 · r=7</td>
+        <td>与 <code>PopupMenu</code> 的圆角一致;宽于 0006 的 184 菜单,因为要放进度条和两行说明</td></tr>
+      <tr><td class="k">面板锚点</td><td class="n">按钮下方 6 px · 右缘对齐</td>
+        <td><code>Popover::new("update-popover").anchor(Anchor::TopRight)</code>.
+          <b>注意方向</b>:<code>Anchor</code> 指的是弹层<b>自身</b>的角,不是触发器的角——
+          <code>TopRight</code> 表示"弹层的右上角贴住触发器",于是它开在下方、右缘对齐.
+          写成 <code>BottomRight</code> 会得到"开在上方"的相反结果
+          (<code>gpui-base/src/popup.rs:85</code> 的 <code>y - height</code>)</td></tr>
+      <tr><td class="k">进度条</td><td class="n">高 4 · r=2 · 铜色</td>
+        <td><code>Progress::new("update-progress").xsmall().value(pct)</code>——
+          0.11 的 <code>XSmall</code> 正好是 <code>4 px / r=2</code>(<code>progress.rs:98</code>),
+          <b>不需要自绘</b>;铜色传 <code>theme.sidebar_primary</code></td></tr>
+      <tr><td class="k">行高</td><td class="n">正文 11.5 / 说明 11 / 版本号 mono 10.5</td>
+        <td>面板是"次级表面":比正文小 1 px,但结论行加 <code>font-weight 500</code> 抬回来</td></tr>
+      <tr><td class="k">按钮(面板内)</td><td class="n">高 26 · padding 0 10 · r=5</td>
+        <td>比标题栏的 28 矮 2 px,形成层级;主按钮铜底白字,次按钮纸底描边</td></tr>
+      <tr><td class="k">自动检查开关</td><td class="n">12 px 勾选框 + 11 px 文案</td>
+        <td><code>Checkbox::new("update-auto").xsmall().checked(..).label(..)</code>:
+          <code>XSmall</code> 的指示器是 <code>0.75rem</code>,即默认字号下的 12 px
+          (<code>checkbox.rs:266</code>),不用额外改尺寸</td></tr>
+    </tbody>
+  </table>
+
+  <h2>清单与签名<span>borrow the shape, own the key</span></h2>
+  <p class="lede" style="margin-bottom:14px">清单格式<b>照抄 Tauri 的 <code>latest.json</code></b>,不另发明一套.
+    理由很实际:这个格式已经有一堆现成工具和 CI 片段(比如扫 <code>target/release/bundle</code> 生成清单的
+    <code>tauri-latest-json</code>),而我们需要的信息——版本、更新说明、发布日期、每个平台一个下载地址
+    加一个签名——正好是它的全集.换格式的唯一收益是"看起来是自己设计的",代价是每次发版都得手写一遍.</p>
+
+<pre><span class="c">// latest.json —— 与 Tauri updater 同形,platforms 的键用 target 短名</span>
+{
+  <span class="k">"version"</span>: "0.2.0",
+  <span class="k">"notes"</span>: "侧栏支持按表名过滤;导出对话框记住上次格式.",
+  <span class="k">"pub_date"</span>: "2026-12-01T09:20:00Z",
+  <span class="k">"platforms"</span>: {
+    <span class="k">"windows-x86_64"</span>: {
+      <span class="k">"url"</span>: "https://github.com/tansen87/folio/releases/download/v0.2.0/Folio_0.2.0_x64-setup.exe",
+      <span class="k">"signature"</span>: "untrusted comment: signature from minisign secret key\nRWSf…(base64)"
+    }
+  }
+}</pre>
+
+  <table class="spec">
+    <thead><tr><th>字段</th><th>谁写</th><th>客户端怎么用</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>version</code></td><td class="n">CI,取自 git tag</td>
+        <td>与 <code>env!("CARGO_PKG_VERSION")</code> 比较.<b>只用它判断"有没有新版本"</b>,
+          不看文件名、不看 <code>pub_date</code></td></tr>
+      <tr><td class="k"><code>notes</code></td><td class="n">CI,取 release notes</td>
+        <td>面板内最多 4 行,超出裁切(与 <code>error_lines()</code> 的 4 行口径一致).
+          Markdown <b>不渲染</b>,按纯文本显示</td></tr>
+      <tr><td class="k"><code>platforms[target]</code></td><td class="n">CI</td>
+        <td>当前平台无条目 → "此平台暂无更新包"(<code>NoUpdateForPlatform</code>),
+          <b>不是</b>"已是最新".两句差别很大:一个是发布漏了,一个是你真的最新</td></tr>
+      <tr><td class="k"><code>url</code></td><td class="n">CI</td>
+        <td>必须 <code>https</code>;<code>http</code> 直接拒绝,不做"本次放行"</td></tr>
+      <tr><td class="k"><code>signature</code></td><td class="n">CI(私钥)</td>
+        <td>minisign 签名,对<b>安装包字节</b>验签;验不过就删文件并报错,没有继续分支</td></tr>
+    </tbody>
+  </table>
+
+  <div class="impl">
+    <p><b>公钥是编译期常量,不是配置项.</b>写在 <code>crates/app-service/src/update.rs</code> 顶部,
+      形如 <code>const UPDATE_PUBKEY: &amp;str</code>.做成 <code>settings.json</code> 字段会得到一个
+      "改一下设置就能让任意安装包通过校验"的后门;做成环境变量则让开发机和用户机校验的不是同一把钥匙.</p>
+    <p><b>私钥只在 CI.</b>旧仓库 <code>tauri.conf.json</code> 里那份
+      <code>dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6…</code> 是 Tauri 时代的公钥.
+      仓库从 <code>duckling2</code> 改名到 <code>folio</code>、发布地址也换了之后,
+      建议按"新仓库、新密钥"处理一次.公钥泄露本身无害,但继续用它意味着沿用一段来历不明的密钥,
+      而那把私钥是否还在手上并不确定.</p>
+    <p><b>镜像不改变信任链.</b>旧配置用过 <code>gh-proxy.com</code> 这类加速前缀.允许配多个
+      清单 <b>URL 前缀</b>(依次尝试,第一个成功即止),但它们只是把同一份字节换个门送进来——
+      签名校验对最终文件做,换几个镜像都不影响安全.镜像列表写死在 <code>UPDATE_ENDPOINTS</code>,
+      不做用户可编辑:一个能被改成任意地址的检查器等于没有校验.</p>
+  </div>
+
+  <h2>链路<span>check → download → verify → install</span></h2>
+  <div class="chain">
+    <div class="node"><b>title-update</b><span>点击 / 24 h 定时</span></div>
+    <div class="arrow"></div>
+    <div class="node"><b>UpdateService::check</b><span>ureq GET 清单</span></div>
+    <div class="arrow"></div>
+    <div class="node"><b>Manifest</b><span>解析 + semver 比较</span></div>
+    <div class="arrow"></div>
+    <div class="node"><b>download</b><span>写文件 + 进度</span></div>
+    <div class="arrow"></div>
+    <div class="node"><b>minisign verify</b><span>不过即删</span></div>
+    <div class="arrow"></div>
+    <div class="node"><b>安装器</b><span>启动后退出</span></div>
+  </div>
+
+  <table class="spec">
+    <thead><tr><th>环节</th><th>实现</th><th>失败时</th></tr></thead>
+    <tbody>
+      <tr><td class="k">检查</td><td class="n">ureq 3 · 8 s 全局超时</td>
+        <td>面板第 ⑦ 档,<code>Text::UpdateCheckFailed</code> 加原始错误;<b>不写 notice</b>,
+          面板本身就是它的展示面(0005 的同一条规则)</td></tr>
+      <tr><td class="k">清单解析</td><td class="n">serde + <code>Manifest::for_target()</code></td>
+        <td>缺字段 / JSON 坏 → "更新清单格式不正确";当前平台缺条目 → "此平台暂无更新包"</td></tr>
+      <tr><td class="k">版本比较</td><td class="n">semver 1 · <code>Version</code></td>
+        <td>本地版本解析失败 → 只允许手动检查、不自动安装;不猜"可能更新"</td></tr>
+      <tr><td class="k">下载</td><td class="n">ureq 流式读,边读边写</td>
+        <td>可取消(<code>AtomicBool</code>);取消后删半截文件;已有同版本且验签通过 → 直接复用</td></tr>
+      <tr><td class="k">验签</td><td class="n"><code>minisign-verify</code> 0.3</td>
+        <td>失败 → <code>ServiceError::Signature</code>,文件<b>立即删除</b>,面板只留"打开下载页"</td></tr>
+      <tr><td class="k">安装</td><td class="n"><code>std::process::Command</code> 起安装器</td>
+        <td>起不来 → 显示路径加"打开所在文件夹",让用户手动双击;不重复尝试</td></tr>
+    </tbody>
+  </table>
+
+  <div class="impl">
+    <p><b>线程.</b>HTTP 是阻塞的,<b>一律走 <code>background_executor</code></b>,形状照抄
+      <code>table_view.rs</code> 的 <code>reload</code>:</p>
+<pre><span class="c">// app-ui/src/update_panel.rs(示意,与 AGENTS §3.2 的内联写法一致)</span>
+cx.spawn(async move |this, cx| {
+  let result = cx
+    .background_executor()
+    .spawn(async move { pollster::block_on(service.check()) })
+    .await;
+  let _ = this.update(cx, |panel, cx| { panel.apply(result); cx.notify(); });
+})
+.detach();</pre>
+    <p style="margin-top:10px"><b>不臆造 <code>DbService::run_blocking</code></b>:文档 §8.1.1 设想过它,
+      但仓库里从未实现,各调用点都是内联 <code>spawn</code> 加 <code>pollster::block_on</code>.
+      新增的更新检查沿用同一种写法.</p>
+    <p><b>进度怎么回来.</b>下载线程通过 <code>mpsc</code> 发
+      <code>Progress{got,total}</code> / <code>Verified</code> / <code>Failed(..)</code>,
+      UI 侧用一个 100 ms 心跳把最新值搬进面板.<b>不逐字节 <code>cx.notify()</code></b>——
+      那会在后台线程上反复请求重绘,把下载变成掉帧的元凶;100 ms 与表格计时的节奏一致.</p>
+    <p><b>取消.</b>只置位一个 <code>Arc&lt;AtomicBool&gt;</code>,线程在下一个 chunk 边界才退出.
+      界面不假装"已经取消",而是短暂显示"正在取消…",直到线程回报.</p>
+  </div>
+
+  <h2>安装<span>hand off, then quit</span></h2>
+  <p class="lede" style="margin-bottom:14px">自动更新最容易出问题的一步是<b>替换正在运行的可执行文件</b>.
+    在 Windows 上,运行中的 exe 会被文件锁住;在 macOS 上,还要处理签名与 Gatekeeper;
+    在 Linux 上,则取决于安装形态.所以这里不自己动手,而是<b>把校验过的安装包交给安装器,然后退出</b>.</p>
+
+  <table class="spec">
+    <thead><tr><th>平台</th><th>本期做法</th><th>用户看到</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Windows</td><td class="n">启动 NSIS 安装包(<code>.exe</code>)</td>
+        <td>安装向导 → 覆盖安装 → 从开始菜单启动.<b>不加 <code>/S</code></b>:
+          静默安装意味着用户无法选择安装位置、也看不到"正在安装"</td></tr>
+      <tr><td class="k">macOS</td><td class="n">本期只下载并打开所在文件夹</td>
+        <td>用户手动拖进 Applications.打包与签名(codesign / notarytool)属 P5-1,
+          未完成前做自动安装没有意义</td></tr>
+      <tr><td class="k">Linux</td><td class="n">本期只下载并打开所在文件夹</td>
+        <td>同上;<code>.deb</code> 需要提权,不该由一个按钮悄悄完成</td></tr>
+    </tbody>
+  </table>
+
+  <ul class="legend">
+    <li><b>退出前必须落盘.</b>调用安装器之后走与 <code>on_app_quit</code> 同一条路径:
+      <code>persist_session()</code> 加 <code>settings_service.save()</code>,再退出.
+      否则用户"更新完回来发现标签全没了"——这恰好是自动更新最容易被骂的点.</li>
+    <li><b>安装器起不来就不退出程序.</b>先确认进程起来了再退;起不来就留在第 ⑥ 档,
+      显示"打开所在文件夹".<b>不写 <code>unwrap()</code></b>(AGENTS §3.3).</li>
+    <li><b>安装包不常驻.</b>放在 <code>&lt;config_dir&gt;/folio/updates/</code>,下一次启动清理.
+      <b>不写进 <code>%TEMP%</code></b>:系统清理工具可能在用户点"安装"之前就先把它删掉.</li>
+  </ul>
+
+  <h2>文案与状态<span>same catalogue, one new owner</span></h2>
+  <p class="lede" style="margin-bottom:14px">更新面板的文字<b>全部走 <code>Text</code></b>,
+    一条都不能在视图里写字面量(AGENTS §3.8,<code>scripts/check-ui-strings.sh</code> 是门禁).
+    一共 <b>21 个 key</b>:其中 20 个是 <code>Text</code> 枚举变体,
+    <code>UpdateAvailable</code> 这一行由 <code>format::update_available</code> 渲染(要带版本号);
+    另有 2 个不占表格行的带参函数 <code>download_progress</code> / <code>last_checked</code>.
+    现有 103 条一条不改.</p>
+
+  <table class="spec">
+    <thead><tr><th>分组</th><th>key</th><th>中文 / English</th></tr></thead>
+    <tbody>
+      <tr><td class="k" rowspan="3">按钮</td><td class="n">Update</td><td class="n">检查更新 / Check for updates</td></tr>
+      <tr><td class="n">UpdateAvailable</td><td class="n">带参:有新版本 {ver} / Update {ver} available</td></tr>
+      <tr><td class="n">SoftwareUpdate</td><td class="n">软件更新 / Software update</td></tr>
+      <tr><td class="k" rowspan="5">结论</td><td class="n">UpToDate</td><td class="n">已是最新版本 / You are up to date</td></tr>
+      <tr><td class="n">Checking</td><td class="n">正在检查… / Checking…</td></tr>
+      <tr><td class="n">UpdateFound</td><td class="n">发现新版本 / Update available</td></tr>
+      <tr><td class="n">UpdateReady</td><td class="n">已就绪,可以安装 / Ready to install</td></tr>
+      <tr><td class="n">SignatureVerified</td><td class="n">签名已校验 / Signature verified</td></tr>
+      <tr><td class="k" rowspan="6">动作</td><td class="n">CheckNow</td><td class="n">检查更新 / Check now</td></tr>
+      <tr><td class="n">CheckAgain</td><td class="n">重新检查 / Check again</td></tr>
+      <tr><td class="n">DownloadAndInstall</td><td class="n">下载并安装 / Download and install</td></tr>
+      <tr><td class="n">InstallNow</td><td class="n">立即安装 / Install now</td></tr>
+      <tr><td class="n">Later</td><td class="n">稍后 / Later</td></tr>
+      <tr><td class="n">OpenDownloadPage</td><td class="n">打开下载页 / Open download page</td></tr>
+      <tr><td class="k" rowspan="4">失败</td><td class="n">UpdateCheckFailed</td><td class="n">检查更新失败 / Could not check for updates</td></tr>
+      <tr><td class="n">UpdateDownloadFailed</td><td class="n">下载失败 / Download failed</td></tr>
+      <tr><td class="n">UpdateSignatureFailed</td><td class="n">签名校验未通过 / Signature check failed</td></tr>
+      <tr><td class="n">NoUpdateForPlatform</td><td class="n">此平台暂无更新包 / No package for this platform</td></tr>
+      <tr><td class="k" rowspan="3">其他</td><td class="n">AutoCheckOnStartup</td><td class="n">启动时自动检查更新 / Check for updates on startup</td></tr>
+      <tr><td class="n">InstallWillQuit</td><td class="n">安装时 Folio 会退出 / Folio will quit to install</td></tr>
+      <tr><td class="n">CancelDownload</td><td class="n">取消 / Cancel</td></tr>
+    </tbody>
+  </table>
+
+  <pre><span class="c">// app-service/src/i18n/format.rs —— 带参的三条写成函数,不用占位符表</span>
+<span class="k">pub fn</span> update_available(self, current: &amp;str, next: &amp;str) -&gt; String {
+  <span class="k">match</span> self {
+    Self::ZhHans =&gt; format!(<span class="k">"当前 {current},可更新到 {next}"</span>),
+    Self::En =&gt; format!(<span class="k">"{current} → {next}"</span>),   <span class="c">// 英文更短,箭头够用</span>
+  }
+}
+
+<span class="k">pub fn</span> download_progress(self, done: u64, total: Option&lt;u64&gt;) -&gt; String {
+  <span class="c">// total 缺失(无 Content-Length)时只报已下载量;不能显示 "18.4 / 0 MB"</span>
+}
+
+<span class="k">pub fn</span> last_checked(self, seconds: u64) -&gt; String {
+  <span class="c">// 复用 relative_time:2 分钟前 / 2 minutes ago</span>
+}</pre>
+
+  <div class="impl">
+    <p><b>状态只有一份.</b>新增一个 <code>AppRoot</code> 字段,不放全局:</p>
+<pre><span class="c">// app-ui/src/update_panel.rs</span>
+<span class="k">pub enum</span> UpdatePhase {
+  Idle,
+  Checking,
+  UpToDate { at: Instant },
+  Available(UpdateInfo),
+  Downloading { info: UpdateInfo, got: u64, total: Option&lt;u64&gt; },
+  Ready { info: UpdateInfo, installer: PathBuf },
+  Failed(UpdateFailure),
+}
+
+<span class="k">pub struct</span> UpdatePanel {
+  <span class="k">pub</span> phase: UpdatePhase,
+  <span class="k">pub</span> open: <span class="k">bool</span>,   <span class="c">// 面板展开;点外部关闭</span>
+}</pre>
+    <p style="margin-top:10px"><b>为什么 <code>phase</code> 是枚举而不是几个 bool.</b>七档状态<b>互斥</b>:
+      "正在检查"和"已是最新"不可能同时成立.<code>is_checking</code> / <code>has_update</code> /
+      <code>is_downloading</code> 三个 bool 能表达 8 种组合,其中 5 种非法,而这 5 种迟早会被某个分支写出来.
+      枚举让非法状态无法构造——与 <code>ServiceError</code>、<code>NoticeBody</code>、
+      <code>QueryView::render</code> 的单状态分支是同一种取舍.</p>
+    <p><b><code>phase</code> 里存版本号和路径,不存成品句子.</b>语言要能即时切换(0006 §10),
+      <code>Available</code> 里的内容在渲染时才由 <code>locale</code> 拼出来.
+      <code>notes</code> 保留原文——它来自清单,是外部数据,不翻译.</p>
+  </div>
+
+<h2>落点<span>where the code goes</span></h2>
+  <table class="spec">
+    <thead><tr><th>路径</th><th>动作</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>crates/app-service/src/update.rs</code></td>
+        <td class="n tag">新增</td>
+        <td><code>UpdateService</code>(check / download / verify)、<code>Manifest</code>、
+          <code>UpdateInfo</code>、<code>UPDATE_PUBKEY</code>、<code>UPDATE_ENDPOINTS</code>.
+          纯 <code>app-service</code>,<b>不依赖 gpui</b>,因此可无窗口单测</td></tr>
+      <tr><td class="k"><code>crates/app-service/src/error.rs</code></td>
+        <td class="n tag">改动</td>
+        <td>加 <code>ServiceError::Update(String)</code> 与 <code>Signature(String)</code>;
+          <code>title()</code> 分别映射到 <code>Text::UpdateCheckFailed</code> /
+          <code>Text::UpdateSignatureFailed</code>.UI 仍按变体 match,<b>不解析字符串</b></td></tr>
+      <tr><td class="k"><code>crates/app-service/src/settings.rs</code></td>
+        <td class="n tag">不改</td>
+        <td><code>auto_update</code> 已在 <code>:237</code>(默认 <code>false</code>),只接线、不改结构.
+          <b>不加</b> <code>last_checked</code> 字段:它是"上次何时查过"的运行期事实,
+          写进设置文件只会让每次自动检查都触发一次磁盘写,而它唯一的用途是判断 24 h 节流——
+          进程内的 <code>Instant</code> 就够(见"节流")</td></tr>
+      <tr><td class="k"><code>crates/app-service/src/i18n/text.rs</code></td>
+        <td class="n tag">改动</td>
+        <td>21 个 key:20 个 <code>Text</code> 变体、<code>match (self, locale)</code> 两行都补、
+          <code>ALL</code> 数组同步(长度从 103 变 123);<code>UpdateAvailable</code>
+          与另外两条带参文案走 <code>format.rs</code>,不进枚举</td></tr>
+      <tr><td class="k"><code>crates/app-service/src/i18n/format.rs</code></td>
+        <td class="n tag">改动</td>
+        <td><code>update_available</code> / <code>download_progress</code> / <code>last_checked</code></td></tr>
+      <tr><td class="k"><code>crates/app-ui/src/update_panel.rs</code></td>
+        <td class="n tag">新增</td>
+        <td><code>UpdatePhase</code>、<code>UpdatePanel</code> 的 <code>Render</code>(Popover 加七档)、
+          下载心跳、取消</td></tr>
+      <tr><td class="k"><code>crates/app-ui/src/app.rs</code></td>
+        <td class="n tag">改动</td>
+        <td><code>render_title_bar</code>(<code>:1084</code>)在 <code>title-language</code> 前插入
+          <code>title-update</code>;<code>AppRoot</code> 加 <code>update: UpdatePanel</code>;
+          退出前 <code>persist_session()</code></td></tr>
+      <tr><td class="k"><code>crates/app-service/Cargo.toml</code></td>
+        <td class="n tag">改动</td>
+        <td><code>ureq = "3"</code>、<code>semver = "1"</code>(两者都已在 <code>Cargo.lock</code> 里,
+          提为直接依赖不新增编译单元)、以及<b>唯一真正新增的</b>
+          <code>minisign-verify = "0.3"</code>(无外部依赖,纯 Ed25519 验签)</td></tr>
+      <tr><td class="k"><code>crates/app-ui/tests/update_panel.rs</code></td>
+        <td class="n tag">新增</td>
+        <td>无头窗口画一帧:按钮几何、角标是否出现(见验收)</td></tr>
+    </tbody>
+  </table>
+
+  <div class="impl">
+    <p><b>为什么依赖能这么选.</b><code>Cargo.lock</code> 里已经有 <code>ureq 3.3.0</code>
+      (<code>libduckdb-sys</code> 拉下来的,带 <code>rustls</code> 加 <code>webpki-roots</code>)
+      和 <code>semver 1.0.28</code>.把 <code>ureq</code> 提为直接依赖不新增编译单元,
+      也不新增 TLS 栈.真正新增的只有 <code>minisign-verify</code>:它没有外部依赖(自己实现
+      Ed25519 验签),所以增量编译成本基本就是这一个文件.</p>
+    <p><b>不能走 <code>cx.http_client()</code>.</b>GPUI 的 <code>Application::with_platform</code> 写死
+      <code>Arc::new(NullHttpClient)</code>,它的 <code>send</code> 只有一句
+      <code>bail!("No HttpClient available")</code>;而 <code>gpui-kit</code> 的 <code>application()</code>
+      正是 <code>Application::with_platform(current_platform(..))</code>.要用它,得先引一个
+      <code>HttpClient</code> 实现(<code>gpui-pre-reqwest</code> 之类)——那比直接用 <code>ureq</code>
+      多一层,还多一个 async 运行时.<b>不要把"应用自带 HTTP 客户端"当成既成事实</b>.</p>
+    <p><b>不引 reqwest.</b>它在这个 <code>Cargo.lock</code> 里只作为 <code>gpui-pre-reqwest</code>
+      (wasm 侧)的一部分出现.桌面端为一个几百字节的 JSON 拉一整套 async HTTP 栈,
+      与"轻量本地数据浏览器"的定位不符.</p>
+  </div>
+
+  <h2>节流<span>when it runs, when it stops</span></h2>
+  <table class="spec">
+    <thead><tr><th>时机</th><th>行为</th><th>理由</th></tr></thead>
+    <tbody>
+      <tr><td class="k">启动</td><td class="n">延迟 30 s,仅当 <code>auto_update</code> 为真</td>
+        <td>启动瞬间在恢复会话、读结构树、可能还在跑首个查询;再加一件抢网络的事会拖慢首屏,
+          而"打开就能用"正是它的卖点</td></tr>
+      <tr><td class="k">手动点击</td><td class="n">始终允许;30 s 内复用上次结果</td>
+        <td>防连点打出一串请求.但用户点第二次通常是想"再看看",所以是<b>复用结果并刷新"上次检查"</b>,
+          不是静默忽略</td></tr>
+      <tr><td class="k">周期</td><td class="n">每 24 h,<code>background_executor().timer</code></td>
+        <td>与 toast 的 5 s 定时同一种机制;不用新线程、不用 <code>tokio::time</code></td></tr>
+      <tr><td class="k">进程内</td><td class="n">已发现的新版本不重复检查</td>
+        <td>一次进程生命周期里清单不会变;重复查只会让"发现新版本"闪来闪去</td></tr>
+      <tr><td class="k">离线</td><td class="n">失败后 10 min 内不再自动重试</td>
+        <td>笔记本合盖再开会触发多次定时,每次 8 s 超时叠加起来像卡死</td></tr>
+      <tr><td class="k">关闭</td><td class="n">没有"禁用更新"总开关</td>
+        <td><code>auto_update</code> 关掉就是"只在我点的时候查".再加一个总开关,安全补丁就永远送不到用户手上,
+          而这是本地工具最主要的修复通道</td></tr>
+    </tbody>
+  </table>
+
+  <h2>验收<span>what proves it works</span></h2>
+  <ul class="legend">
+    <li><b>版本比较单测</b>:<code>0.1.0 &lt; 0.2.0</code>、<code>0.10.0 &gt; 0.9.9</code>(字符串比较会错)、
+      <code>0.2.0-beta.1 &lt; 0.2.0</code>、本地版本非法时不 panic.这是最容易"看起来对"的一段逻辑.</li>
+    <li><b>清单解析单测</b>:缺 <code>version</code> / 缺当前平台 / <code>url</code> 是 <code>http://</code> /
+      <code>signature</code> 为空 → 四种错误各有独立变体.断言的是<b>变体</b>,不是文案.</li>
+    <li><b>验签单测</b>:用固定夹具(一个几 KB 的假安装包加一对测试密钥)跑通"通过",以及
+      "<b>改一个字节后不通过</b>".第二条比第一条重要——只测通过等于没测.</li>
+    <li><b>不动用户数据</b>:检查/下载/验签全程不碰 <code>settings.json</code> 的 <code>session</code>,
+      单测对比调用前后的文件内容.自动更新最不可接受的事故是弄丢用户的标签.</li>
+    <li><b>无头窗口</b>:<code>tests/update_panel.rs</code> 画一帧,断言 ① <code>title-update</code>
+      存在且宽 28;② 语言按钮仍在它右边(x 更大);③ <code>Available</code> 时多一个 5×5 角标节点,
+      <code>Idle</code> 时没有.快照只给几何,所以断言几何——与 <code>tests/i18n_switch.rs</code> 同口径.</li>
+    <li><b>文案门禁</b>:<code>scripts/check-ui-strings.sh</code> 通过;新面板里任何一条中文都要能在
+      <code>text.rs</code> 里找到对应 key.</li>
+    <li><b>真机走一遍(Windows 必做)</b>:本地清单指向一个自建版本 → 出现铜点 → 下载 → 验签 →
+      安装器起来 → 程序退出 → 重装后标签恢复.<b>不能用单测替代</b>:文件锁、UAC、安装器路径
+      都只在真机上才出现.</li>
+  </ul>
+
+  <h2>实施顺序<span>five steps, each compiles</span></h2>
+  <ol class="steps">
+    <li><b>服务层地基</b>:<code>Manifest</code> + <code>UpdateInfo</code> + 版本比较 + 解析单测.
+      此时<b>界面零变化</b>,也没有网络调用.</li>
+    <li><b>网络与验签</b>:拉清单、流式下载、minisign 校验,错误接进 <code>ServiceError</code>.
+      用本地夹具跑通全部失败分支(不依赖外网,测试才进得了 CI).</li>
+    <li><b>按钮与面板</b>:标题栏插 <code>title-update</code>,七档造型,全部走 <code>Text</code>.
+      此时检查已经能用,只是不能装.</li>
+    <li><b>下载与安装</b>:进度心跳、取消、启动安装器、退出前落盘.单独提交,
+      因为它是唯一会<b>动到程序自身之外</b>的改动.</li>
+    <li><b>自动检查与门禁</b>:<code>auto_update</code> 接线、24 h 定时、失败退避;
+      跑 <code>cargo fmt --check</code>、<code>clippy -D warnings</code>、
+      <code>cargo test -p app-service -p app-ui</code>、<code>check-ui-strings.sh</code>,
+      并在 <code>AGENTS.md</code> §5 补一条"更新入口只有标题栏那一个".</li>
+  </ol>
+
+  <h2>非目标<span>explicitly out</span></h2>
+  <ul class="legend">
+    <li><b>增量/差分更新</b>:安装包 30 MB 量级,差分带来的收益远小于它引入的版本配对复杂度.</li>
+    <li><b>静默安装</b>:不做"重启后悄悄变成新版本".用户必须看见安装器.</li>
+    <li><b>自动回滚</b>:不做"装坏了退回上一版".真出问题时用户还能从 Releases 页下载旧版.</li>
+    <li><b>灰度 / beta 通道</b>:只有一个 <code>latest.json</code>,没有 channel 字段.</li>
+    <li><b>签名密钥轮换</b>:不做.换密钥等于发一次"所有旧版本都拒绝新包"的版本,必须单独设计.</li>
+    <li><b>macOS / Linux 的自动安装</b>:本期只到"下载好并打开所在文件夹",等 P5-1 的签名与打包完成.</li>
+    <li><b>更新历史面板</b>:只显示"当前版本 → 新版本"和本次说明,不做 changelog 列表.</li>
+  </ul>
+
+  <div class="impl">
+    <p><b>与既有约束的关系.</b>不新增分层:<code>datasource</code> 不知道有更新;
+      <code>app-service</code> 仍是唯一"被上层依赖、自己不依赖 gpui"的共用层,HTTP 与验签都在这里,
+      因此能无窗口单测;<code>app-ui</code> 只消费 <code>UpdateInfo</code> / <code>UpdatePhase</code>
+      这些 DTO 和它自己的状态.<code>UpdatePanel</code> 是 <code>AppRoot</code> 的字段而非全局,
+      仍然"状态只有一份".标题栏只多一个 28×28 按钮,没有第二个入口——
+      与"全局动作只有标题栏一份"同一条规则.</p>
+  </div>
+
+  <footer>
+    <span>Folio · docs/design/0007_auto_update.html</span>
+    <span>前置 0003(标题栏)· 0005(错误只在一个地方说)· 0006(文案层与图标组)</span>
+  </footer>
+</main>
+
+<script>
+  const btn = document.getElementById('themeBtn');
+  const root = document.documentElement;
+  btn.addEventListener('click', () => {
+    const dark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+  });
+</script>
+</body>
+</html>

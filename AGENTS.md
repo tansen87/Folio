@@ -3,10 +3,11 @@
 面向 AI 编码代理的项目说明书.人类读者请看 [README.md](./README.md), 设计依据看
 [docs/tauri-to-gpui-migration.md](./docs/tauri-to-gpui-migration.md).
 
-> 校准时间: 2026-12-04 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
-> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」·
+> 校准时间: 2026-12-05 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
+> + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」
+> + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(191 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(226 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -238,6 +239,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **全局动作只有标题栏一份**: 打开 / 新建 / 导入 / 主题都在 `AppRoot::render_title_bar`
   (Kit `TitleBar`); 窗口必须用 `TitleBar::window_options()` 创建, 侧栏及其它位置不要再加入口,
   主题也只保留标题栏那一个开关.
+- **更新入口只有标题栏一个**: 右上角 28×28 的 `title-update` 打开 320 px 面板, 七档状态都在这一个面板里;
+  不在侧栏 / 菜单加第二个入口, 也不弹全局对话框. `app-service/src/update.rs` 负责 HTTPS 清单、
+  minisign 验签与安装器交接(不依赖 gpui), `app-ui/src/update_panel.rs` 只管状态与绘制.
+  安装器启动成功才 `persist_session` + `save_settings` 后 `cx.quit()`;起不来就留在"已就绪"并打开所在文件夹.
+  自动检查默认关闭(`AppSettings.auto_update`), 开启后启动 30 s 查一次、此后每 24 h;手动检查 30 s 内复用结果,
+  失败 10 min 内不自动重试. `UPDATE_PUBKEY` 是编译期常量且已生成本仓库发布密钥;对应私钥只放 CI secret,
+  轮换密钥时要同步替换它并重签 `update.rs` 里的发布链路测试夹具.
 - **通知只存运行期**: 错误与结果统一 `state.push_notice(level, message)`, 进 `AppState.notices`
   (新→旧, 最多 50 条); `AppRoot` 的状态观察者负责弹 5 秒底部 toast, 状态栏右侧铃铛打开历史面板.
   不要再调 Kit 的 `window.push_notification`, 也不要把通知写进 session.
@@ -321,7 +329,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 标题栏 v4(自绘 36 px 行, 不再用 Kit `TitleBar` 容器: 文字品牌 Folio(无图标)、打开 / 新建 / 导入在左、
 主题单入口在右、三个 44×36 贴边方角窗口按钮; 只把空白区标成 `WindowControlArea::Drag`, 否则拖拽祖先会
 吃掉按钮与窗口按钮的点击; 去掉 36 px 图标栏;去掉 Windows 焦点蓝边;状态栏右侧通知铃铛 + 5 秒底部 toast;
-原型见 `docs/design/0003_titlebar_menu.html`).
+原型见 `docs/design/0003_titlebar_menu.html`)、
+自动更新 0007(标题栏入口 + 320 px 七档面板、HTTPS 清单与 semver 比较、流式下载 + minisign 验签、
+安装器交接与退出前落盘、启动 30 s / 每 24 h 的自动检查与失败退避).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 
@@ -329,7 +339,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 - AI 助手面板(旧 Tauri 版有, GPUI 版未移植;`AppSettings.ai` 字段已保留)
 - 值查看器 `value_viewer`
 - 文件关联 / 双击启动(P4, `FOLIO_OPEN` 已铺好路)
-- 打包、签名、自动更新(P5)
+- 打包、签名(P5;自动检查更新已落地, 见 §5, 发布密钥待替换)
 - **CI 未配置**: 三平台构建与 lint 全靠本地执行
 
 **已知脏点**: `app-ui` 对 `datasource` 有一处类型级依赖(见 3.1);`datasource` 曾有 11 处历史 clippy 告警, 

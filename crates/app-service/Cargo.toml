@@ -1,6 +1,6 @@
 [package]
 name = "app-service"
-version = "0.1.0"
+version = "0.2.0"
 description = "Folio service layer: commands promoted to plain methods (no IPC, no gpui)"
 edition = "2024"
 publish = false
@@ -9,15 +9,18 @@ publish = false
 datasource = { path = "../datasource" }
 arrow = { workspace = true }
 anyhow = { workspace = true }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
+minisign-verify = { workspace = true }
 regex = { workspace = true }
 sqlformat = { workspace = true }
 thiserror = { workspace = true }
 dirs = { workspace = true }
 pollster = { workspace = true }
 sys-locale = { workspace = true }
+ureq = { workspace = true }
 
 [dev-dependencies]
 duckdb = { workspace = true }

@@ -37,6 +37,8 @@ use app_service::Text;
 use app_service::dialect::DialectPayload;
 use app_service::i18n::{LanguagePreference, Locale};
 use app_service::settings::{SessionTab, SessionTabKind, SettingsService, ThemePreference};
+use app_service::update::running_version;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -57,6 +59,7 @@ use crate::state::{
 };
 use crate::theme;
 use crate::tree_data::{DbNode, NodeKind};
+use crate::update_panel::{UpdatePanel, UpdatePhase};
 use crate::views::database_tree::{DbTreeView, TreeRequest};
 use crate::views::query_view::QueryView;
 use crate::views::table_view::TableView;
@@ -138,6 +141,11 @@ pub struct AppRoot {
   seen_notice_id: u64,
   /// Whether the notification centre panel is open.
   notice_panel_open: bool,
+  /// Software update panel (design 0007). Owns the seven phases and the open flag; the
+  /// title bar only renders the trigger and the surface.
+  update: Entity<UpdatePanel>,
+  /// Repaint the title bar (badge, tooltip, open state) when the panel changes.
+  _update_guard: Subscription,
   /// Tab under the pointer, or `None`. Drives the hover background and reveals the close
   /// button (design 0004: the ✕ is quiet until you point at it). A plain field rather than
   /// `group_hover`, whose behaviour on hand-drawn rows has no test coverage in Kit 0.11.
@@ -159,6 +167,14 @@ impl AppRoot {
   /// The resolved language of this window.
   pub fn locale(&self, cx: &App) -> Locale {
     self.app.read(cx).locale
+  }
+
+  /// The update panel entity.
+  ///
+  /// The title bar renders the trigger and the surface; tests drive the phases through this
+  /// handle instead of going to the network.
+  pub fn update_panel(&self) -> Entity<UpdatePanel> {
+    self.update.clone()
   }
 
   /// Same, with the settings file chosen by the caller.
@@ -208,6 +224,13 @@ impl AppRoot {
 
     let locale = app.read(cx).locale;
     let load_csv = cx.new(|cx| LoadCsvDialog::new(locale, window, cx));
+
+    // The update panel owns its phase; the root repaints when it changes so the badge and
+    // the open surface stay in sync (the panel only notifies itself otherwise).
+    let update = cx.new(|cx| UpdatePanel::new(app.clone(), cx));
+    // Started here rather than in `new`: the periodic task needs a registered entity.
+    update.update(cx, |panel, cx| panel.start_auto_loop(cx));
+    let update_guard = cx.observe(&update, |_, _, cx| cx.notify());
 
     // Repaint the status bar when AppState changes, and turn each new notice into a toast.
     //
@@ -262,6 +285,8 @@ impl AppRoot {
       toasts: Vec::new(),
       seen_notice_id: 0,
       notice_panel_open: false,
+      update,
+      _update_guard: update_guard,
       hovered_tab: None,
     };
 
@@ -1070,6 +1095,12 @@ impl Render for AppRoot {
       .when(self.notice_panel_open, |this| {
         this.child(self.render_notice_panel(cx))
       })
+      // Update surface: a click-catching layer closes it, then the panel sits above it.
+      .when(self.update.read(cx).open(), |this| {
+        this
+          .child(self.render_update_overlay(cx))
+          .child(self.update.clone())
+      })
   }
 }
 
@@ -1083,7 +1114,7 @@ impl AppRoot {
   /// double-click maximize and the three control cells need no click handlers.
   fn render_title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let maximized = window.is_maximized();
-    let (paper, line, ink, muted, hover, danger) = {
+    let (paper, line, ink, muted, hover, danger, accent) = {
       let theme = cx.theme();
       (
         theme.sidebar,
@@ -1092,12 +1123,31 @@ impl AppRoot {
         theme.sidebar_foreground.opacity(0.55),
         theme.list_hover,
         theme.danger,
+        theme.sidebar_primary,
       )
     };
     let theme_label = self.theme_label(cx);
     let theme_icon = self.theme_icon(cx);
     let locale = self.app.read(cx).locale;
     let language_preference = self.app.read(cx).settings.language;
+
+    // The trigger shows "there is a result worth looking at", not "check is running":
+    // the badge never changes the button geometry (design 0007).
+    let update_phase = self.update.read(cx).phase().clone();
+    let checking = matches!(update_phase, UpdatePhase::Checking);
+    let has_update = matches!(update_phase, UpdatePhase::Available(_));
+    let update_icon = if checking {
+      IconName::Loader
+    } else {
+      IconName::ArrowUpToLine
+    };
+    let update_tooltip = match &update_phase {
+      UpdatePhase::Available(info) => locale.update_available(
+        &format!("v{}", running_version()),
+        &format!("v{}", info.version),
+      ),
+      _ => locale.text(Text::Update).to_string(),
+    };
 
     // Menu callbacks update the root later; keep handles instead of borrowing `self`.
     let file_root = cx.entity();
@@ -1188,6 +1238,43 @@ impl AppRoot {
               })
           }),
       )
+      .child(
+        // Update: the lowest-frequency, externally dependent action sits furthest from the
+        // window controls; theme (most frequent) stays next to the separator (design 0007).
+        div()
+          .relative()
+          .child(
+            Button::new("title-update")
+              .ghost()
+              .with_size(gpui_kit::component::Size::Medium)
+              .w(px(28.))
+              .h(px(28.))
+              .icon(Icon::new(update_icon))
+              .tooltip(update_tooltip)
+              .on_click(cx.listener(|this, _, _, cx| {
+                let open = !this.update.read(cx).open();
+                let panel = this.update.clone();
+                panel.update(cx, |panel, cx| panel.set_open(open, cx));
+                cx.notify();
+              })),
+          )
+          .when(has_update, |this| {
+            this.child(
+              div()
+                .id("update-dot")
+                .absolute()
+                .top(px(3.))
+                .right(px(3.))
+                .w(px(5.))
+                .h(px(5.))
+                .rounded_full()
+                .bg(accent)
+                .test_support(),
+            )
+          }),
+      )
+      // 2 px between the three icon buttons: same size, different semantics.
+      .child(div().w(px(2.)))
       .child(
         // Language entry: a menu, not a cycle. With three states, two of them are
         // indistinguishable from a bare icon, and the language names stay endonyms so they are
@@ -1388,6 +1475,22 @@ impl AppRoot {
   }
 
   /// Notification centre panel, anchored above the bell.
+  /// Transparent layer under the update panel: a click anywhere outside closes it.
+  fn render_update_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    div()
+      .id("update-overlay")
+      .absolute()
+      .inset_0()
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+          let panel = this.update.clone();
+          panel.update(cx, |panel, cx| panel.set_open(false, cx));
+          cx.notify();
+        }),
+      )
+  }
+
   fn render_notice_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
     let theme = cx.theme();
     let locale = self.app.read(cx).locale;

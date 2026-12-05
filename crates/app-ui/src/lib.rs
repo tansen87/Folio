@@ -28,6 +28,7 @@ pub mod state;
 pub mod table_data;
 pub mod theme;
 pub mod tree_data;
+pub mod update_panel;
 pub mod views;
 
 use gpui_kit::{App, KeyBinding};

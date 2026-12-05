@@ -224,6 +224,36 @@ impl Locale {
       },
     }
   }
+
+  /// Existing -> new version, shown in the update panel and its tooltip.
+  ///
+  /// Chinese states the direction in words; English is short enough for an arrow.
+  pub fn update_available(self, current: &str, next: &str) -> String {
+    match self {
+      Self::ZhHans => format!("当前 {current}, 可更新到 {next}"),
+      Self::En => format!("{current} → {next}"),
+    }
+  }
+
+  /// Download progress in MB: `18.4 / 29.7 MB`, or just the transferred amount when the
+  /// server sent no `Content-Length` (design 0007: never `18.4 / 0 MB`).
+  pub fn download_progress(self, done: u64, total: Option<u64>) -> String {
+    let to_mb = |bytes: u64| bytes as f64 / (1024. * 1024.);
+    match (self, total) {
+      (Self::ZhHans, Some(total)) | (Self::En, Some(total)) => {
+        format!("{:.1} / {:.1} MB", to_mb(done), to_mb(total))
+      }
+      (Self::ZhHans, None) | (Self::En, None) => format!("{:.1} MB", to_mb(done)),
+    }
+  }
+
+  /// `上次检查: 2 分钟前` / `Last checked: 2 min ago`.
+  pub fn last_checked(self, seconds: u64) -> String {
+    match self {
+      Self::ZhHans => format!("上次检查: {}", self.relative_time(seconds)),
+      Self::En => format!("Last checked: {}", self.relative_time(seconds)),
+    }
+  }
 }
 
 #[cfg(test)]
@@ -310,5 +340,35 @@ mod tests {
     assert_eq!(Locale::En.query_tab(2), "Query 2");
     assert_eq!(Locale::ZhHans.result_tab(1), "结果 1");
     assert_eq!(Locale::En.result_tab(1), "Result 1");
+  }
+
+  #[test]
+  fn update_versions_read_naturally_in_both_languages() {
+    assert_eq!(
+      Locale::ZhHans.update_available("v0.1.0", "v0.2.0"),
+      "当前 v0.1.0, 可更新到 v0.2.0"
+    );
+    assert_eq!(
+      Locale::En.update_available("v0.1.0", "v0.2.0"),
+      "v0.1.0 → v0.2.0"
+    );
+  }
+
+  #[test]
+  fn download_progress_never_reports_a_zero_total() {
+    let total = 30 * 1024 * 1024;
+    let done = total / 2;
+    assert_eq!(
+      Locale::ZhHans.download_progress(done, Some(total)),
+      "15.0 / 30.0 MB"
+    );
+    // No `Content-Length`: report only what arrived.
+    assert_eq!(Locale::En.download_progress(done, None), "15.0 MB");
+  }
+
+  #[test]
+  fn last_checked_reuses_the_relative_buckets() {
+    assert_eq!(Locale::ZhHans.last_checked(120), "上次检查: 2 分钟前");
+    assert_eq!(Locale::En.last_checked(120), "Last checked: 2 min ago");
   }
 }

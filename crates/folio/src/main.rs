@@ -51,6 +51,8 @@ fn main() {
     .run(move |cx| {
       // Must run before any window opens: `init` registers the Root and global state.
       app_ui::init(cx);
+      // Installers staged by an earlier run are debris once this launch starts.
+      app_service::update::clean_staging_dir();
 
       let mode = mode.clone();
       let main_window = mode.is_none();

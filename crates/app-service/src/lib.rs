@@ -18,6 +18,7 @@ pub mod i18n;
 pub mod settings;
 pub mod sql_completion;
 pub mod sql_format;
+pub mod update;
 
 pub use db_service::{
   CsvLoadReport, DbService, ExportSummary, LoadCsvOptions, OpenedFiles, QueryResult,
@@ -30,4 +31,8 @@ pub use settings::{AppSettings, SessionState, SessionTab, SessionTabKind, Settin
 pub use sql_completion::{
   Columns, CompletionContext, CompletionItem, CompletionKind, SchemaIndex, SqlCompletion,
   SuggestRequest, schema_index,
+};
+pub use update::{
+  DownloadOutcome, DownloadProgress, Downloaded, InstallHandoff, Manifest, ManifestError,
+  UpdateInfo, UpdateService, UpdateStatus, current_target, running_version,
 };
