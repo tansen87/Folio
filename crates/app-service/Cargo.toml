@@ -1,6 +1,6 @@
 [package]
 name = "app-service"
-version = "0.2.3"
+version = "0.1.0"
 description = "Folio service layer: commands promoted to plain methods (no IPC, no gpui)"
 edition = "2024"
 publish = false
