@@ -245,7 +245,9 @@ cargo clippy --workspace --all-targets -- -D warnings
   安装器启动成功才 `persist_session` + `save_settings` 后 `cx.quit()`;起不来就留在"已就绪"并打开所在文件夹.
   自动检查默认关闭(`AppSettings.auto_update`), 开启后启动 30 s 查一次、此后每 24 h;手动检查 30 s 内复用结果,
   失败 10 min 内不自动重试. `UPDATE_PUBKEY` 是编译期常量且已生成本仓库发布密钥;对应私钥只放 CI secret,
-  轮换密钥时要同步替换它并重签 `update.rs` 里的发布链路测试夹具.
+  轮换密钥时要同步替换它并重签 `update.rs` 里的发布链路测试夹具. 发布由 `.github/workflows/release.yml`
+  在推送 `v*` tag 时完成: NSIS 逐用户安装包 → minisign 签名(签名后用源码里的 `UPDATE_PUBKEY` 反验) →
+  `latest.json` → GitHub Release.
 - **通知只存运行期**: 错误与结果统一 `state.push_notice(level, message)`, 进 `AppState.notices`
   (新→旧, 最多 50 条); `AppRoot` 的状态观察者负责弹 5 秒底部 toast, 状态栏右侧铃铛打开历史面板.
   不要再调 Kit 的 `window.push_notification`, 也不要把通知写进 session.
