@@ -36,11 +36,11 @@ use crate::error::ServiceError;
 
 /// minisign public key of the release key (design 0007 §"清单与签名").
 ///
-/// Generated for this repository on 2026-12-05. The matching secret key belongs in the CI
-/// secret store (`FOLIO_MINISIGN_KEY`) and must never be committed. This stays a compile-time
-/// constant on purpose: a settings field or environment variable would let a modified config
-/// accept an arbitrary installer.
-pub const UPDATE_PUBKEY: &str = "RWQvub01DSPW57eNqN9chexnDiuJjnjCGGvu70OHrYKW1FUeuk8B3Nhf";
+/// Generated with the minisign CLI (0.12) on 2026-12-05. The matching secret key belongs in
+/// the CI secret store (`FOLIO_MINISIGN_KEY`) and must never be committed. This stays a
+/// compile-time constant on purpose: a settings field or environment variable would let a
+/// modified config accept an arbitrary installer.
+pub const UPDATE_PUBKEY: &str = "RWRseEmsYq0FKzyBOcPpGjUtHkFBidZHX1axjmHudXdBN8AnQE9ahcPG";
 
 /// Manifest endpoints, tried in order until one answers (design §"清单与签名").
 ///
@@ -1062,22 +1062,22 @@ mod tests {
   fn release_chain_fixture_verifies_with_the_bundled_key() {
     const RELEASE_FIXTURE: &[u8] = b"folio release chain fixture\n";
     const RELEASE_SIG: &str = concat!(
-      "untrusted comment: signature from Folio release key\n",
-      "RUQvub01DSPW55qdnJvV3ScKZxHqUdnvlrdyStp48I0EYenKEVXikajJOvZUQ7Daz2gx5PkrDG3OZftpJg6jpK5MbXfjl7EddQ8=\n",
-      "trusted comment: timestamp:1764979200\tfile:Folio_0.2.0_x64-setup.exe\n",
-      "9RrvjrDnG/ZKdftHiy5E9bHGxLniRAYcTtz5JvgJqmLzCou4v2LmbadAw3LKZaMLvTBhLH5K/0s+I5nCZXd0Bw==",
+      "untrusted comment: signature from minisign secret key\n",
+      "RURseEmsYq0FK4VRlR/Q/G1bIX1VP3ezo4FKfYacZBUmdwW1XuX3IgSgdKZjpzA+3ZtZnjp7AVVE93cOU1e8jkA/STqTRgXvVgc=\n",
+      "trusted comment: timestamp:1796437775\tfile:Folio_0.2.2_x64-setup.exe\thashed\n",
+      "XxYMZQCuSeJf69dawbq2BTSeY0xak9MaTtnufgtzSj24SC8/ZgnEQ7FvJhI0NvyeHx6t+654fpkyl1j5MX09CQ==",
     );
 
     // 1. The manifest a CI release would publish: the release signature and the platform key.
     let target = current_target();
     let manifest = Manifest::parse(
       serde_json::json!({
-        "version": "0.2.0",
+        "version": "0.2.2",
         "notes": "release chain fixture",
         "pub_date": "2026-12-05T00:00:00Z",
         "platforms": {
           (target): {
-            "url": "https://github.com/tansen87/folio/releases/download/v0.2.0/Folio_0.2.0_x64-setup.exe",
+            "url": "https://github.com/tansen87/folio/releases/download/v0.2.2/Folio_0.2.2_x64-setup.exe",
             "signature": RELEASE_SIG,
           }
         }
@@ -1093,7 +1093,7 @@ mod tests {
 
     // 2. The download + verification path with the bundled public key.
     let dir = tempfile::tempdir().expect("temp dir");
-    let path = dir.path().join("Folio_0.2.0_x64-setup.exe");
+    let path = dir.path().join("Folio_0.2.2_x64-setup.exe");
     let mut file = File::create(&path).expect("create the fixture");
     file.write_all(RELEASE_FIXTURE).expect("write the fixture");
     drop(file);

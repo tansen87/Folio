@@ -64,7 +64,8 @@ jobs:
           [IO.File]::WriteAllText($key, $env:FOLIO_MINISIGN_KEY)
 
           $installer = "installer\Folio_${env:VERSION}_x64-setup.exe"
-          & $minisign -S -s $key -m $installer -x "$installer.minisig"
+          # The CLI has no -W for signing; an unencrypted key takes an empty password on stdin.
+          "" | & $minisign -S -s $key -m $installer -x "$installer.minisig"
           if ($LASTEXITCODE -ne 0) { throw "minisign failed to sign the installer" }
 
           # Fail the release if the artifact does not verify against the bundled key.
