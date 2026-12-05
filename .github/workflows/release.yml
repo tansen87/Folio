@@ -68,8 +68,12 @@ jobs:
           "" | & $minisign -S -s $key -m $installer -x "$installer.minisig"
           if ($LASTEXITCODE -ne 0) { throw "minisign failed to sign the installer" }
 
-          # Fail the release if the artifact does not verify against the bundled key.
-          & $minisign -Vm $installer -x "$installer.minisig" -P "RWQvub01DSPW57eNqN9chexnDiuJjnjCGGvu70OHrYKW1FUeuk8B3Nhf"
+          # Fail the release if the artifact does not verify against the key the app ships with.
+          $update_rs = "crates\app-service\src\update.rs"
+          $match = Select-String -Path $update_rs -Pattern 'pub const UPDATE_PUBKEY: &str = "([^"]+)"'
+          if (-not $match) { throw "UPDATE_PUBKEY not found in $update_rs" }
+          $pubkey = $match.Matches[0].Groups[1].Value
+          & $minisign -Vm $installer -x "$installer.minisig" -P $pubkey
           if ($LASTEXITCODE -ne 0) { throw "the installer does not verify against UPDATE_PUBKEY" }
 
       - name: Write latest.json
