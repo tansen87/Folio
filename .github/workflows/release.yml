@@ -54,8 +54,11 @@ jobs:
             -OutFile $archive
           $tools = Join-Path $env:RUNNER_TEMP "minisign"
           Expand-Archive $archive -DestinationPath $tools -Force
+          # The zip ships both aarch64 and x64 builds; pick the one this runner can execute.
           $minisign = Get-ChildItem $tools -Recurse -Filter minisign.exe |
+            Where-Object { $_.FullName -notmatch 'aarch64|arm64' } |
             Select-Object -First 1 -ExpandProperty FullName
+          if (-not $minisign) { throw "no x64 minisign binary in the archive" }
 
           $key = Join-Path $env:RUNNER_TEMP "folio-minisign.key"
           [IO.File]::WriteAllText($key, $env:FOLIO_MINISIGN_KEY)
