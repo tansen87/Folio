@@ -81,6 +81,7 @@ pub enum Text {
   // ---------------------------------------------------------------- table view
   NoData,
   FloatPrecision,
+  FloatPrecisionRaw,
   SelectionFirst,
   PerPage,
   Refresh,
@@ -292,6 +293,8 @@ impl Text {
       (NoData, En) => "No data",
       (FloatPrecision, ZhHans) => "浮点精度",
       (FloatPrecision, En) => "Float precision",
+      (FloatPrecisionRaw, ZhHans) => "原始值",
+      (FloatPrecisionRaw, En) => "Raw values",
       (SelectionFirst, ZhHans) => "选区优先",
       (SelectionFirst, En) => "Selection first",
       (PerPage, ZhHans) => "每页",
@@ -457,7 +460,7 @@ impl Text {
 /// Nothing derives this automatically, so a new variant has to be added here too; the test
 /// `all_variants_are_listed_once` compares the length against a hand-counted constant, which
 /// at least fails loudly instead of silently skipping coverage.
-pub const ALL: [Text; 125] = [
+pub const ALL: [Text; 126] = [
   Text::Open,
   Text::New,
   Text::Import,
@@ -511,6 +514,7 @@ pub const ALL: [Text; 125] = [
   Text::DataSources,
   Text::NoData,
   Text::FloatPrecision,
+  Text::FloatPrecisionRaw,
   Text::SelectionFirst,
   Text::PerPage,
   Text::Refresh,

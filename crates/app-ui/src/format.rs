@@ -42,7 +42,7 @@ pub struct FormatConfig {
 impl Default for FormatConfig {
   fn default() -> Self {
     Self {
-      precision: 4,
+      precision: 2,
       beautify: true,
     }
   }

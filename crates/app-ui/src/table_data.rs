@@ -293,7 +293,7 @@ impl TableViewState {
       loading: false,
       error: None,
       beautify: true,
-      precision: 4,
+      precision: 2,
     }
   }
 
@@ -383,6 +383,27 @@ impl TableViewState {
       .as_ref()
       .map(OrderBy::to_sql)
       .unwrap_or_default()
+  }
+
+  /// The float setting as one value: `Some(digits)` rounds to that many decimals, `None` shows
+  /// the raw value. Rounding and the digit count are two fields because the old toolbar had a
+  /// switch *and* a number; the menu presents them as one choice.
+  pub fn float_precision(&self) -> Option<usize> {
+    self.beautify.then_some(self.precision)
+  }
+
+  /// Apply one float choice. `None` keeps the last digit count but stops rounding, so switching
+  /// back to a number of decimals does not silently reset it. Returns whether the setting
+  /// changed.
+  pub fn set_float_precision(&mut self, precision: Option<usize>) -> bool {
+    let (beautify, digits) = match precision {
+      Some(digits) => (true, digits),
+      None => (false, self.precision),
+    };
+    let changed = self.beautify != beautify || self.precision != digits;
+    self.beautify = beautify;
+    self.precision = digits;
+    changed
   }
 
   pub fn format_config(&self) -> crate::format::FormatConfig {
@@ -542,5 +563,31 @@ mod tests {
   fn empty_selection_is_empty_string() {
     let table = sample_table();
     assert_eq!(table.selection_as_csv(&[], &[0]), "");
+  }
+
+  /// The result-bar menu offers one float choice; these two fields carry it.
+  #[test]
+  fn float_precision_is_one_choice() {
+    let mut state = TableViewState::new_table("db", "t", None, "t");
+    assert_eq!(state.float_precision(), Some(2), "默认 2 位小数");
+    assert_eq!(state.format_config().precision, 2);
+
+    assert!(
+      !state.set_float_precision(Some(2)),
+      "默认档重复点击不算变化"
+    );
+    assert!(state.set_float_precision(Some(6)));
+    assert_eq!(state.float_precision(), Some(6));
+    assert!(state.format_config().beautify);
+
+    // 关掉截断后仍记住位数: 再选回 6 位时不会被悄悄重置成默认值.
+    assert!(state.set_float_precision(None));
+    assert_eq!(state.float_precision(), None);
+    assert!(!state.format_config().beautify);
+    assert_eq!(state.precision, 6);
+
+    assert!(!state.set_float_precision(None), "同一档重复点击不算变化");
+    assert!(state.set_float_precision(Some(6)));
+    assert_eq!(state.float_precision(), Some(6));
   }
 }

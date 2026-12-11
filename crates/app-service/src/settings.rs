@@ -254,7 +254,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
   fn default() -> Self {
     Self {
-      precision: 4,
+      precision: 2,
       table_font_family: "Consolas".into(),
       main_font_family: DEFAULT_MAIN_FONT.to_string(),
       table_render: "canvas".into(),
@@ -425,7 +425,8 @@ mod tests {
   #[test]
   fn defaults_match_tauri_values() {
     let s = AppSettings::default();
-    assert_eq!(s.precision, 4);
+    // Deliberate divergence from the Tauri build: floats show 2 decimals by default.
+    assert_eq!(s.precision, 2);
     assert_eq!(s.per_page, 500);
     assert_eq!(s.table_font_family, "Consolas");
     assert!(s.beautify);

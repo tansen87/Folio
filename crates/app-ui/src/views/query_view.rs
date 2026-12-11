@@ -968,34 +968,56 @@ impl QueryView {
           .xsmall()
           .icon(Icon::new(IconName::Ellipsis).size(px(14.)))
           .tooltip(locale.text(Text::More))
-          .dropdown_menu(move |menu, _, cx| {
+          .dropdown_menu(move |menu, window, cx| {
             let menu = menu.label(locale.text(Text::RowsPerPage)).separator();
             let menu = [100usize, 500, 1000].into_iter().fold(menu, |menu, n| {
               let view = more.clone();
               let checked = more.read(cx).per_page() == n;
               menu.item(
-                PopupMenuItem::new(SharedString::from(format!(
-                  "{}{}",
-                  if checked { "✓ " } else { "" },
-                  locale.rows_per_page_option(n)
-                )))
-                .on_click(move |_, _, cx: &mut App| {
-                  view.update(cx, |view, cx| view.set_per_page(n, cx));
-                }),
+                PopupMenuItem::new(SharedString::from(locale.rows_per_page_option(n)))
+                  .checked(checked)
+                  .on_click(move |_, _, cx: &mut App| {
+                    view.update(cx, |view, cx| view.set_per_page(n, cx));
+                  }),
               )
             });
-            let beautify_view = more.clone();
+
+            // Float precision is a *choice*, not a toggle: a bare "浮点精度" item gave no
+            // feedback (and nothing changes at all on integer/date results), so the current
+            // value is now the check mark of a submenu, like the language menu.
+            let precision_view = more.clone();
+            let current = more.read(cx).float_precision();
+            let menu = menu.separator().submenu(
+              locale.text(Text::FloatPrecision),
+              window,
+              cx,
+              move |menu, _, _| {
+                let mut menu = menu;
+                for digits in [2usize, 4, 6] {
+                  let view = precision_view.clone();
+                  let checked = current == Some(digits);
+                  menu = menu.item(
+                    PopupMenuItem::new(SharedString::from(locale.float_digits(digits)))
+                      .checked(checked)
+                      .on_click(move |_, _, cx: &mut App| {
+                        view.update(cx, |view, cx| view.set_float_precision(Some(digits), cx));
+                      }),
+                  );
+                }
+                let view = precision_view.clone();
+                menu.separator().item(
+                  PopupMenuItem::new(locale.text(Text::FloatPrecisionRaw))
+                    .checked(current.is_none())
+                    .on_click(move |_, _, cx: &mut App| {
+                      view.update(cx, |view, cx| view.set_float_precision(None, cx));
+                    }),
+                )
+              },
+            );
+
             let sql_view = more.clone();
             let export_view = more.clone();
             menu
-              .separator()
-              .item(
-                PopupMenuItem::new(locale.text(Text::FloatPrecision)).on_click(
-                  move |_, _, cx: &mut App| {
-                    beautify_view.update(cx, |view, cx| view.toggle_beautify(cx));
-                  },
-                ),
-              )
               .item(PopupMenuItem::new(locale.text(Text::ViewSql)).on_click(
                 move |_, window: &mut Window, cx: &mut App| {
                   sql_view.update(cx, |view, cx| view.open_sql_dialog(window, cx));

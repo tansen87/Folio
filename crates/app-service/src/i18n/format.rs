@@ -163,6 +163,15 @@ impl Locale {
     self.row_total(rows)
   }
 
+  /// Float precision option: `4 位小数` / `4 decimals`.
+  pub fn float_digits(self, digits: usize) -> String {
+    match self {
+      Self::ZhHans => format!("{digits} 位小数"),
+      Self::En if digits == 1 => "1 decimal".to_string(),
+      Self::En => format!("{digits} decimals"),
+    }
+  }
+
   /// Where the import will write: `目标库: /data/a.duckdb` / `Output: /data/a.duckdb`.
   pub fn target_db(self, path: &str) -> String {
     match self {
