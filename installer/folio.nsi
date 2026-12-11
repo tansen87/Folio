@@ -17,6 +17,9 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
+; Shared with the exe: `crates/folio/folio.rc` embeds the same file as resource id 1.
+!define MUI_ICON "..\crates\folio\icon\folio.ico"
+!define MUI_UNICON "..\crates\folio\icon\folio.ico"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"

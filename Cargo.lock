@@ -2356,6 +2356,7 @@ dependencies = [
  "app-ui",
  "arrow",
  "duckdb",
+ "embed-resource",
  "env_logger",
  "gpui-kit",
  "log",

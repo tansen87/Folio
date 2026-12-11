@@ -1,0 +1,6 @@
+// Windows resources for folio.exe.
+//
+// The numeric id matters: gpui-pre's Windows backend loads resource id 1 as the window
+// class icon (`load_icon` in `platform.rs`), and Explorer / the taskbar take the lowest
+// icon id as the application icon. Do not rename it to `IDI_ICON1` (id 101).
+1 ICON "icon/folio.ico"
