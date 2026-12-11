@@ -503,6 +503,10 @@ impl Render for UpdatePanel {
           .child(version),
       );
 
+    // One footer row: the set-once switch on the left, this phase's buttons hard right. The
+    // buttons used to get a row of their own above the divider, which made the panel grow taller
+    // (and the switch hop) as the state changed; the label gives up width first so the buttons
+    // never get pushed out of the 320 px panel by a longer translation.
     let footer = div()
       .mt(px(10.))
       .pt(px(9.))
@@ -531,9 +535,18 @@ impl Render for UpdatePanel {
           )
           .child(
             div()
+              .flex_1()
+              .min_w_0()
+              .truncate()
               .text_size(px(11.))
               .text_color(colors.muted)
               .child(locale.text(Text::AutoCheckOnStartup)),
+          )
+          .child(
+            gpui_kit::component::h_flex()
+              .flex_shrink_0()
+              .gap(px(6.))
+              .children(actions),
           ),
       );
 
@@ -553,13 +566,15 @@ impl Render for UpdatePanel {
       .shadow_lg()
       .child(header)
       .child(body)
-      .child(actions)
       .child(footer)
   }
 }
 
 impl UpdatePanel {
-  /// Title, right-hand version line, body and actions for the current phase.
+  /// Title, right-hand version line, body and the phase's buttons.
+  ///
+  /// The buttons come back unwrapped: `render` puts them in the footer row, to the right of the
+  /// "check on startup" switch, so the panel keeps one row of height per state.
   ///
   /// Kept as one match so the compiler forces every phase to answer all four slots.
   fn phase_content(
@@ -568,7 +583,7 @@ impl UpdatePanel {
     current: &str,
     colors: &PanelColors,
     cx: &mut Context<Self>,
-  ) -> (SharedString, SharedString, AnyElement, AnyElement) {
+  ) -> (SharedString, SharedString, AnyElement, Vec<AnyElement>) {
     let PanelColors {
       ink,
       muted,
@@ -590,15 +605,6 @@ impl UpdatePanel {
         .into_any_element()
     };
 
-    let actions = |buttons: Vec<AnyElement>| -> AnyElement {
-      gpui_kit::component::h_flex()
-        .justify_end()
-        .gap(px(6.))
-        .mt(px(12.))
-        .children(buttons)
-        .into_any_element()
-    };
-
     match &self.phase {
       UpdatePhase::Idle => (
         locale.text(Text::SoftwareUpdate).into(),
@@ -608,11 +614,11 @@ impl UpdatePanel {
           .text_color(muted)
           .child(locale.text(Text::UpdateIdleHint))
           .into_any_element(),
-        actions(vec![
+        vec![
           action_button("update-check", locale.text(Text::CheckNow), true)
             .on_click(cx.listener(|this, _, _, cx| this.check_now(cx)))
             .into_any_element(),
-        ]),
+        ],
       ),
 
       UpdatePhase::Checking => (
@@ -623,11 +629,11 @@ impl UpdatePanel {
           muted,
           div().child(locale.text(Text::Checking)).into_any_element(),
         ),
-        actions(vec![
+        vec![
           action_button("update-checking", locale.text(Text::Checking), false)
             .disabled(true)
             .into_any_element(),
-        ]),
+        ],
       ),
 
       UpdatePhase::UpToDate { at } => (
@@ -651,11 +657,11 @@ impl UpdatePanel {
             )
             .into_any_element(),
         ),
-        actions(vec![
+        vec![
           action_button("update-again", locale.text(Text::CheckAgain), false)
             .on_click(cx.listener(|this, _, _, cx| this.check_now(cx)))
             .into_any_element(),
-        ]),
+        ],
       ),
 
       UpdatePhase::Available(info) => {
@@ -664,7 +670,7 @@ impl UpdatePanel {
           .into();
         let mut content = gpui_kit::component::v_flex().gap(px(8.));
         content = content.child(row(
-          IconName::ArrowUpToLine,
+          IconName::RefreshCw,
           accent,
           div()
             .font_family(mono.clone())
@@ -688,7 +694,7 @@ impl UpdatePanel {
           locale.text(Text::UpdateFound).into(),
           version,
           content.into_any_element(),
-          actions(vec![
+          vec![
             action_button("update-later", locale.text(Text::Later), false)
               .on_click(cx.listener(|this, _, _, cx| this.set_open(false, cx)))
               .into_any_element(),
@@ -703,7 +709,7 @@ impl UpdatePanel {
               }
             }))
             .into_any_element(),
-          ]),
+          ],
         )
       }
 
@@ -732,7 +738,7 @@ impl UpdatePanel {
                 .child(locale.download_progress(*got, *total)),
             )
             .into_any_element(),
-          actions(vec![
+          vec![
             action_button(
               "update-cancel",
               if self.cancelling {
@@ -745,7 +751,7 @@ impl UpdatePanel {
             .disabled(self.cancelling)
             .on_click(cx.listener(|this, _, _, cx| this.cancel_download(cx)))
             .into_any_element(),
-          ]),
+          ],
         )
       }
 
@@ -780,14 +786,14 @@ impl UpdatePanel {
           locale.text(Text::SoftwareUpdate).into(),
           format!("v{}", info.version).into(),
           body.into_any_element(),
-          actions(vec![
+          vec![
             action_button("update-folder", locale.text(Text::OpenFolder), false)
               .on_click(cx.listener(|this, _, _, cx| this.reveal(cx)))
               .into_any_element(),
             action_button("update-install", locale.text(Text::InstallNow), true)
               .on_click(cx.listener(|this, _, _, cx| this.install(cx)))
               .into_any_element(),
-          ]),
+          ],
         )
       }
 
@@ -820,7 +826,7 @@ impl UpdatePanel {
           locale.text(failure.title()).into(),
           current.to_string().into(),
           body,
-          actions(buttons),
+          buttons,
         )
       }
     }

@@ -157,7 +157,9 @@
   .meter{margin:10px 0 4px;height:4px;border-radius:2px;background:var(--line-soft);overflow:hidden}
   .meter>i{display:block;height:100%;background:var(--brass);border-radius:2px}
   .meter-meta{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--ink-4)}
-  .upd-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px}
+  .upd-foot{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:9px;
+    border-top:1px solid var(--line-soft)}
+  .upd-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}
   .pbtn{height:26px;padding:0 10px;border:1px solid var(--line);background:var(--paper);
     border-radius:5px;font:500 11.5px var(--ui);color:var(--ink-2);cursor:default;white-space:nowrap}
   .pbtn:hover{background:var(--hover);color:var(--ink)}
@@ -165,8 +167,8 @@
   .pbtn.primary{background:var(--brass-solid);border-color:var(--brass-solid);color:#FBF7EE}
   .pbtn.primary:hover{background:var(--brass);border-color:var(--brass)}
   [data-theme="dark"] .pbtn.primary{color:#1B1A17}
-  .upd-check{display:flex;align-items:center;gap:6px;margin-top:10px;padding-top:9px;
-    border-top:1px solid var(--line-soft);font-size:11px;color:var(--ink-3)}
+  .upd-check{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:11px;
+    color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .upd-check .box{width:12px;height:12px;border:1px solid var(--ink-4);border-radius:3px;
     display:flex;align-items:center;justify-content:center;color:var(--brass)}
   .upd-check .box .i{width:9px;height:9px;stroke-width:2.4}
@@ -244,7 +246,7 @@
   <symbol id="i-caret" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5 9 4.5"/></symbol>
   <symbol id="i-languages" viewBox="0 0 24 24"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9A6 6 0 0 0 6.2 10.2 3.9 3.9 0 0 0 7 19Z"/></symbol>
-  <symbol id="i-upline" viewBox="0 0 24 24"><path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
   <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.5v.5"/></symbol>
@@ -329,7 +331,7 @@
           </div>
           <div class="drag"></div>
           <button class="theme-btn upd" type="button" title="检查更新">
-            <svg class="i"><use href="#i-upline"/></svg>
+            <svg class="i"><use href="#i-refresh"/></svg>
           </button>
           <button class="theme-btn lang" type="button" title="语言: 跟随系统">
             <svg class="i"><use href="#i-languages"/></svg>
@@ -356,25 +358,26 @@
     <div class="fact"><div class="v">320<small>px</small></div><div class="l">面板宽度,右缘对齐按钮</div></div>
   </div>
 
-  <p class="lede" style="margin-top:22px">图标用 Lucide 的 <code>arrow-up-to-line</code>(箭头抵住顶线),
-    含义是"这条线之上还有一个版本".它和"下载"划清界限的方式不是换个修饰,而是换掉整个动词方向:
-    下载是往<b>自己这边</b>取,更新是往<b>上一档</b>走.</p>
+  <p class="lede" style="margin-top:22px">图标用 Lucide 的 <code>refresh-cw</code>(两段弧线,各带一个箭头),
+    含义是"再去问一次":这个动作既不是"下载"(那是导出),也不是"上传"(标题栏里没有这种语义),
+    而是"把同一件事重新取一遍".16 px 下两段弧线加两个小箭头仍然分得开,不依赖小尺寸必糊的外框或密集笔画.</p>
   <ul class="legend">
-    <li><b>不用 <code>arrow-down-to-line</code></b>(上一稿):它就是"存到本地"的通用写法,
-      与导出按钮的 <code>download</code> 只差一条底线,在这个标题栏里会被读成"下载数据".
-      图标一旦和旁边的实际功能对不上,tooltip 也救不回来.</li>
+    <li><b>与表格工具栏的"刷新"同形,是有意的</b>:<code>RefreshCw</code> 在
+      <code>table_view.rs</code> / <code>query_view.rs</code> 里表示"重新查询",两处语义同源——
+      把数据再取一次.它们不同时出现在同一行(标题栏 vs 结果条),tooltip 各自说明对象,
+      所以共用字形不会被读成同一个按钮.</li>
+    <li><b>不用 <code>arrow-up-to-line</code> / <code>arrow-big-up</code> / <code>arrow-down-to-line</code></b>
+      (前几稿):"向上"和"向下"都在描述<b>文件流向</b>,而检查更新不流向任何地方;
+      细箭头抵住顶线在 16 px 里更像"置顶",加粗箭头又和表格的排序箭头撞车.</li>
     <li><b>不用 <code>circle-arrow-up</code></b>:16 px 下 20 px 直径的圆只剩 1 px 多一点的弧,
       1.5 描边糊成一团;它同时也是 <code>IconName::CircleArrowUp</code> 在"上传"语境里的常见替身.
       带外圈的箭头一律排除.</li>
-    <li><b>不用 <code>refresh-cw</code> / <code>rotate-cw</code></b>:那是表格工具栏的"刷新"
-      (<code>table_view.rs</code> / <code>query_view.rs</code>),在同一窗口里表示"重新查询".
-      同一个圆弧不能既刷新数据又查新版本.</li>
     <li><b>不用 <code>cloud-download</code></b>:<code>IconName::Cloud</code> 已被"跟随系统"主题占用
       (<code>app.rs</code> 的 <code>theme_icon</code>),标题栏里出现第二个云会被读成"主题的另一种状态".</li>
     <li><b>不用 <code>package</code> / <code>sparkles</code></b>:前者是"打包/依赖",后者是
       通用 AI 装饰.两个都与版本无关,后者还正是要避开的那种视觉习惯.</li>
     <li><b>检查中换成 <code>IconName::Loader</code></b>(Kit <code>Spinner</code> 的默认图标):
-      此时需要的是"在转",不是"再刷新一次".检查态的图标<b>不带铜色</b>——
+      此时需要的是"在转",而不是一个静止的环形箭头.检查态的图标<b>不带铜色</b>——
       铜色只标"有一个结果值得看",正在转的时候还没有结果.</li>
   </ul>
 
@@ -392,7 +395,7 @@
           </div>
           <div class="drag"></div>
           <button class="theme-btn upd" type="button" title="有新版本 0.2.0">
-            <svg class="i"><use href="#i-upline"/></svg>
+            <svg class="i"><use href="#i-refresh"/></svg>
             <span class="dot"></span>
           </button>
           <button class="theme-btn lang" type="button">
@@ -425,7 +428,9 @@
   <p class="lede" style="margin-bottom:16px">面板是 320×自适应 的弹层,锚在按钮左下(按钮右缘对齐面板右缘),
     宽度取 320 是为了让"正在下载 18.4 / 29.7 MB"这类一行放得下,同时不遮挡侧栏.
     七档状态全部落在同一个面板里,<b>不出现第二种容器</b>——除了第 6 节的安装确认对话框.
-    面板底部固定一条"启动时自动检查更新",任何状态下都在原位,不让开关随状态上下跳.</p>
+    面板底部是一条固定的底栏:<b>左边</b>"启动时自动检查更新"开关,<b>右边</b>是本档状态的按钮
+    (重新检查 / 下载并安装 / 取消 / 安装),按钮贴右缘.两者共用一行——按钮独占一行会让面板随状态长高,
+    开关也跟着上下跳;宽度不够时先让出的是文案(<code>truncate</code>),不是把按钮挤出面板.</p>
 
   <div class="states">
     <div class="state">
@@ -435,8 +440,10 @@
           <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
           <div class="upd-row">
             <div>点「检查更新」查看是否有新版本.</div></div>
-          <div class="upd-actions"><button class="pbtn primary" type="button">检查更新</button></div>
-          <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+          <div class="upd-foot">
+            <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn primary" type="button">检查更新</button></div>
+          </div>
         </div>
       </div>
     </div>
@@ -448,8 +455,10 @@
           <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
           <div class="upd-row"><svg class="i"><use href="#i-loader"/></svg>
             <div>正在检查…</div></div>
-          <div class="upd-actions"><button class="pbtn" type="button" disabled>检查中</button></div>
-          <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+          <div class="upd-foot">
+            <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button" disabled>检查中</button></div>
+          </div>
         </div>
       </div>
     </div>
@@ -461,8 +470,10 @@
           <div class="upd-head"><b>软件更新</b><span class="ver">v0.1.0</span></div>
           <div class="upd-row ok"><svg class="i"><use href="#i-check"/></svg>
             <div><b>已是最新版本</b><br>上次检查:2 分钟前</div></div>
-          <div class="upd-actions"><button class="pbtn" type="button">重新检查</button></div>
-          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+          <div class="upd-foot">
+            <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">重新检查</button></div>
+          </div>
         </div>
       </div>
     </div>
@@ -472,15 +483,15 @@
       <div class="sb">
         <div class="upd-panel">
           <div class="upd-head"><b>发现新版本</b><span class="ver">v0.1.0 → v0.2.0</span></div>
-          <div class="upd-row warn"><svg class="i"><use href="#i-upline"/></svg>
+          <div class="upd-row warn"><svg class="i"><use href="#i-refresh"/></svg>
             <div>Windows 安装包 · 29.7 MB · 2026-12-01</div></div>
           <div class="upd-note"><b>更新内容</b><br>侧栏支持按表名过滤;导出对话框记住上次格式;
             修复 CSV 首列为空时的类型推断错误.</div>
-          <div class="upd-actions">
-            <button class="pbtn" type="button">稍后</button>
-            <button class="pbtn primary" type="button">下载并安装</button>
+          <div class="upd-foot">
+            <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">稍后</button>
+            <button class="pbtn primary" type="button">下载并安装</button></div>
           </div>
-          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
         </div>
       </div>
     </div>
@@ -498,8 +509,10 @@
           <div class="upd-head"><b>正在下载 0.2.0</b><span class="ver">62%</span></div>
           <div class="meter"><i style="width:62%"></i></div>
           <div class="meter-meta"><span>18.4 / 29.7 MB</span><span>2.1 MB/s</span></div>
-          <div class="upd-actions"><button class="pbtn" type="button">取消</button></div>
-          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+          <div class="upd-foot">
+            <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">取消</button></div>
+          </div>
         </div>
       </div>
     </div>
@@ -511,11 +524,11 @@
           <div class="upd-head"><b>0.2.0 已就绪</b><span class="ver">签名已校验</span></div>
           <div class="upd-row ok"><svg class="i"><use href="#i-check"/></svg>
             <div>安装程序已下载并通过签名校验.<br>安装时 Folio 会退出.</div></div>
-          <div class="upd-actions">
-            <button class="pbtn" type="button">打开所在文件夹</button>
-            <button class="pbtn primary" type="button">立即安装</button>
+          <div class="upd-foot">
+            <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">打开所在文件夹</button>
+            <button class="pbtn primary" type="button">立即安装</button></div>
           </div>
-          <div class="upd-check on"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>启动时自动检查更新</div>
         </div>
       </div>
     </div>
@@ -527,14 +540,18 @@
           <div class="upd-head"><b>检查失败</b><span class="ver">v0.1.0</span></div>
           <div class="upd-row bad"><svg class="i"><use href="#i-alert"/></svg>
             <div><b>无法连接更新服务器</b><br>connection timed out after 8s</div></div>
-          <div class="upd-actions"><button class="pbtn" type="button">重试</button></div>
-        </div>
+          <div class="upd-foot">
+            <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">重试</button></div>
+          </div></div>
         <div class="upd-panel">
           <div class="upd-head"><b>安装包被拒绝</b><span class="ver">不安装</span></div>
           <div class="upd-row bad"><svg class="i"><use href="#i-alert"/></svg>
             <div><b>签名校验未通过</b><br>signature does not match the embedded key</div></div>
-          <div class="upd-actions"><button class="pbtn" type="button">打开下载页</button></div>
-        </div>
+          <div class="upd-foot">
+            <div class="upd-check"><span class="box"></span>启动时自动检查更新</div>
+            <div class="upd-actions"><button class="pbtn" type="button">打开下载页</button></div>
+          </div></div>
       </div>
     </div>
   </div>
@@ -560,8 +577,8 @@
         <td>与 <code>title-language</code> / <code>title-theme</code> 同一行代码形状:
           <code>Button::new("title-update").ghost().with_size(Medium).w(28).h(28)</code></td></tr>
       <tr><td class="k">图标</td><td class="n">16 px · stroke 1.5</td>
-        <td><code>IconName::ArrowUpToLine</code>;<code>Loader</code> 用于"检查中".
-          排除 Cloud / RefreshCw / Download / CircleArrowUp / Package(见上节)</td></tr>
+        <td><code>IconName::RefreshCw</code>;<code>Loader</code> 用于"检查中".
+          排除 ArrowUpToLine / ArrowBigUp / Cloud / Download / CircleArrowUp / Package(见上节)</td></tr>
       <tr><td class="k">图标组间距</td><td class="n">2 px × 2</td>
         <td>沿用 0006 定的 2 px,不新增数值;顺序是 更新 · 语言 · 主题</td></tr>
       <tr><td class="k">与右侧竖线</td><td class="n">10 px</td>
@@ -584,6 +601,9 @@
         <td>面板是"次级表面":比正文小 1 px,但结论行加 <code>font-weight 500</code> 抬回来</td></tr>
       <tr><td class="k">按钮(面板内)</td><td class="n">高 26 · padding 0 10 · r=5</td>
         <td>比标题栏的 28 矮 2 px,形成层级;主按钮铜底白字,次按钮纸底描边</td></tr>
+      <tr><td class="k">底栏</td><td class="n">1 行 · 上边 1 px 分隔线 · 间距 10/9</td>
+        <td>左开关右按钮,<b>动作不单独占一行</b>:<code>phase_content</code> 只返回按钮数组,
+          由 <code>render</code> 放进底栏;文案 <code>flex_1().truncate()</code>, 按钮 <code>flex_shrink_0</code></td></tr>
       <tr><td class="k">自动检查开关</td><td class="n">12 px 勾选框 + 11 px 文案</td>
         <td><code>Checkbox::new("update-auto").xsmall().checked(..).label(..)</code>:
           <code>XSmall</code> 的指示器是 <code>0.75rem</code>,即默认字号下的 12 px

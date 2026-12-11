@@ -1139,7 +1139,9 @@ impl AppRoot {
     let update_icon = if checking {
       IconName::Loader
     } else {
-      IconName::ArrowUpToLine
+      // RefreshCw: "take another look". It is deliberately the glyph the table toolbar uses for
+      // re-running a query - same verb, and the two never share a row (title bar vs result bar).
+      IconName::RefreshCw
     };
     let update_tooltip = match &update_phase {
       UpdatePhase::Available(info) => locale.update_available(
