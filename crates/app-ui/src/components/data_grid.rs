@@ -26,9 +26,10 @@ use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, ClickEvent, Context, Div, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+  App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
   MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
-  StatefulInteractiveElement as _, Styled as _, TextStyle, Window, WindowTextSystem, div, px,
+  StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, TextStyle, Window,
+  WindowTextSystem, div, px,
 };
 
 use app_service::Text;
@@ -36,6 +37,7 @@ use app_service::i18n::Locale;
 
 use crate::format::{FormatConfig, format_cell, is_numeric, type_label};
 use crate::table_data::{OrderBy, TableData};
+use crate::theme;
 use crate::tree_data::{DbNode, DbTree};
 
 /// Rows sampled when measuring a column width.
@@ -47,8 +49,18 @@ const WIDTH_SAMPLE_ROWS: usize = 64;
 /// Cells longer than this are pinned at the cap instead of being shaped (log / JSON columns).
 const WIDTH_SAMPLE_CHARS: usize = 96;
 
-/// Sum of the cell's left and right padding (`Size::Medium` = 8 + 8).
-const CELL_PADDING: f32 = 16.;
+/// Cell padding around a cell's content: `Size::Medium`, i.e. `Size::table_cell_padding`.
+///
+/// The table hands `render_td` a box that is already inset by this much, so anything painted
+/// with `inset_0` stops short of the cell's edges. The selection rectangle grows back out over
+/// the padding ([`CELL_PAD_X`] / [`CELL_PAD_Y`]); without that, a block of selected cells is one
+/// tinted tile per cell with the paper showing through the gutters, and its frame floats a few
+/// pixels inside the table's own bounds instead of lining up with the header band.
+const CELL_PAD_X: f32 = 8.;
+const CELL_PAD_Y: f32 = 4.;
+
+/// Sum of the cell's left and right padding.
+const CELL_PADDING: f32 = CELL_PAD_X * 2.;
 
 /// Fixed room for the header sort arrows.
 const SORT_ICON: f32 = 18.;
@@ -87,7 +99,12 @@ const INDEX_COL: usize = 0;
 /// friends), so every cell needs its own id. Two indices packed into one integer keeps that
 /// free of per-frame allocations, which matters at ~400 visible cells.
 fn cell_element_id(row_ix: usize, col_ix: usize) -> (&'static str, usize) {
-  ("grid-cell", (row_ix << 32) | (col_ix & 0xffff_ffff))
+  ("grid-cell", cell_index(row_ix, col_ix))
+}
+
+/// Row and column packed into one `usize`, for element ids that must be unique per cell.
+fn cell_index(row_ix: usize, col_ix: usize) -> usize {
+  (row_ix << 32) | (col_ix & 0xffff_ffff)
 }
 
 /// Character advance used to size the index gutter (Consolas 14 px is ~8.4).
@@ -270,25 +287,31 @@ impl DataGridDelegate {
 
   /// Tint and perimeter for one selected cell, painted **before** the cell's text.
   ///
-  /// Kit's own selected-cell overlay paints *above* the content (`table_active` has to stay
-  /// translucent because of it); this one is the first child, so the value stays fully
-  /// readable and the block can be tinted properly. Per-side borders mean the perimeter comes
-  /// out as one rectangle around the whole block - each cell draws only the edges that are on
-  /// the boundary - and `inset_0` keeps the 1 px from shifting any text.
+  /// Two things differ from Kit's own selected-cell overlay: this one is the first child (so the
+  /// value stays fully readable and the block can be tinted properly, while Kit's overlay sits
+  /// on top of the text), and it grows back over the cell padding so it reaches the cell's edges.
+  /// A block of cells therefore reads as one rectangle: the fills meet edge to edge, and per-side
+  /// borders mean the perimeter is drawn once, around the whole block, on the same lines as the
+  /// header band and the table's own bounds.
   fn selection_overlay(
     &self,
     selection: GridSelection,
     row_ix: usize,
     col_ix: usize,
     cx: &mut Context<TableState<Self>>,
-  ) -> Div {
-    let theme = cx.theme();
-    let (tint, edge) = (theme.table_active, theme.table_active_border);
+  ) -> impl IntoElement {
+    let (fill, edge) = (theme::selection_fill(cx), theme::selection_edge(cx));
 
     div()
+      // Identified so headless tests can compare the painted rectangle with the cell box.
+      .id(("grid-selection", cell_index(row_ix, col_ix)))
+      .test_support()
       .absolute()
-      .inset_0()
-      .bg(tint)
+      .top(px(-CELL_PAD_Y))
+      .bottom(px(-CELL_PAD_Y))
+      .left(px(-CELL_PAD_X))
+      .right(px(-CELL_PAD_X))
+      .bg(fill)
       .when(row_ix == selection.rows.0, |this| this.border_t_1())
       .when(row_ix == selection.rows.1, |this| this.border_b_1())
       .when(col_ix == selection.cols.0, |this| this.border_l_1())
@@ -348,6 +371,24 @@ impl DataGridDelegate {
   }
 
   fn release(&mut self) {
+    self.dragging = false;
+  }
+
+  /// Right click marks the cell it acts on.
+  ///
+  /// Outside the block it replaces the selection; inside it leaves the block alone, because the
+  /// menu copies whatever is selected. Kit used to draw a faint outline on the right-clicked cell
+  /// for this, but that outline comes from the cell overlay we switched off (see
+  /// `theme::selection_fill`), and a menu that acts on a cell nobody highlighted is a guess.
+  fn press_right(&mut self, row: usize, col: usize, cx: &mut Context<TableState<Self>>) {
+    if self
+      .selection
+      .is_some_and(|selection| selection.contains(row, col))
+    {
+      return;
+    }
+    // Same shape as a left press, minus the drag: the right button never grows a rectangle.
+    self.press(row, col, false, cx);
     self.dragging = false;
   }
 
@@ -607,7 +648,7 @@ impl TableDelegate for DataGridDelegate {
     let selected = self.selection.is_some_and(|selection| {
       selection.spans_all_rows(self.data.row_count()) && selection.contains(0, col_ix)
     });
-    let tint = cx.theme().table_active;
+    let fill = theme::selection_fill(cx);
 
     let body = match Self::data_col(col_ix).and_then(|data_ix| self.data.column_name(data_ix)) {
       // Index gutter header (`#`): no type of its own.
@@ -652,10 +693,23 @@ impl TableDelegate for DataGridDelegate {
       .flex()
       .items_center()
       .when(selected, |this| {
-        // An absolute overlay covers the whole cell, padding included (`inset_0` resolves
-        // against the cell's border box, not its content box), so the tint lines up with the
-        // selected cells below the header.
-        this.child(div().absolute().inset_0().bg(tint))
+        // The header is the one place the wash has to be poured from here, because the body
+        // cells' rectangle ends at the first row. It bleeds left over the cell padding and right
+        // past the sort-arrow lane, so the tint starts and ends on the column's own edges rather
+        // than on the label's box - a narrower floating tile in a band of equal-width cells was
+        // exactly what made a selected column look foreign. Overshooting on the right is
+        // harmless: the cell clips it (`overflow_hidden` in Kit's `render_cell`).
+        this.child(
+          div()
+            .id(("grid-header-fill", col_ix))
+            .test_support()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-CELL_PAD_X))
+            .right(px(-(CELL_PAD_X + SORT_ICON)))
+            .bg(fill),
+        )
       })
       .child(body)
       .on_click(cx.listener(move |table, _: &ClickEvent, _, cx| {
@@ -733,6 +787,11 @@ impl TableDelegate for DataGridDelegate {
 
     div()
       .id(cell_element_id(row_ix, col_ix))
+      // Fills the cell's content box: the selection rectangle grows back over the cell padding,
+      // so its size is `this box + padding`, which only adds up to the cell box when this element
+      // is as tall as the content area.
+      .w_full()
+      .h_full()
       .when_some(selected, |this, selection| {
         this.child(self.selection_overlay(selection, row_ix, col_ix, cx))
       })
@@ -746,6 +805,14 @@ impl TableDelegate for DataGridDelegate {
           table
             .delegate_mut()
             .press(row_ix, col_ix, event.modifiers.shift, cx);
+        }),
+      )
+      // Right click selects what it is about to act on, the way a desktop grid does; Kit's own
+      // right-click handler (which feeds `context_menu`) runs after this one.
+      .on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |table, _: &MouseDownEvent, _, cx| {
+          table.delegate_mut().press_right(row_ix, col_ix, cx);
         }),
       )
       // Dragging paints over the cells the pointer crosses, so each cell reports its own

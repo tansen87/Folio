@@ -104,11 +104,12 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.table_head_foreground = hsl(41., 9., 40.);
   c.table_even = hsl(0., 0., 100.);
   c.table_hover = hsl(43., 40., 97.);
-  // A tint, not a surface: Kit paints the selected cell as a full-cover overlay *above* the
-  // cell's content, so an opaque value erases the value you just clicked. Same reason Kit's
-  // own theme pipeline caps this one at 0.2. The brass border is what carries the selection.
-  c.table_active = hsla_pct(34., 53., 39., 0.16);
-  c.table_active_border = hsl(34., 53., 39.);
+  // Kit's own cell selection is switched off: it paints the cell it *thinks* is selected as a
+  // full-cover overlay above the text, which cannot express a block and keeps drawing a box
+  // around the last-clicked cell after a row/column/page selection. `data_grid` owns the whole
+  // rectangle instead - see `selection_fill` / `selection_edge` below.
+  c.table_active = Hsla::transparent_black();
+  c.table_active_border = Hsla::transparent_black();
   c.table_row_border = hsl(40., 28., 93.);
   c.table_foot = hsl(43., 41., 98.);
 
@@ -209,10 +210,10 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c.table_head_foreground = hsl(240., 4.8, 95.9);
   c.table_even = hsl(216., 5., 20.);
   c.table_hover = hsl(216., 5., 23.);
-  // Same overlay rule as the light palette: the selected cell's fill is painted above the
-  // text, so it can only be a tint.
-  c.table_active = hsla_pct(36., 60., 55., 0.22);
-  c.table_active_border = hsl(0., 0., 98.);
+  // Same rule as the light palette: Kit's above-the-text overlay is off, the grid paints its
+  // own rectangle below the text.
+  c.table_active = Hsla::transparent_black();
+  c.table_active_border = Hsla::transparent_black();
   c.table_row_border = hsl(240., 3.7, 22.);
   c.table_foot = hsl(240., 5.9, 14.);
 
@@ -409,6 +410,25 @@ pub fn marker(cx: &App) -> Hsla {
   cx.theme().sidebar_primary
 }
 
+/// Fill under a selected block of grid cells.
+///
+/// A wash, not a surface: it is painted below the text and can cover a whole page, so it has
+/// to stay light enough that the grid still reads as paper - the 1 px frame ([`selection_edge`])
+/// is what carries the selection. `ThemeColor::table_active` cannot do this job: Kit paints it
+/// *above* the text and only for a single cell.
+///
+/// Dark needs more alpha for the same read, because the same brass over a dark canvas
+/// disappears faster than over white.
+pub fn selection_fill(cx: &App) -> Hsla {
+  let alpha = if is_dark(cx) { 0.16 } else { 0.1 };
+  marker(cx).opacity(alpha)
+}
+
+/// The 1 px perimeter of a selected block: the same brass as every other "you are here" mark.
+pub fn selection_edge(cx: &App) -> Hsla {
+  marker(cx)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -418,39 +438,66 @@ mod tests {
     assert_ne!(light_colors().background, dark_colors().background);
   }
 
-  /// Clicking a cell must not erase it.
+  /// Kit's own cell selection must be invisible.
   ///
-  /// Kit paints the selected cell as an absolute overlay **above** the cell's own content
-  /// (`table/state.rs`: `.child(measure_render_td(..)).when(is_cell_selected, |this|
-  /// this.child(div().absolute().inset_0().bg(tokens.table_active)))`). An opaque
-  /// `table_active` therefore covers the value - the cell looked empty after a click. Kit's
-  /// own theme caps this token at 0.2 for the same reason; the palette must not hand it a
-  /// solid colour.
+  /// `table/state.rs` wraps every cell in `.child(measure_render_td(..)).when(is_cell_selected,
+  /// |this| this.child(div().absolute().inset_0().bg(table_active).border_1()
+  /// .border_color(table_active_border)))` - an overlay painted **above** the cell's text, for
+  /// one cell only. Folio's grid paints its own rectangle below the text (a block, with one
+  /// perimeter), so Kit's version has to stay invisible: a fill doubles the wash on the anchor
+  /// cell, and the border leaves a stray brass box on the last-clicked cell after the user
+  /// selects a whole row, column or page.
   #[test]
-  fn the_cell_selection_tint_never_hides_the_value() {
+  fn kit_cell_overlay_is_switched_off() {
     for (name, colors) in [("light", light_colors()), ("dark", dark_colors())] {
-      assert!(
-        colors.table_active.a <= 0.25,
-        "{name}: table_active 必须半透明, 否则选中的单元格会被自己的选中底色盖住 (alpha {})",
-        colors.table_active.a
+      assert_eq!(
+        colors.table_active.a, 0.,
+        "{name}: table_active 必须完全透明, 否则锚点格会叠出第二层底色"
+      );
+      assert_eq!(
+        colors.table_active_border.a, 0.,
+        "{name}: table_active_border 必须完全透明, 否则整列/整页选中后还留着一个孤立的框"
       );
     }
   }
 
-  /// The palette is re-projected onto `theme.tokens` by hand after `Theme::change`, and that
-  /// re-projection is what bypassed Kit's alpha cap: check the *live* token, not just the
-  /// palette constant.
+  /// `apply()` re-projects the palette onto `theme.tokens` by hand after `Theme::change`;
+  /// check the *live* token, not just the palette constant.
   #[gpui_kit::test]
-  fn the_live_token_keeps_the_cell_tint_translucent(cx: &mut gpui_kit::TestAppContext) {
+  fn the_live_tokens_keep_the_kit_overlay_off(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
       // `Theme::change` reads the theme registry global, installed by `app_ui::init`.
       crate::init(cx);
       apply(ThemePreference::Light, None, cx);
-      let alpha = cx.theme().tokens.table_active.color.a;
-      assert!(
-        alpha <= 0.25,
-        "重新投影 tokens 时不能把 table_active 变回实色, 否则点谁谁消失 (alpha {alpha})"
+      assert_eq!(
+        cx.theme().tokens.table_active.color.a,
+        0.,
+        "重新投影 tokens 时不能把 Kit 的单元格覆盖层放出来"
       );
+      assert_eq!(cx.theme().tokens.table_active_border.color.a, 0.);
+    });
+  }
+
+  /// The grid's own selection: a wash that a whole page can live under, framed by brass.
+  #[gpui_kit::test]
+  fn the_selection_wash_is_a_tint_framed_by_brass(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+      crate::init(cx);
+      for preference in [ThemePreference::Light, ThemePreference::Dark] {
+        apply(preference, None, cx);
+        let fill = selection_fill(cx);
+        let edge = selection_edge(cx);
+        assert!(
+          (0.05..=0.2).contains(&fill.a),
+          "选区底色要是薄薄一层({:?}): 太淡看不出来, 太浓整页铺上就成了一块色板",
+          fill.a
+        );
+        assert_eq!(edge.a, 1., "选区边框必须实色, 它是选区的唯一硬信号");
+        assert!(
+          (fill.h * 360. - edge.h * 360.).abs() < 1.,
+          "底色和边框必须是同一支铜色, 否则选区自己就有两套语言"
+        );
+      }
     });
   }
 

@@ -21,7 +21,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::pagination::Pagination as PaginationBar;
 use gpui_kit::component::table::{DataTable, TableState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, FocusableExt as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -481,7 +481,7 @@ impl Render for TableView {
           }))
           // The header stacks the column name over its type, so it needs more than the body
           // row's 32 px; without this the type line is clipped by the header cell.
-          .child(DataTable::new(&self.state).header_row_height(HEADER_ROW_HEIGHT)),
+          .child(self.grid()),
       )
       .when_some(self.view.error.clone(), |this, err| {
         // In a query result the error is QueryView's error block; repeating it here would
@@ -502,6 +502,21 @@ impl Render for TableView {
 }
 
 impl TableView {
+  /// The grid element, with every flag this view pins.
+  ///
+  /// Split out of `render` so the headless tests can read the flags back: Kit's focus ring only
+  /// exists inside Kit's own render pass, so there is no id to look for.
+  ///
+  /// `focus_ring(false)`: Kit draws the ring as a brass band *outside* the table's border, gated
+  /// on "the last input was a keyboard". `Ctrl-C` is the grid's only keyboard gesture and the
+  /// selection rectangle already shows where it will land, so the ring only ever appeared as a
+  /// frame materialising around the whole table on a keypress - noise, not information.
+  pub fn grid(&self) -> DataTable<DataGridDelegate> {
+    DataTable::new(&self.state)
+      .header_row_height(HEADER_ROW_HEIGHT)
+      .focus_ring(false)
+  }
+
   fn render_toolbar(
     &self,
     start: usize,

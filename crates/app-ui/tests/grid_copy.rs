@@ -21,6 +21,7 @@ use app_ui::state::AppState;
 use app_ui::table_data::TableViewState;
 use app_ui::views::table_view::TableView;
 use gpui_kit::base::test_support;
+use gpui_kit::component::FocusableExt as _;
 use gpui_kit::{
   AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton,
   ParentElement as _, Pixels, Render, Styled as _, VisualTestContext, Window, div, point, px,
@@ -54,11 +55,18 @@ fn seed_db(dir: &tempfile::TempDir) -> DialectPayload {
 }
 
 fn open(cx: &mut gpui_kit::TestAppContext) -> &mut VisualTestContext {
+  open_with_view(cx).1
+}
+
+/// [`open`], plus the `TableView` entity: some assertions read flags off the view itself.
+fn open_with_view(
+  cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<TableView>, &mut VisualTestContext) {
   cx.update(app_ui::init);
   let dir = tempfile::tempdir().unwrap();
   let payload = seed_db(&dir);
 
-  let (_root, cx) = cx.add_window_view(move |window, cx| {
+  let (root, cx) = cx.add_window_view(move |window, cx| {
     let app: Entity<AppState> = cx.new(AppState::new);
     let db_id = app.update(cx, |state, cx| state.open_source(payload, cx));
     let state = TableViewState::new_query(&db_id, "select * from t", true, "结果");
@@ -69,7 +77,8 @@ fn open(cx: &mut gpui_kit::TestAppContext) -> &mut VisualTestContext {
     Harness { view }
   });
   cx.run_until_parked();
-  cx
+  let view = cx.update(|_, cx| root.read(cx).view.clone());
+  (view, cx)
 }
 
 /// Element id of a grid cell as `test_support` prints it.
@@ -254,4 +263,33 @@ fn dragging_across_cells_copies_the_block(cx: &mut gpui_kit::TestAppContext) {
     "拖选两行一列应复制这两行"
   );
   let _ = (px(0.), point(px(0.), px(0.)));
+}
+
+/// `Ctrl-C` must not frame the whole table.
+///
+/// Kit's `DataTable` draws a focus ring as soon as the table is focused **and** the last input
+/// was a keyboard - so the first key pressed in the grid materialised a brass band around the
+/// entire table. The grid's only keyboard gesture is `Ctrl-C`, and the selection rectangle
+/// already says where the copy will land, so the ring is noise on every copy. Pinned on the flag
+/// (`TableView::grid`) because the ring only exists inside Kit's own render pass: it leaves no
+/// element id a headless test could look for.
+#[gpui_kit::test]
+fn ctrl_c_does_not_frame_the_table(cx: &mut gpui_kit::TestAppContext) {
+  let (view, cx) = open_with_view(cx);
+
+  let cell = bounds_of(cx, &cell_id(0, 1));
+  let center = point(
+    cell.origin.x + cell.size.width / 2.,
+    cell.origin.y + cell.size.height / 2.,
+  );
+  cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  assert!(
+    !cx.update(|_, cx| view.read(cx).grid().is_focus_ring_enabled()),
+    "结果表不该画 Kit 的焦点环: 按 Ctrl-C 时它会在整张表外面闪一圈铜色框"
+  );
 }

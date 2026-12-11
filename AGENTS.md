@@ -6,9 +6,11 @@
 > 校准时间: 2026-12-05 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
 > + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」
 > + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」
-> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」+ 未提交的「结果表多选与 Ctrl-C 复制 CSV」·
+> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」+ 未提交的「结果表多选与 Ctrl-C 复制 CSV」
+> + 未提交的「结果表选区改成铺满单元格的铜色薄罩 + 1 px 框, 并关掉 Kit 的单元格覆盖层(右键改为跟手选中)」
+> + 未提交的「关掉结果表的焦点环(按 Ctrl-C 时整张表外会闪一圈铜色框)」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(259 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(266 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -237,9 +239,18 @@ cargo clippy --workspace --all-targets -- -D warnings
   `Ctrl-C` **只能**绑在 Kit 的 `DataTable` key context 上(`lib.rs`): 全局无谓词绑定会盖过
   编辑器自己的 Ctrl-C(与 `Ctrl-Enter` 同一个道理), 所以单元格按下时必须
   `window.focus(table.focus_handle(cx))`, 否则表格没焦点、按键不生效.
-  选区底色是**画在文字下面**的(第一个子节点 + `absolute().inset_0()`), 与 Kit 自己那层盖在文字
-  上面的覆盖层相反; Kit 仍会给「它认为选中的那格」叠一层 16% 罩(见 §7.11), 叠一起只是略深一点.
-  回归用例: `tests/grid_copy.rs`(真实指针 + 真实按键 + 读剪贴板).
+  选区底色是**画在文字下面**的(第一个子节点), 与 Kit 自己那层盖在文字上面的覆盖层相反——所以
+  Kit 的单元格覆盖层被彻底关掉了(`table_active` / `table_active_border` 全透明, 见 §7.11):
+  它还只在「最后一次点过的那一格」上画一个框, 整列/整页选中之后那个孤立的框就成了画面里最刺眼的东西.
+  底色与边框是 `theme::selection_fill` / `selection_edge`(同一支铜色, 浅色 10% / 深色 16% 的薄罩 +
+  1 px 铜色框), 并且**铺满整个单元格**: 底色画在单元格的内容盒里, 必须用
+  `top/bottom(px(-CELL_PAD_Y))`、`left/right(px(-CELL_PAD_X))` 往外长回内边距, 否则一格一块、
+  格间露出纸色, 边框也落在表格内侧 8 px 处(这就是「选中时和界面不协调」的根因).
+  表头底色同样往外铺(左边 8 px, 右边还要盖过排序箭头那条道), 由单元格的 `overflow_hidden` 收边.
+  右键会把选区挪到指针所在的那一格(已在选区内则保持整块): Kit 原本用 `right_clicked_cell` 画的那圈
+  淡框随覆盖层一起没了, 而菜单必须让人看见它要对哪一格动手.
+  回归用例: `tests/grid_copy.rs`(真实指针 + 真实按键 + 读剪贴板)与
+  `tests/grid_selection.rs`(底色铺满单元格 / 相邻格无缝 / 表头铺满整列 / 右键跟手).
 - **错误分类在类型上**: `datasource` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
   `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
 - **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.
@@ -327,16 +338,18 @@ cargo clippy --workspace --all-targets -- -D warnings
 11. **改 `theme.colors` 不会自动更新 `theme.tokens`**: TabBar、按钮等组件读的是 token, 改完颜色必须
     `theme.tokens = ThemeTokens::from(&theme.colors)`; 另外 `ThemeConfig` 的颜色只认十六进制/命名色, 
     写成 `hsl(...)` 会被 `try_parse_color` 静默拒绝并回退到 Kit 默认主题(深色会变成近黑).
-    **`table_active` / `list_active` / `selection` 必须是半透明的**: Kit 把「选中的单元格」画成盖在内容
-    **上面**的绝对定位覆盖层, 实色会把刚点中的值整个盖掉(点谁谁空白). Kit 自己的主题管线为此把
-    `table_active` 的 alpha 卡在 0.2, 而我们手动重建 tokens 绕过了那道夹紧, 所以调色板里就得写
-    `hsla_pct(…, 0.16)` 这种透明值, 选中状态交给 1 px 边框表达. 回归用例:
-    `theme::tests::the_cell_selection_tint_never_hides_the_value` 与
-    `the_live_token_keeps_the_cell_tint_translucent`(后者查的是 `apply()` 之后真正生效的 token).
+    **`list_active` / `selection` 必须是半透明的**: Kit 会把 `list_active` 当底色铺在条目上,
+    实色会盖掉内容. 而 `table_active` / `table_active_border` 在本仓库是**全透明**的: Kit 把它画成
+    盖在单元格文字**上面**的绝对定位覆盖层, 且只画「最后一次点过的那一格」, 与我们的矩形选区
+    天然冲突(锚点格叠出第二层底色 + 整列/整页选中后还留一个孤立的框). 选区真正用的颜色在
+    `theme::selection_fill`(铜色 10% / 深色 16%)与 `theme::selection_edge`, 由 `data_grid` 自绘.
+    回归用例: `theme::tests::kit_cell_overlay_is_switched_off`、
+    `the_live_tokens_keep_the_kit_overlay_off`(查 `apply()` 之后真正生效的 token)与
+    `the_selection_wash_is_a_tint_framed_by_brass`.
 12. **Kit 的 `DataTable` 没有多选、没有 Ctrl-C**: `TableSelection` 只有 `Row/Column/Cell` 三选一,
     也没有区间选择与剪贴板动作, `cell_selectable` 只负责「一格」和它的键盘导航. 多选/复制必须自己
-    实现(见 §5 的选区那条); 另外 Kit 的选中单元格是**盖在内容上面**画的, 所以主题里
-    `table_active` 必须是半透明(见 §7.11), 而我们自己的选区底色画在文字下面.
+    实现(见 §5 的选区那条); 另外 Kit 的选中单元格是**盖在内容上面**画的, 所以它的那套 token 在本仓库
+    是全透明的, 我们自己的选区底色画在文字下面.
 13. **`gpui-kit` 0.11 的 `Tab` 有 `icon` 时只画图标**: `label` 会被丢掉, 标签变成无名方块;要文字就不要设 icon.
 14. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
     `folio` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
@@ -350,6 +363,12 @@ cargo clippy --workspace --all-targets -- -D warnings
     "查 + 建 + 插"(否则同一 key 会拿到两个对象、两把锁). 别把锁挪进 `connect()`, 也别在持锁时再调
     `self.query`(`show_column` 就是为此刻意内联查询的). 回归用例: `app-service/tests/integration_duckdb.rs`
     的 `concurrent_readers_share_one_file`.
+16. **Kit 的 `DataTable` 默认会画焦点环**: 条件是「表格有焦点 + 上一次输入是键盘」(`window.last_input_was_keyboard()`),
+    画法是在表格外面再贴一圈 `theme.ring` 的 3 px 带子(`styled::focus_ring`), 也就是结果表按一下
+    `Ctrl-C` 就整张表外面闪一圈铜色框——看着像动效故障. 结果表的唯一键盘手势就是 Ctrl-C, 而选区矩形
+    已经说明了它要对哪里动手, 所以 `TableView::grid()` 统一 `.focus_ring(false)`. 回归用例
+    `tests/grid_copy.rs::ctrl_c_does_not_frame_the_table`(焦点环只活在 Kit 自己的 render 里,
+    无 id 可查, 所以钉的是那个 flag).
 
 ## 8. 文档地图(按需读, 不要通读 1300 行)
 
