@@ -86,6 +86,7 @@ pub enum Text {
   PerPage,
   Refresh,
   Copy,
+  Copied,
   FloatPrecisionTruncated,
   FloatPrecisionExact,
   Querying,
@@ -303,6 +304,8 @@ impl Text {
       (Refresh, En) => "Refresh",
       (Copy, ZhHans) => "复制",
       (Copy, En) => "Copy",
+      (Copied, ZhHans) => "复制成功",
+      (Copied, En) => "Copied",
       (FloatPrecisionTruncated, ZhHans) => "浮点精度: 已按设置截断",
       (FloatPrecisionTruncated, En) => "Floats rounded to the precision setting",
       (FloatPrecisionExact, ZhHans) => "浮点精度: 显示原始值",
@@ -460,7 +463,7 @@ impl Text {
 /// Nothing derives this automatically, so a new variant has to be added here too; the test
 /// `all_variants_are_listed_once` compares the length against a hand-counted constant, which
 /// at least fails loudly instead of silently skipping coverage.
-pub const ALL: [Text; 126] = [
+pub const ALL: [Text; 127] = [
   Text::Open,
   Text::New,
   Text::Import,
@@ -519,6 +522,7 @@ pub const ALL: [Text; 126] = [
   Text::PerPage,
   Text::Refresh,
   Text::Copy,
+  Text::Copied,
   Text::FloatPrecisionTruncated,
   Text::FloatPrecisionExact,
   Text::Querying,

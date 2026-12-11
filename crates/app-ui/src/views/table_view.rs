@@ -610,7 +610,6 @@ impl TableView {
     let Some(sql) = self.view.data.sql.clone() else {
       return;
     };
-    let locale = self.app.read(cx).locale;
 
     // Fit the content, up to the old 420 px ceiling (16 rows at the editor's line height).
     let rows = sql.lines().count().clamp(3, 16);
@@ -620,10 +619,12 @@ impl TableView {
         .default_value(sql.clone())
     });
     let copy_text: SharedString = sql.into();
+    let app = self.app.clone();
+    let copy_button = cx.new(|_| CopyButton::new(app, copy_text));
 
     window.open_dialog(cx, move |dialog, _, _| {
       let body = body.clone();
-      let copy_text = copy_text.clone();
+      let copy_button = copy_button.clone();
       dialog
         .title("SQL")
         .w(px(720.))
@@ -633,14 +634,7 @@ impl TableView {
             .gap_2()
             .justify_end()
             .w_full()
-            .child(
-              Button::new("copy-sql")
-                .small()
-                .label(locale.text(Text::Copy))
-                .on_click(move |_, _, cx| {
-                  cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_text.to_string()));
-                }),
-            ),
+            .child(copy_button),
         )
     });
   }
@@ -959,6 +953,62 @@ fn table_expression_for(table: &str) -> String {
   }
 }
 
+/// The "view SQL" dialog's copy button.
+///
+/// A separate entity, not a flag read during render: the dialog's builder re-runs every frame but
+/// owns no state, so only an entity can `cx.notify()` itself and undo the label on a timer.
+struct CopyButton {
+  app: Entity<AppState>,
+  text: SharedString,
+  copied: bool,
+}
+
+impl CopyButton {
+  fn new(app: Entity<AppState>, text: SharedString) -> Self {
+    Self {
+      app,
+      text,
+      copied: false,
+    }
+  }
+
+  fn copy(&mut self, cx: &mut Context<Self>) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(self.text.to_string()));
+    self.copied = true;
+    cx.notify();
+
+    // Feedback only: if the dialog is gone the update fails and there is nothing left to undo.
+    cx.spawn(async move |this, cx| {
+      cx.background_executor()
+        .timer(Duration::from_millis(2000))
+        .await;
+      let _ = this.update(cx, |this, cx| {
+        if this.copied {
+          this.copied = false;
+          cx.notify();
+        }
+      });
+    })
+    .detach();
+  }
+}
+
+impl Render for CopyButton {
+  fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    let locale = self.app.read(cx).locale;
+    // `min_w` keeps the footer from shifting when the label grows for a second and a half.
+    Button::new("copy-sql")
+      .small()
+      .min_w(px(72.))
+      .label(locale.text(if self.copied {
+        Text::Copied
+      } else {
+        Text::Copy
+      }))
+      .on_click(cx.listener(|this, _, _, cx| this.copy(cx)))
+  }
+}
+
 /// Origin marker for sort requests, so the outer layer can tell header clicks from toolbar buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortSource {
@@ -969,4 +1019,37 @@ pub enum SortSource {
 /// Entry point for pin operations (shared by toolbar and context menu).
 pub fn apply_pin(delegate: &mut DataGridDelegate, column: &str, side: PinSide) {
   delegate.toggle_pin(column, side);
+}
+
+#[cfg(test)]
+mod tests {
+  use super::CopyButton;
+  use crate::state::AppState;
+  use std::time::Duration;
+
+  use gpui_kit::{AppContext as _, SharedString, TestAppContext};
+
+  /// Copy confirms itself, then gets out of the way: the label is the only feedback the dialog
+  /// has, so it has to come back on its own (no click to dismiss, no second dialog).
+  #[gpui_kit::test]
+  fn the_copy_button_confirms_then_resets(cx: &mut TestAppContext) {
+    let app = cx.update(|cx| cx.new(AppState::new));
+    let button = cx.update(|cx| cx.new(|_| CopyButton::new(app, SharedString::from("select 1"))));
+    assert!(!button.read_with(cx, |button, _| button.copied));
+
+    cx.update(|cx| button.update(cx, |button, cx| button.copy(cx)));
+    assert!(
+      button.read_with(cx, |button, _| button.copied),
+      "点完复制必须立刻变成「复制成功」"
+    );
+
+    // Timers only fire once the test clock reaches them; `run_until_parked` alone does not move
+    // it past a 1.5 s wait.
+    cx.executor().advance_clock(Duration::from_millis(1600));
+    cx.run_until_parked();
+    assert!(
+      !button.read_with(cx, |button, _| button.copied),
+      "提示是临时的, 定时器走完要自己换回「复制」"
+    );
+  }
 }
