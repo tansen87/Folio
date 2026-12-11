@@ -340,7 +340,7 @@ impl Text {
       (SqlPlaceholder, En) => "Leave empty to use the current result's SQL",
       (FilePath, ZhHans) => "文件路径",
       (FilePath, En) => "File path",
-      (SqlOptional, ZhHans) => "SQL(可选, 留空用当前结果)",
+      (SqlOptional, ZhHans) => "SQL (可选, 留空用当前结果)",
       (SqlOptional, En) => "SQL (optional)",
       (FormatLabel, ZhHans) => "格式",
       (FormatLabel, En) => "Format",

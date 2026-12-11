@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use app_service::sql_format::SqlFormatter;
-use app_service::{DbService, QueryResult};
+use app_service::{DbService, ExportFormat, QueryResult, SEPARATOR_VALUES};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -649,7 +649,7 @@ impl TableView {
   /// `cx.new` inside the builder would hand out a new `InputState` on every repaint and lose
   /// what the user typed, so the state is built first and moved into the closure.
   pub fn open_export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    use app_service::{ExportFormat, SEPARATOR_VALUES};
+    use gpui_kit::component::IndexPath;
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::component::input::TextareaState;
     use gpui_kit::component::select::{SearchableVec, Select, SelectState};
@@ -678,34 +678,18 @@ impl TableView {
         .default_value(initial_sql.clone())
     });
     let format_select = cx.new(|cx| {
-      let items = SearchableVec::new(
-        [ExportFormat::Csv, ExportFormat::Parquet, ExportFormat::Xlsx]
-          .into_iter()
-          .map(|format| format.as_str().to_string())
-          .collect::<Vec<_>>(),
-      );
-      SelectState::new(items, None, window, cx)
+      let items = SearchableVec::new(export_format_items());
+      // CSV is preselected: it matches the suggested file name and is the only format with a
+      // second field, so "type the path, press 导出" works without opening a dropdown.
+      SelectState::new(items, Some(IndexPath::default()), window, cx)
     });
     // Values come from the service layer; their names are UI text (design 0006 §6). Built
     // outside `cx.new` because the builder must not capture `self`.
-    let separator_items: Vec<String> = {
-      let locale = self.app.read(cx).locale;
-      let labels = [
-        Text::SeparatorComma,
-        Text::SeparatorPipe,
-        Text::SeparatorSemicolon,
-        Text::SeparatorCaret,
-        Text::SeparatorTab,
-      ];
-      SEPARATOR_VALUES
-        .iter()
-        .zip(labels)
-        .map(|(value, key)| format!("{value}\u{1}{}", locale.text(key)))
-        .collect()
-    };
+    let separator_items = export_separator_items(locale);
     let separator_select = cx.new(|cx| {
       let items = SearchableVec::new(separator_items);
-      SelectState::new(items, None, window, cx)
+      // Comma is the CSV default, so it comes preselected too.
+      SelectState::new(items, Some(IndexPath::default()), window, cx)
     });
 
     // Focus once: only the first build focuses the path input.
@@ -739,6 +723,9 @@ impl TableView {
         .w(px(680.))
         .content(move |content, _, cx| {
           let muted = cx.theme().muted_foreground;
+          // The separator only means something for CSV; showing it for parquet/xlsx suggests it
+          // would affect those formats.
+          let csv = f.read(cx).selected_value().map(String::as_str) == Some("csv");
           content
             .child(
               gpui_kit::component::v_flex()
@@ -765,13 +752,15 @@ impl TableView {
                     .child(field_label(locale.text(Text::FormatLabel), muted))
                     .child(Select::new(&f).w_full()),
                 )
-                .child(
-                  gpui_kit::component::v_flex()
-                    .flex_1()
-                    .gap_2()
-                    .child(field_label(locale.text(Text::Separator), muted))
-                    .child(Select::new(&sep).w_full()),
-                ),
+                .when(csv, |this| {
+                  this.child(
+                    gpui_kit::component::v_flex()
+                      .flex_1()
+                      .gap_2()
+                      .child(field_label(locale.text(Text::Separator), muted))
+                      .child(Select::new(&sep).w_full()),
+                  )
+                }),
             )
         })
         .footer(
@@ -827,10 +816,12 @@ impl TableView {
                       return;
                     }
                     let format = f.read(cx).selected_value().cloned();
+                    // Same rule as the field: only CSV carries a separator.
                     let separator = sep
                       .read(cx)
                       .selected_value()
-                      .map(|value: &String| value.split('\u{1}').next().unwrap_or("").to_string());
+                      .filter(|_| format.as_deref() == Some("csv"))
+                      .cloned();
 
                     let Some(payload) = payload.clone() else {
                       app.update(cx, |state, cx| {
@@ -953,6 +944,63 @@ fn table_expression_for(table: &str) -> String {
   }
 }
 
+/// One row of the export dialog's separator picker.
+///
+/// The label is translated and the value is the byte the writer uses. They used to be glued into
+/// one `"{value}\u{1}{label}"` string, which the dropdown then rendered verbatim (`,逗号,`).
+#[derive(Clone)]
+struct SeparatorItem {
+  label: SharedString,
+  value: String,
+}
+
+/// Export formats in dropdown order. CSV comes first: it is the default, and it is the only
+/// format with a second field (the separator).
+fn export_format_items() -> Vec<String> {
+  [ExportFormat::Csv, ExportFormat::Parquet, ExportFormat::Xlsx]
+    .iter()
+    .map(|format| format.as_str().to_string())
+    .collect()
+}
+
+/// The separator choices, translated. Values come from the service layer; the names are UI text
+/// (design 0006 §6).
+fn export_separator_items(locale: Locale) -> Vec<SeparatorItem> {
+  let labels = [
+    Text::SeparatorComma,
+    Text::SeparatorPipe,
+    Text::SeparatorSemicolon,
+    Text::SeparatorCaret,
+    Text::SeparatorTab,
+  ];
+  SEPARATOR_VALUES
+    .iter()
+    .zip(labels)
+    .map(|(value, key)| SeparatorItem {
+      label: SharedString::from(locale.text(key)),
+      value: value.to_string(),
+    })
+    .collect()
+}
+
+impl gpui_kit::component::searchable_list::SearchableListItem for SeparatorItem {
+  type Value = String;
+
+  fn title(&self) -> SharedString {
+    self.label.clone()
+  }
+
+  fn value(&self) -> &String {
+    &self.value
+  }
+
+  fn matches(&self, query: &str) -> bool {
+    // Search the label and the raw character: "逗号" and "," both find it.
+    let query = query.to_lowercase();
+    self.label.to_lowercase().contains(&query) || self.value.to_lowercase().contains(&query)
+  }
+}
+
 /// The "view SQL" dialog's copy button.
 ///
 /// A separate entity, not a flag read during render: the dialog's builder re-runs every frame but
@@ -1028,9 +1076,80 @@ pub fn apply_pin(delegate: &mut DataGridDelegate, column: &str, side: PinSide) {
 
 #[cfg(test)]
 mod tests {
-  use super::CopyButton;
+  use super::{CopyButton, SeparatorItem};
   use crate::state::AppState;
+  use gpui_kit::component::searchable_list::SearchableListItem as _;
   use gpui_kit::{AppContext as _, SharedString, TestAppContext};
+
+  /// The picker shows the translated label, and its search box finds the row by either the label
+  /// or the raw character (the old glued `"{value}\u{1}{label}"` row showed both at once).
+  #[test]
+  fn separator_items_show_one_label_and_search_by_both() {
+    let comma = SeparatorItem {
+      label: SharedString::from("逗号"),
+      value: ",".to_string(),
+    };
+    assert_eq!(comma.title().as_ref(), "逗号");
+    assert_eq!(comma.value(), ",");
+    assert!(comma.matches("逗"));
+    assert!(comma.matches(","));
+    assert!(!comma.matches("分号"));
+  }
+
+  /// 打开对话框就有值可选: 格式 = csv, 分隔符 = 逗号. 两个下拉的触发器不再显示 "Please
+  /// select", 而分隔符字段的显隐正是读 `selected_value()` 判断的, 所以这个值必须第一帧就在.
+  #[gpui_kit::test]
+  fn export_dialog_starts_on_csv_and_comma(cx: &mut TestAppContext) {
+    use gpui_kit::component::IndexPath;
+    use gpui_kit::component::select::{SearchableVec, SelectState};
+
+    struct Blank;
+    impl gpui_kit::Render for Blank {
+      fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+      ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+      }
+    }
+
+    let (_root, _cx) = cx.add_window_view(|window, cx| {
+      let format_select = cx.new(|cx| {
+        SelectState::new(
+          SearchableVec::new(super::export_format_items()),
+          Some(IndexPath::default()),
+          window,
+          cx,
+        )
+      });
+      let separator_select = cx.new(|cx| {
+        SelectState::new(
+          SearchableVec::new(super::export_separator_items(
+            app_service::i18n::Locale::ZhHans,
+          )),
+          Some(IndexPath::default()),
+          window,
+          cx,
+        )
+      });
+
+      assert_eq!(
+        format_select.read(cx).selected_value().map(String::as_str),
+        Some("csv"),
+        "格式默认必须选中 csv, 否则触发器显示 Please select"
+      );
+      assert_eq!(
+        separator_select
+          .read(cx)
+          .selected_value()
+          .map(String::as_str),
+        Some(","),
+        "分隔符默认必须选中逗号"
+      );
+      Blank
+    });
+  }
 
   /// The label is the only feedback the dialog has: the click flips it at once, and the flip is
   /// undoable (the timer in `copy` calls exactly this).
