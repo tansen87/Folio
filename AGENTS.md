@@ -10,9 +10,9 @@
 > + 未提交的「结果表选区改成铺满单元格的铜色薄罩 + 1 px 框, 并关掉 Kit 的单元格覆盖层(右键改为跟手选中)」
 > + 未提交的「关掉结果表的焦点环(按 Ctrl-C 时整张表外会闪一圈铜色框)」
 > + 未提交的「整列/整页选中时表头一起被选中并随 Ctrl-C 复制列名(选区多一个 `header` 位)」
-> + 未提交的「选区去掉铜色边框, 只留底色」·
+> + 未提交的「选区去掉铜色边框, 只留底色」+ 未提交的「表头带改成多列选择(横向拖选/Shift 扩展), 列序固定不再可拖拽」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(269 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(271 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -238,7 +238,12 @@ cargo clippy --workspace --all-targets -- -D warnings
   「矩形是否铺满」推出来——拖到最底一行同样是满高但不选表头, 而单行结果里点一格和选中整列
   在坐标上完全一样(用行数推会把 `select count(*)` 的结果复制成「列名 + 数字」). 手势: 单元格内
   按下 = 起点, `on_mouse_move` 只在 `pressed_button == Some(Left)` 时扩张, 行号列 = 整行,
-  表头 = 整列, `#` 角标 = 整页(表头点击**不吞事件**, 排序照旧发生). 复制时 `copy_rect` 丢掉 `#` 列,
+  表头带 = 选列(在表头按下即选中该列, 横向拖到相邻表头 = 多列, Shift 点 = 从上一个锚点扩展,
+  从表头往下拖仍保持整列; `#` 角标 = 整页). 表头带既然是选列面, 列序就固定了
+  (`TableView` 用 `col_movable(false)`): 同一条横向拖动不能既选列又搬列. 排序只走表头右侧那个
+  箭头图标(点列名不排序). **列拖拽禁用无法在无头窗口里验证**——Kit 的列拖动走 GPUI 的 DnD,
+  `simulate_mouse_move` 驱动不了(与 `tests/tab_drag.rs` 同因), 改这块要手工冒烟.
+  复制时 `copy_rect` 丢掉 `#` 列,
   否则粘贴到表格里会多一列行号; 单格复制原文, 多格按 RFC 4180 逗号分隔(带逗号/引号/换行的字段加引号),
   `header` 为真时首行是列名(`TableData::selection_as_csv(.., include_header)`), 列名同样过 CSV 引号.
   `Ctrl-C` **只能**绑在 Kit 的 `DataTable` key context 上(`lib.rs`): 全局无谓词绑定会盖过

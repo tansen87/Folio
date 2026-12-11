@@ -26,10 +26,9 @@ use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-  MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
-  StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, TextStyle, Window,
-  WindowTextSystem, div, px,
+  App, Context, Focusable as _, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+  MouseMoveEvent, ParentElement as _, Pixels, SharedString, Styled as _, TestSupportExt as _,
+  TextStyle, Window, WindowTextSystem, div, px,
 };
 
 use app_service::Text;
@@ -206,6 +205,12 @@ pub struct DataGridDelegate {
   /// Whether a press is still held (a drag in progress). Separate from `anchor`: the anchor
   /// outlives the gesture, this does not.
   dragging: bool,
+  /// Whether that gesture started on the header band.
+  ///
+  /// A band gesture stays a *column* gesture: dragging sideways widens the block across columns,
+  /// and dragging down into the rows keeps the whole column selected instead of turning into a
+  /// rectangle whose top edge is wherever the pointer happens to be (what a spreadsheet does too).
+  header_drag: bool,
   /// Row number of the first row on this page (page index × page size).
   ///
   /// The batch only knows its own rows; without the offset every page would restart at 1.
@@ -251,6 +256,7 @@ impl DataGridDelegate {
       selection: None,
       anchor: None,
       dragging: false,
+      header_drag: false,
       row_offset: 0,
       widths: RefCell::new(Vec::new()),
       sink: None,
@@ -318,6 +324,7 @@ impl DataGridDelegate {
   /// the range, which is the behaviour every data browser has.
   fn press(&mut self, row: usize, col: usize, shift: bool, cx: &mut Context<TableState<Self>>) {
     self.dragging = true;
+    self.header_drag = false;
     if col == INDEX_COL {
       self.anchor = Some((row, INDEX_COL));
       let cols = (0, self.last_col());
@@ -345,6 +352,10 @@ impl DataGridDelegate {
     if !self.dragging {
       return;
     }
+    if self.header_drag {
+      self.drag_header(col, cx);
+      return;
+    }
     let Some(anchor) = self.anchor else {
       return;
     };
@@ -367,6 +378,7 @@ impl DataGridDelegate {
 
   fn release(&mut self) {
     self.dragging = false;
+    self.header_drag = false;
   }
 
   /// Right click marks the cell it acts on.
@@ -387,26 +399,59 @@ impl DataGridDelegate {
     self.dragging = false;
   }
 
-  /// Click on a header: the whole column, or the whole page on the `#` corner.
+  /// Press on a header: whole column(s), or the whole page on the `#` corner.
   ///
-  /// These are the only two gestures that select the header band as well (`GridSelection::header`).
-  fn press_header(&mut self, col: usize, cx: &mut Context<TableState<Self>>) {
-    let rows = (0, self.last_row());
-    let cols = if col == INDEX_COL {
+  /// The band is the multi-select surface for columns, the way the gutter is for rows: press and
+  /// drag sideways to widen the block, Shift-press to extend from the previous selection. Column
+  /// *reordering* is switched off (`TableView` builds the state with `col_movable(false)`)
+  /// precisely because the band now belongs to selection - a drag there used to move the column,
+  /// which cannot coexist with a drag that selects. That flag has no headless test: Kit's column
+  /// drag runs on GPUI's drag-and-drop machinery, which `simulate_mouse_move` does not drive
+  /// (the same reason `tests/tab_drag.rs` is ignored), so a sideways drag on the band has to be
+  /// eyeballed once.
+  ///
+  /// This is one of the two gestures that put the header band inside the block
+  /// (`GridSelection::header`).
+  fn press_header(&mut self, col: usize, shift: bool, cx: &mut Context<TableState<Self>>) {
+    let anchor = match (shift, self.anchor) {
+      // Shift extends from wherever the last gesture started, whichever axis it was on: a cell
+      // press followed by a Shift-press on a header grows the block up to the band.
+      (true, Some(anchor)) => anchor.1,
+      _ => col,
+    };
+    self.anchor = Some((0, anchor));
+    self.dragging = true;
+    self.header_drag = true;
+    self.apply_selection(self.header_selection(anchor, col), cx);
+  }
+
+  /// Pointer moved along the band with the button down: widen the column block.
+  fn drag_header(&mut self, col: usize, cx: &mut Context<TableState<Self>>) {
+    if !(self.dragging && self.header_drag) {
+      return;
+    }
+    let Some(anchor) = self.anchor else {
+      return;
+    };
+    self.apply_selection(self.header_selection(anchor.1, col), cx);
+  }
+
+  /// The block for columns `anchor..=focus`, every row, header included.
+  fn header_selection(&self, anchor: usize, focus: usize) -> GridSelection {
+    let cols = if anchor == INDEX_COL {
+      // The `#` corner already means "the whole page"; widening it cannot add anything.
       (0, self.last_col())
     } else {
-      (col, col)
+      // Dragging back onto the corner stops at the first data column instead of jumping to the
+      // whole page: the corner is not a wide column, it is a different gesture.
+      let focus = focus.max(INDEX_COL + 1);
+      (anchor.min(focus), anchor.max(focus))
     };
-    self.anchor = None;
-    self.dragging = false;
-    self.apply_selection(
-      GridSelection {
-        rows,
-        cols,
-        header: true,
-      },
-      cx,
-    );
+    GridSelection {
+      rows: (0, self.last_row()),
+      cols,
+      header: true,
+    }
   }
 
   /// First row number of the page currently in `data` (see `row_offset`).
@@ -418,6 +463,7 @@ impl DataGridDelegate {
       self.selection = None;
       self.anchor = None;
       self.dragging = false;
+      self.header_drag = false;
     }
     self.row_offset = offset;
   }
@@ -715,9 +761,27 @@ impl TableDelegate for DataGridDelegate {
         )
       })
       .child(body)
-      .on_click(cx.listener(move |table, _: &ClickEvent, _, cx| {
-        table.delegate_mut().press_header(col_ix, cx);
+      // Press / drag / release on the band: the header is the column selector, the way the
+      // gutter is the row selector. No `on_click` - the selection starts on press, which is both
+      // immediate feedback and the only way a sideways drag can widen it.
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |table, event: &MouseDownEvent, window, cx| {
+          window.focus(&table.focus_handle(cx), cx);
+          table
+            .delegate_mut()
+            .press_header(col_ix, event.modifiers.shift, cx);
+        }),
+      )
+      .on_mouse_move(cx.listener(move |table, event: &MouseMoveEvent, _, cx| {
+        if event.pressed_button == Some(MouseButton::Left) {
+          table.delegate_mut().drag_header(col_ix, cx);
+        }
       }))
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(|table, _, _, _| table.delegate_mut().release()),
+      )
       .into_any_element()
   }
 

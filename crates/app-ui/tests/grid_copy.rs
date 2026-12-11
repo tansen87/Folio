@@ -369,3 +369,86 @@ fn dragging_over_every_row_does_not_grab_the_header(cx: &mut gpui_kit::TestAppCo
     "拖选到底不等于选中整列, 不该带列名: {text:?}"
   );
 }
+
+/// The header band is the column selector: press one header and drag sideways to take the
+/// neighbouring columns with it, header band included (so the copy leads with both names).
+#[gpui_kit::test]
+fn dragging_across_headers_selects_the_columns(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  let from = bounds_of(cx, &header_id(1));
+  let to = bounds_of(cx, &header_id(2));
+  let start = point(
+    from.origin.x + from.size.width / 2.,
+    from.origin.y + from.size.height / 2.,
+  );
+  let end = point(
+    to.origin.x + to.size.width / 2.,
+    to.origin.y + to.size.height / 2.,
+  );
+  cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+  cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  assert_eq!(
+    cx.read_from_clipboard()
+      .and_then(|item| item.text())
+      .as_deref(),
+    Some(
+      "id,name
+1,\"Amber, Cook\"
+2,Sandra Price
+3,Koo Sze Yu
+"
+    ),
+    "表头横向拖选应选中两整列, 复制时首行是两个列名"
+  );
+}
+
+/// Shift-press on a second header extends the column block, the way Shift-click does in the rows.
+#[gpui_kit::test]
+fn shift_clicking_a_header_extends_the_columns(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  let first = bounds_of(cx, &header_id(1));
+  let start = point(
+    first.origin.x + first.size.width / 2.,
+    first.origin.y + first.size.height / 2.,
+  );
+  cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+
+  let second = bounds_of(cx, &header_id(2));
+  let end = point(
+    second.origin.x + second.size.width / 2.,
+    second.origin.y + second.size.height / 2.,
+  );
+  let shift = Modifiers {
+    shift: true,
+    ..Modifiers::default()
+  };
+  cx.simulate_mouse_down(end, MouseButton::Left, shift);
+  cx.simulate_mouse_up(end, MouseButton::Left, shift);
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  let text = cx
+    .read_from_clipboard()
+    .and_then(|item| item.text())
+    .expect("Shift 点第二个表头后 Ctrl-C 必须有内容");
+  assert_eq!(
+    text.lines().next(),
+    Some("id,name"),
+    "Shift 点表头应从上一个表头扩到这一列: {text:?}"
+  );
+  assert_eq!(
+    text.lines().count(),
+    4,
+    "两整列 = 表头行 + 三行数据: {text:?}"
+  );
+}

@@ -95,7 +95,10 @@ impl TableView {
         // delegate-owned `#` column instead (see `DataGridDelegate::column`).
         .row_header(false)
         .col_resizable(true)
-        .col_movable(true)
+        // The header band is the multi-column selector: a sideways drag there widens the
+        // selection, so it cannot also be the column-reorder handle (see
+        // `DataGridDelegate::press_header`).
+        .col_movable(false)
         .sortable(true)
     });
 
