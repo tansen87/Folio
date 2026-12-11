@@ -175,8 +175,8 @@ impl TableView {
   /// Re-query the current page. All parameters come from `self.view`.
   ///
   /// Both data sources share this code: table views call `query_table`, query views call
-  /// `query` / `paging_query`. Only the parameter assembly differs, so that is a closure and
-  /// `refresh` drives everything.
+  /// `paging_query`. Only the parameter assembly differs, so that is a closure and `refresh`
+  /// drives everything.
   pub fn refresh(&mut self, cx: &mut Context<Self>) {
     // Table views use the source the table was opened from; query views use the tab's source.
     let payload = self
@@ -244,17 +244,22 @@ impl TableView {
                   .await
               }
               QuerySource::Sql { sql, has_limit } => {
-                if has_limit {
-                  service.paging_query(sql, limit, offset, &payload).await
+                // Header sorts reach statement results too: `order_by` rides on the paging wrapper
+                // (see `Connection::paging_query`), so it works even when the user's SQL orders
+                // or aggregates internally.
+                let (limit, offset) = if has_limit {
+                  (Some(limit), Some(offset))
                 } else {
-                  // "No limit": old semantics, fetch the whole result at once; `total` is its row count.
-                  // `DuckDbConnection::query` ignores limit/offset, so passing 0 and passing per_page
-                  // are equivalent - only the intent differs.
+                  // "No limit": old semantics, fetch the whole result at once; `total` is its row
+                  // count and no separate count query runs.
                   //
                   // Known risk (same as before, not introduced here): a huge result set lands in
                   // memory at once. That is what turning the limit off means; no silent truncation.
-                  service.query(sql, 0, 0, &payload).await
-                }
+                  (None, None)
+                };
+                service
+                  .paging_query(sql, limit, offset, &order_by, &payload)
+                  .await
               }
             }
           })

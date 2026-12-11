@@ -173,17 +173,23 @@ impl DbService {
   }
 
   /// Port of `paging_query`: push `limit/offset` into the SQL and fetch the total too.
+  ///
+  /// `order_by` is the body of an `order by` (quoted, keyword excluded) applied to the **result
+  /// set**, which is how a grid header sort reaches statement results - see
+  /// [`Connection::paging_query`]. `limit: None` means "no paging": run the statement as written
+  /// and report the fetched row count as the total (the old "limit off" switch).
   pub async fn paging_query(
     &self,
     sql: String,
-    limit: usize,
-    offset: usize,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    order_by: &str,
     payload: &DialectPayload,
   ) -> Result<QueryResult> {
     let conn = self.connection(payload)?;
     let started = Instant::now();
     let raw = conn
-      .paging_query(&sql, Some(limit), Some(offset))
+      .paging_query(&sql, limit, offset, order_by)
       .await
       .map_err(ServiceError::query)?;
     Ok(QueryResult::from_raw(raw, started.elapsed().as_millis()))

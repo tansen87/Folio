@@ -204,6 +204,12 @@ cargo clippy --workspace --all-targets -- -D warnings
   接线时要同时清 `DbService` 连接缓存与 `AppState.cache`.
 - **数据流**: UI → `DbService` 方法 → `Connection` trait → `RawArrowData` → `QueryResult`
   (`batch + total + sql + elapsed_ms`).`ArrowResponse` 已删除, 不要复活.
+- **排序加在分页包装上, 不塞进用户语句**: 表视图把 `order_by` 交给 `query_table`; 语句结果交给
+  `paging_query`, 它把 `order by` 拼在包装层
+  (`select * from (<用户语句>) ____ order by … limit … offset …`). 这样用户语句自带的 order by /
+  聚合不影响表头排序, 计算列也能按输出名引用. `limit: None` 表示"不限行": 语句原样执行、不发 count.
+  `SqlFormatter::strip_paging_wrapper` 必须同时剥掉 `order by` 尾巴, 否则导出退化成"只导当前页".
+  `crates/app-ui/tests/query_sort.rs` 用真实 DuckDB 钉住"点表头真的换顺序"(去掉传参就会红).
 - **渲染零拷贝**: `RecordBatch` 的列直接 `downcast_ref::<StringArray>()` 读, 禁止先转
   `Vec<Vec<String>>`;单元格格式化(Decimal 补零、时间、浮点精度)只对可见行调用.
   默认每页 500 行.

@@ -328,9 +328,46 @@ fn paging_query_over_a_csv_path_literal_counts_rows() {
     csv.to_string_lossy().replace('\\', "/")
   );
 
-  let result = pollster::block_on(DbService::new().paging_query(sql, 500, 0, &payload)).unwrap();
+  let result =
+    pollster::block_on(DbService::new().paging_query(sql, Some(500), Some(0), "", &payload))
+      .unwrap();
   assert_eq!(result.batch.num_rows(), 2);
   assert_eq!(result.total, 2, "分页总数必须来自 query_count, 不能是 0");
+}
+
+/// A header sort on a query result arrives as `order_by` and must reorder the **result set**: it
+/// rides on the paging wrapper, so it wins over an `order by` the user already wrote.
+#[test]
+fn paging_query_orders_the_result_set() {
+  let dir = tempfile::tempdir().unwrap();
+  let (_path, payload) = sample_db(&dir);
+
+  let result = pollster::block_on(DbService::new().paging_query(
+    "select id from users order by id asc".to_string(),
+    Some(2),
+    Some(0),
+    r#""id" desc"#,
+    &payload,
+  ))
+  .unwrap();
+
+  let ids: Vec<i32> = result
+    .batch
+    .column(0)
+    .as_any()
+    .downcast_ref::<arrow::array::Int32Array>()
+    .expect("id column")
+    .values()
+    .to_vec();
+  assert_eq!(
+    ids,
+    vec![3, 2],
+    "结果集必须按 id 降序, 不能被用户语句里的 order by 覆盖"
+  );
+  assert_eq!(
+    result.total, 3,
+    "排序不影响总数, 总数仍来自对原语句的 count"
+  );
 }
 
 #[test]

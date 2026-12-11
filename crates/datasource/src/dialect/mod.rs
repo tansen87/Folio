@@ -31,23 +31,33 @@ pub trait Connection: Sync + Send {
     "generic"
   }
 
+  /// Run `sql` for one result page.
+  ///
+  /// `order_by` is the body of an `order by` (already quoted, no keyword) and sorts the **result
+  /// set**: it is put on the paging wrapper, never inside the statement, so a grid header sort
+  /// also works when the user's own SQL already orders, aggregates or has a `limit` of its own.
+  ///
+  /// `limit: None` means "no paging": the statement runs as written and `total` is whatever came
+  /// back - there is no page to offset into, so no separate count query is issued.
   async fn paging_query(
     &self,
     sql: &str,
     limit: Option<usize>,
     offset: Option<usize>,
+    order_by: &str,
   ) -> Result<RawArrowData> {
     let mut sql = sql.to_string();
     let dialect = self.dialect();
     let stmt = first_stmt(dialect, &sql);
 
     if let Some(ref _stmt) = stmt {
-      sql = sql::limit_stmt(dialect, _stmt, limit, offset).unwrap_or(sql);
+      sql = sql::limit_stmt(dialect, _stmt, limit, offset, order_by).unwrap_or(sql);
     }
     let mut res = self.query(&sql, 0, 0).await?;
 
-    // get total row count
-    if let Some(ref _stmt) = stmt
+    // Only a paged query needs a total; without a limit the page *is* the whole result.
+    if limit.is_some()
+      && let Some(ref _stmt) = stmt
       && let Some(count_sql) = sql::count_stmt(dialect, _stmt)
     {
       log::info!("count_sql: {count_sql}");
