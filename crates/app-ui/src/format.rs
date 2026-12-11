@@ -124,6 +124,64 @@ pub fn format_cell(array: &ArrayRef, row: usize, cfg: FormatConfig) -> CellText 
   }
 }
 
+/// SQL-ish name of an Arrow type, shown as a hint after the column name in the table header.
+///
+/// The names are DuckDB's, because that is the vocabulary the rest of the app speaks: the tree
+/// gets its column types from `DESCRIBE`, and the export dialog / CSV import list the same
+/// words. So `Int32` prints `INTEGER`, not `INT`, and `Utf8` prints `VARCHAR`.
+///
+/// One line only: a nested type (`LIST(INTEGER)`) is flattened to its container name. The
+/// header has no room for a type expression, and a hint that spills into the next column is
+/// worse than a coarse one.
+///
+/// Exhaustive on purpose: a new `arrow` version fails to compile here instead of silently
+/// printing a Debug string in the header.
+pub fn type_label(dtype: &DataType) -> String {
+  let short = match dtype {
+    DataType::Null => "NULL",
+    DataType::Boolean => "BOOLEAN",
+    DataType::Int8 => "TINYINT",
+    DataType::Int16 => "SMALLINT",
+    DataType::Int32 => "INTEGER",
+    DataType::Int64 => "BIGINT",
+    DataType::UInt8 => "UTINYINT",
+    DataType::UInt16 => "USMALLINT",
+    DataType::UInt32 => "UINTEGER",
+    DataType::UInt64 => "UBIGINT",
+    DataType::Float16 => "FLOAT16",
+    DataType::Float32 => "FLOAT",
+    DataType::Float64 => "DOUBLE",
+    DataType::Timestamp(_, Some(_)) => "TIMESTAMPTZ",
+    DataType::Timestamp(_, None) => "TIMESTAMP",
+    DataType::Date32 | DataType::Date64 => "DATE",
+    DataType::Time32(_) | DataType::Time64(_) => "TIME",
+    DataType::Duration(_) => "DURATION",
+    DataType::Interval(_) => "INTERVAL",
+    DataType::Binary
+    | DataType::LargeBinary
+    | DataType::BinaryView
+    | DataType::FixedSizeBinary(_) => "BLOB",
+    DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => "VARCHAR",
+    DataType::List(_)
+    | DataType::LargeList(_)
+    | DataType::ListView(_)
+    | DataType::LargeListView(_)
+    | DataType::FixedSizeList(_, _) => "LIST",
+    DataType::Struct(_) => "STRUCT",
+    DataType::Map(_, _) => "MAP",
+    DataType::Union(_, _) => "UNION",
+    // A dictionary is an encoding, not a user-visible type: show what the values are.
+    DataType::Dictionary(_, value) => return type_label(value),
+    DataType::RunEndEncoded(_, value) => return type_label(value.data_type()),
+    // Precision and scale are the one thing a user wants from the type hint.
+    DataType::Decimal32(p, s)
+    | DataType::Decimal64(p, s)
+    | DataType::Decimal128(p, s)
+    | DataType::Decimal256(p, s) => return format!("DECIMAL({p},{s})"),
+  };
+  short.to_string()
+}
+
 /// Float beautification: only truncates when `beautify` is on and precision is non-zero.
 fn format_float(array: &ArrayRef, row: usize, cfg: FormatConfig) -> Option<String> {
   if !cfg.beautify || cfg.precision == 0 {
@@ -302,6 +360,49 @@ mod tests {
     assert!(is_numeric(&DataType::Int64));
     assert!(is_numeric(&DataType::Decimal128(10, 2)));
     assert!(!is_numeric(&DataType::Utf8));
+  }
+
+  /// The header hint speaks DuckDB (`INTEGER`, not `INT32`): the tree, the export dialog and
+  /// the CSV import all use those words, and the batch's Arrow type is the only thing the grid
+  /// knows.
+  #[test]
+  fn the_type_hint_uses_duckdb_names() {
+    assert_eq!(type_label(&DataType::Int32), "INTEGER");
+    assert_eq!(type_label(&DataType::Int64), "BIGINT");
+    assert_eq!(type_label(&DataType::Utf8), "VARCHAR");
+    assert_eq!(type_label(&DataType::Date32), "DATE");
+    assert_eq!(type_label(&DataType::Float64), "DOUBLE");
+    assert_eq!(type_label(&DataType::Boolean), "BOOLEAN");
+    // Precision and scale are what a type hint is for.
+    assert_eq!(type_label(&DataType::Decimal128(18, 2)), "DECIMAL(18,2)");
+    // A timezone changes the type's meaning, so it changes the word.
+    assert_eq!(
+      type_label(&DataType::Timestamp(TimeUnit::Millisecond, None)),
+      "TIMESTAMP"
+    );
+    assert_eq!(
+      type_label(&DataType::Timestamp(
+        TimeUnit::Millisecond,
+        Some("+08:00".into())
+      )),
+      "TIMESTAMPTZ"
+    );
+  }
+
+  /// A hint that spills into the next column is worse than a coarse one: nested types all
+  /// collapse to their container.
+  #[test]
+  fn nested_types_collapse_to_the_container_name() {
+    let inner = Arc::new(arrow::datatypes::Field::new("item", DataType::Int32, true));
+    assert_eq!(type_label(&DataType::List(inner)), "LIST");
+    assert_eq!(
+      type_label(&DataType::Dictionary(
+        Box::new(DataType::Int8),
+        Box::new(DataType::Utf8)
+      )),
+      "VARCHAR",
+      "字典只是编码, 头里该显示值的类型"
+    );
   }
 
   #[test]

@@ -31,7 +31,7 @@ use gpui_kit::{
 use app_service::Text;
 use app_service::i18n::Locale;
 
-use crate::components::data_grid::{DataGridDelegate, GridRequest, PinSide};
+use crate::components::data_grid::{DataGridDelegate, GridRequest, HEADER_ROW_HEIGHT, PinSide};
 use crate::failure::QueryFailure;
 use crate::state::{AppState, NoticeBody, NoticeLevel};
 use crate::table_data::{QuerySource, TableData, TableViewState};
@@ -449,7 +449,9 @@ impl Render for TableView {
           .min_h_0()
           .w_full()
           .h_full()
-          .child(DataTable::new(&self.state)),
+          // The header stacks the column name over its type, so it needs more than the body
+          // row's 32 px; without this the type line is clipped by the header cell.
+          .child(DataTable::new(&self.state).header_row_height(HEADER_ROW_HEIGHT)),
       )
       .when_some(self.view.error.clone(), |this, err| {
         // In a query result the error is QueryView's error block; repeating it here would

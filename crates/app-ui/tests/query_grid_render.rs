@@ -85,6 +85,50 @@ fn seed_db(dir: &tempfile::TempDir) -> DialectPayload {
   DialectPayload::duckdb(path.to_string_lossy().to_string())
 }
 
+/// The header stacks the column name over its type (DataGrip style), so the band has to be
+/// taller than a body row.
+///
+/// `DataTable::header_row_height` is the only thing that makes it so: without it the band keeps
+/// the body row's 32 px and the header cell clips the type line away, which reads exactly like
+/// "the type is missing" - the bug this header was built to fix.
+#[gpui_kit::test]
+fn the_header_band_holds_two_lines(cx: &mut gpui_kit::TestAppContext) {
+  cx.update(app_ui::init);
+
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+
+  let (_root, cx) = cx.add_window_view(move |window, cx| {
+    let app: Entity<AppState> = cx.new(AppState::new);
+    let db_id = app.update(cx, |state, cx| state.open_source(payload, cx));
+
+    let state = TableViewState::new_query(&db_id, "select * from t1", true, "结果");
+    let view = cx.new(|cx| TableView::new(app, state, window, cx));
+    view.update(cx, |view, cx| {
+      view.set_query("select * from t1 limit 100", true, cx);
+    });
+
+    Harness { view }
+  });
+  cx.run_until_parked();
+
+  let headers = cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+    test_support::snapshots(window)
+      .into_iter()
+      .filter(|snapshot| format!("{:?}", snapshot.path().last()).contains("col-header"))
+      .map(|snapshot| snapshot.bounds().size.height)
+      .collect::<Vec<_>>()
+  });
+
+  assert!(!headers.is_empty(), "表头单元格必须画出来");
+  // 14 px 名字(23)+ 2 px 间隙 + 10.5 px 类型(17)= 42, 再留上下各 2 px.
+  assert!(
+    headers.iter().all(|height| *height >= px(44.)),
+    "表头要放得下名字和类型两行, 实测高度: {headers:?}"
+  );
+}
+
 #[gpui_kit::test]
 fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
   cx.update(app_ui::init);

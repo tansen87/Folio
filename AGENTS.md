@@ -6,9 +6,9 @@
 > 校准时间: 2026-12-05 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
 > + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」
 > + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」
-> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」·
+> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(243 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(248 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -219,6 +219,14 @@ cargo clippy --workspace --all-targets -- -D warnings
   不要退回「按 Arrow 类型给常数」--`VARCHAR` 里的 `2004-01-23 06:39:30 +08:00`
   会被 170px 截断, 这正是「最右边的数据查看不全」的成因.`tests/query_grid_render.rs`
   的两条用例分别钉住「量得准」与「横向滚得到」.
+- **表头是两行: 列名在上、类型在下**(DataGrip 式): `DataGridDelegate::render_th` 把列名和一条
+  10.5 px 的弱色类型行堆成两行(`created_time` / `VARCHAR`), 词汇用 DuckDB 的(`Int32` →
+  `INTEGER`, `Utf8` → `VARCHAR`, 见 `format::type_label`). 两行必须同时满足两个条件:
+  ①`TableView` 要把 `DataTable::header_row_height(HEADER_ROW_HEIGHT)`(46 px, 两行 line box
+  加 4 px)传给表格——漏了就只能拿到 body 行高 32, 类型行会被裁掉; ②`measure_column` 要按
+  **更宽的那一行**算列宽(不是两行相加). 类型**不进** `Column::name`——无障碍 label、排序键、
+  pin 集合与「复制字段名」都要裸名字. 注意 `measure_column` 拿的是**数据列**下标, `render_th`
+  拿的是**委托列**下标(差一个 `#` 列). 嵌套类型只显示容器名(`LIST`), 表头没地方放类型表达式.
 - **错误分类在类型上**: `datasource` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
   `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
 - **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.

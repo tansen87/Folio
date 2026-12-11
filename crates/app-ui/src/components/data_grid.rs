@@ -24,6 +24,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TextStyle,
   Window, WindowTextSystem, div, px,
@@ -32,7 +33,7 @@ use gpui_kit::{
 use app_service::Text;
 use app_service::i18n::Locale;
 
-use crate::format::{FormatConfig, format_cell, is_numeric};
+use crate::format::{FormatConfig, format_cell, is_numeric, type_label};
 use crate::table_data::{OrderBy, TableData};
 use crate::tree_data::{DbNode, DbTree};
 
@@ -50,6 +51,22 @@ const CELL_PADDING: f32 = 16.;
 
 /// Fixed room for the header sort arrows.
 const SORT_ICON: f32 = 18.;
+
+/// Vertical gap between a header's column name and its type line.
+const HEADER_LINE_GAP: f32 = 2.;
+
+/// Type line size in the header: a step below the cell text (14), and the same 10.5 the tree
+/// uses for a column's type, so the two read as one system.
+const HEADER_TYPE_SIZE: Pixels = px(10.5);
+
+/// Height of the header band, for `DataTable::header_row_height`.
+///
+/// The header stacks two lines (name over type). GPUI's default line height is the golden
+/// ratio rounded, so 14 px takes 23 and 10.5 px takes 17: 23 + 2 + 17 = 42. The extra 4 px
+/// keeps a single line of air above and below, and the band stays visibly a header rather than
+/// a third row. Without this the cell would stay at the body row's 32 px and the type line
+/// would be clipped, which is exactly the bug this replaced.
+pub const HEADER_ROW_HEIGHT: Pixels = px(46.);
 
 /// Extra horizontal space on top of the text width.
 const CELL_CHROME: Pixels = px(CELL_PADDING + SORT_ICON);
@@ -187,6 +204,17 @@ impl DataGridDelegate {
     col_ix.checked_sub(INDEX_COL + 1)
   }
 
+  /// Type hint drawn after the column name, `None` for the index gutter and unknown schemas.
+  ///
+  /// Takes a *delegate* column index (the one `render_th` gets). `measure_column` works on a
+  /// data index, so it builds the label itself from the batch's type there - passing a data
+  /// index here would measure the neighbouring column's type (an off-by-one the width test
+  /// caught).
+  fn header_type(&self, col_ix: usize) -> Option<String> {
+    let data_ix = Self::data_col(col_ix)?;
+    self.data.column_type(data_ix).map(type_label)
+  }
+
   fn dispatch(&self, request: GridRequest, cx: &mut App) {
     if let Some(sink) = &self.sink {
       sink(request, cx);
@@ -227,12 +255,23 @@ impl DataGridDelegate {
     width
   }
 
+  /// `col_ix` is a **data** column index here (the caller already skipped the index gutter).
   fn measure_column(&self, col_ix: usize, cx: &App) -> Pixels {
     let text_system = WindowTextSystem::new(cx.text_system().clone());
+    // The header stacks the name over the type, so the cell has to be as wide as the wider of
+    // the two lines (not the sum): otherwise `created_time`'s type line is clipped, and a
+    // clipped line is the same bug as a truncated cell.
     let mut widest = measure_text(
       self.data.column_name(col_ix).unwrap_or_default(),
       &text_system,
     );
+    if let Some(dtype) = self.data.column_type(col_ix) {
+      widest = widest.max(measure_text_at(
+        &type_label(dtype),
+        HEADER_TYPE_SIZE,
+        &text_system,
+      ));
+    }
 
     let Some(array) = self.data.column(col_ix) else {
       return widest + CELL_CHROME;
@@ -352,6 +391,64 @@ impl TableDelegate for DataGridDelegate {
     }
 
     column
+  }
+
+  /// Header cell: the column name over its type (`created_time` / `TIMESTAMP`), the way
+  /// DataGrip stacks them.
+  ///
+  /// A stack rather than one line: a type expression (`DECIMAL(18,2)`, `TIMESTAMPTZ`) next to
+  /// a long name would either push the column far wider than its values need or force the type
+  /// to be clipped. Two lines let the name keep the full width and the type stay legible.
+  ///
+  /// Kit draws the sort arrows as a sibling of this element and the cell's `text_align` (right
+  /// for numeric columns) is inherited, so both lines follow the column's alignment.
+  ///
+  /// The type is not part of `Column::name`: the accessible label, the sort key, the pin sets
+  /// and the "copy field name" menu all want the bare name.
+  fn render_th(
+    &mut self,
+    col_ix: usize,
+    _window: &mut Window,
+    cx: &mut Context<TableState<Self>>,
+  ) -> impl IntoElement {
+    let Some(data_ix) = Self::data_col(col_ix) else {
+      // Index gutter: Kit's default shape, right-aligned, with no type of its own.
+      return div()
+        .w_full()
+        .child(self.column(col_ix, cx).name)
+        .into_any_element();
+    };
+    let Some(name) = self.data.column_name(data_ix) else {
+      return div().w_full().into_any_element();
+    };
+
+    let muted = cx.theme().muted_foreground;
+    let type_hint = self.header_type(col_ix);
+
+    div()
+      .w_full()
+      .min_w_0()
+      .flex()
+      .flex_col()
+      .justify_center()
+      .gap(px(HEADER_LINE_GAP))
+      .child(
+        div()
+          .min_w_0()
+          .truncate()
+          .child(SharedString::from(name.to_string())),
+      )
+      .when_some(type_hint, |this, type_hint| {
+        this.child(
+          div()
+            .min_w_0()
+            .truncate()
+            .text_size(HEADER_TYPE_SIZE)
+            .text_color(muted)
+            .child(SharedString::from(type_hint)),
+        )
+      })
+      .into_any_element()
   }
 
   fn perform_sort(
@@ -577,16 +674,90 @@ fn collect_openable<'a>(node: &'a DbNode, out: &mut Vec<&'a DbNode>) {
 /// too small, and too small *is* the truncated-right-edge bug. `layout_line` caches per text
 /// internally, so repeating it within a page is cheap.
 fn measure_text(text: &str, text_system: &WindowTextSystem) -> Pixels {
+  measure_text_at(text, CELL_FONT_SIZE, text_system)
+}
+
+/// [`measure_text`] at a caller-chosen size (the header's type hint is smaller than a cell).
+fn measure_text_at(text: &str, size: Pixels, text_system: &WindowTextSystem) -> Pixels {
   if text.is_empty() {
     return px(0.);
   }
   let run = TextStyle::default().to_run(text.len());
   text_system
-    .layout_line(
-      SharedString::from(text.to_string()),
-      CELL_FONT_SIZE,
-      &[run],
-      None,
-    )
+    .layout_line(SharedString::from(text.to_string()), size, &[run], None)
     .width
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::sync::Arc;
+
+  use arrow::array::{Int64Array, StringArray};
+  use arrow::datatypes::{DataType, Field, Schema};
+  use arrow::record_batch::RecordBatch;
+  use gpui_kit::TestAppContext;
+
+  /// One row, so the column width is decided by the header rather than by the values.
+  fn one_row() -> Arc<TableData> {
+    let schema = Arc::new(Schema::new(vec![
+      Field::new("id", DataType::Int64, true),
+      Field::new("created_time", DataType::Utf8, true),
+    ]));
+    let batch = RecordBatch::try_new(
+      schema,
+      vec![
+        Arc::new(Int64Array::from(vec![1])),
+        Arc::new(StringArray::from(vec!["2026-01-01"])),
+      ],
+    )
+    .expect("构建测试批次");
+    Arc::new(TableData {
+      batch,
+      total: 1,
+      sql: None,
+      elapsed_ms: 0,
+    })
+  }
+
+  /// The header stacks the name over the type, so the column must be as wide as the *wider*
+  /// line, not the sum: before this, the width came from the name alone and the type line was
+  /// clipped to `VARCH…` - the same failure as a truncated cell, one line lower.
+  ///
+  /// The test also pins the index mapping: `measure_column` works on data indices while
+  /// `render_th` gets delegate indices, and mixing them measures the neighbouring column's type.
+  #[gpui_kit::test]
+  fn the_header_width_covers_the_wider_line(cx: &mut TestAppContext) {
+    let delegate = DataGridDelegate::new(one_row(), FormatConfig::default(), None, Locale::ZhHans);
+
+    let (with_hint, name_only, type_only) = cx.update(|cx| {
+      let text_system = WindowTextSystem::new(cx.text_system().clone());
+      let name_only = measure_text("created_time", &text_system) + CELL_CHROME;
+      let type_only = measure_text_at("VARCHAR", HEADER_TYPE_SIZE, &text_system) + CELL_CHROME;
+      // Column 0 is the index gutter, so `created_time` is delegate column 2.
+      let with_hint = TableDelegate::column(&delegate, 2, cx).width;
+      (with_hint, name_only, type_only)
+    });
+
+    assert!(
+      with_hint + px(0.5) >= name_only.max(type_only),
+      "表头要放得下更长的那一行: 名字 {name_only:?} / 类型 {type_only:?}, 实际 {with_hint:?}"
+    );
+    assert!(
+      with_hint < name_only + type_only,
+      "两行是上下叠的, 宽度不该把两行加起来: {with_hint:?} vs {name_only:?} + {type_only:?}"
+    );
+  }
+
+  /// The type line only exists if the band is tall enough to hold both lines; at the body
+  /// row's 32 px it would be clipped away, which reads as "the type is missing again".
+  #[test]
+  fn the_header_band_fits_both_lines() {
+    // Two text lines, golden-ratio line height rounded (14 px -> 23, 10.5 px -> 17).
+    let two_lines = px(23.) + px(HEADER_LINE_GAP) + px(17.);
+    assert!(
+      HEADER_ROW_HEIGHT >= two_lines,
+      "表头高度 {HEADER_ROW_HEIGHT:?} 放不下名字 + 类型两行({two_lines:?})"
+    );
+  }
 }
