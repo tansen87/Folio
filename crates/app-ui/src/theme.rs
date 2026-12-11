@@ -104,7 +104,10 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   c.table_head_foreground = hsl(41., 9., 40.);
   c.table_even = hsl(0., 0., 100.);
   c.table_hover = hsl(43., 40., 97.);
-  c.table_active = hsl(40., 32., 93.);
+  // A tint, not a surface: Kit paints the selected cell as a full-cover overlay *above* the
+  // cell's content, so an opaque value erases the value you just clicked. Same reason Kit's
+  // own theme pipeline caps this one at 0.2. The brass border is what carries the selection.
+  c.table_active = hsla_pct(34., 53., 39., 0.16);
   c.table_active_border = hsl(34., 53., 39.);
   c.table_row_border = hsl(40., 28., 93.);
   c.table_foot = hsl(43., 41., 98.);
@@ -206,7 +209,9 @@ pub fn dark_colors() -> gpui_kit::component::ThemeColor {
   c.table_head_foreground = hsl(240., 4.8, 95.9);
   c.table_even = hsl(216., 5., 20.);
   c.table_hover = hsl(216., 5., 23.);
-  c.table_active = hsl(240., 3.7, 26.);
+  // Same overlay rule as the light palette: the selected cell's fill is painted above the
+  // text, so it can only be a tint.
+  c.table_active = hsla_pct(36., 60., 55., 0.22);
   c.table_active_border = hsl(0., 0., 98.);
   c.table_row_border = hsl(240., 3.7, 22.);
   c.table_foot = hsl(240., 5.9, 14.);
@@ -411,6 +416,42 @@ mod tests {
   #[test]
   fn light_and_dark_differ_on_background() {
     assert_ne!(light_colors().background, dark_colors().background);
+  }
+
+  /// Clicking a cell must not erase it.
+  ///
+  /// Kit paints the selected cell as an absolute overlay **above** the cell's own content
+  /// (`table/state.rs`: `.child(measure_render_td(..)).when(is_cell_selected, |this|
+  /// this.child(div().absolute().inset_0().bg(tokens.table_active)))`). An opaque
+  /// `table_active` therefore covers the value - the cell looked empty after a click. Kit's
+  /// own theme caps this token at 0.2 for the same reason; the palette must not hand it a
+  /// solid colour.
+  #[test]
+  fn the_cell_selection_tint_never_hides_the_value() {
+    for (name, colors) in [("light", light_colors()), ("dark", dark_colors())] {
+      assert!(
+        colors.table_active.a <= 0.25,
+        "{name}: table_active 必须半透明, 否则选中的单元格会被自己的选中底色盖住 (alpha {})",
+        colors.table_active.a
+      );
+    }
+  }
+
+  /// The palette is re-projected onto `theme.tokens` by hand after `Theme::change`, and that
+  /// re-projection is what bypassed Kit's alpha cap: check the *live* token, not just the
+  /// palette constant.
+  #[gpui_kit::test]
+  fn the_live_token_keeps_the_cell_tint_translucent(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+      // `Theme::change` reads the theme registry global, installed by `app_ui::init`.
+      crate::init(cx);
+      apply(ThemePreference::Light, None, cx);
+      let alpha = cx.theme().tokens.table_active.color.a;
+      assert!(
+        alpha <= 0.25,
+        "重新投影 tokens 时不能把 table_active 变回实色, 否则点谁谁消失 (alpha {alpha})"
+      );
+    });
   }
 
   #[test]

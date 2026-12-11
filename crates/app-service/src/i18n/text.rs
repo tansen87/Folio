@@ -101,6 +101,13 @@ pub enum Text {
   CloseSourceWithTabs,
   CopyPath,
 
+  // ---------------------------------------------------------------- result grid menu
+  CopyAsCsv,
+  CopyFieldName,
+  PinToLeft,
+  PinToRight,
+  ClearPinned,
+
   // ---------------------------------------------------------------- export dialog
   ExportTitle,
   ExportPathPlaceholder,
@@ -331,6 +338,18 @@ impl Text {
       (CopyPath, ZhHans) => "复制路径",
       (CopyPath, En) => "Copy path",
 
+      // result grid menu
+      (CopyAsCsv, ZhHans) => "复制为 CSV",
+      (CopyAsCsv, En) => "Copy as CSV",
+      (CopyFieldName, ZhHans) => "复制字段名",
+      (CopyFieldName, En) => "Copy field name",
+      (PinToLeft, ZhHans) => "固定到左侧",
+      (PinToLeft, En) => "Pin to left",
+      (PinToRight, ZhHans) => "固定到右侧",
+      (PinToRight, En) => "Pin to right",
+      (ClearPinned, ZhHans) => "取消固定",
+      (ClearPinned, En) => "Clear pinned",
+
       // export dialog
       (ExportTitle, ZhHans) => "导出数据",
       (ExportTitle, En) => "Export data",
@@ -463,7 +482,7 @@ impl Text {
 /// Nothing derives this automatically, so a new variant has to be added here too; the test
 /// `all_variants_are_listed_once` compares the length against a hand-counted constant, which
 /// at least fails loudly instead of silently skipping coverage.
-pub const ALL: [Text; 127] = [
+pub const ALL: [Text; 132] = [
   Text::Open,
   Text::New,
   Text::Import,
@@ -534,6 +553,11 @@ pub const ALL: [Text; 127] = [
   Text::CloseSource,
   Text::CloseSourceWithTabs,
   Text::CopyPath,
+  Text::CopyAsCsv,
+  Text::CopyFieldName,
+  Text::PinToLeft,
+  Text::PinToRight,
+  Text::ClearPinned,
   Text::ExportTitle,
   Text::ExportPathPlaceholder,
   Text::SqlPlaceholder,

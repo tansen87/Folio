@@ -26,8 +26,9 @@ use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, TextStyle,
-  Window, WindowTextSystem, div, px,
+  App, ClickEvent, Context, Div, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+  MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, SharedString,
+  StatefulInteractiveElement as _, Styled as _, TextStyle, Window, WindowTextSystem, div, px,
 };
 
 use app_service::Text;
@@ -80,6 +81,15 @@ const MIN_COLUMN_WIDTH: Pixels = px(96.);
 /// column 0 is the index, columns `1..` map to the data batch at `col_ix - 1`.
 const INDEX_COL: usize = 0;
 
+/// Element id of the interactive wrapper around one cell.
+///
+/// The press / drag / release listeners need per-element state (`pending_mouse_down` and
+/// friends), so every cell needs its own id. Two indices packed into one integer keeps that
+/// free of per-frame allocations, which matters at ~400 visible cells.
+fn cell_element_id(row_ix: usize, col_ix: usize) -> (&'static str, usize) {
+  ("grid-cell", (row_ix << 32) | (col_ix & 0xffff_ffff))
+}
+
 /// Character advance used to size the index gutter (Consolas 14 px is ~8.4).
 const INDEX_COLUMN_CHAR: f32 = 9.;
 
@@ -105,12 +115,62 @@ const CELL_FONT_SIZE: Pixels = px(14.);
 pub enum GridRequest {
   /// A new sort has to be applied by re-querying.
   SortChanged(Option<OrderBy>),
-  /// Copy the selected cells to the clipboard.
+  /// Copy the selection (`cell` when the context menu asked for one specific cell).
   CopySelection {
-    rows: Vec<usize>,
-    cols: Vec<usize>,
     as_csv: bool,
+    cell: Option<(usize, usize)>,
   },
+}
+
+/// A rectangle of grid cells, in **delegate** coordinates (column 0 is the `#` gutter).
+///
+/// One rectangle serves all four gestures: a dragged block, a whole row (full width), a whole
+/// column (full height) and the whole page (both). Painting, copying and "does this header
+/// belong to the selection" therefore all read the same value - there is no second, parallel
+/// idea of "what is selected".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridSelection {
+  /// Inclusive row range on the current page.
+  pub rows: (usize, usize),
+  /// Inclusive delegate-column range.
+  pub cols: (usize, usize),
+}
+
+impl GridSelection {
+  /// The rectangle between the press cell and the pointer, whichever way the drag went.
+  pub fn between(anchor: (usize, usize), focus: (usize, usize)) -> Self {
+    Self {
+      rows: (anchor.0.min(focus.0), anchor.0.max(focus.0)),
+      cols: (anchor.1.min(focus.1), anchor.1.max(focus.1)),
+    }
+  }
+
+  pub fn contains(&self, row: usize, col: usize) -> bool {
+    (self.rows.0..=self.rows.1).contains(&row) && (self.cols.0..=self.cols.1).contains(&col)
+  }
+
+  /// Whether the rectangle covers every row on the page. A header click selects a column this
+  /// way, which is also what makes the header itself look selected.
+  pub fn spans_all_rows(&self, rows: usize) -> bool {
+    self.rows.0 == 0 && self.rows.1 + 1 >= rows
+  }
+
+  /// Whether it covers every column: a row-number click selects a row this way.
+  pub fn spans_all_cols(&self, cols: usize) -> bool {
+    self.cols.0 == 0 && self.cols.1 + 1 >= cols
+  }
+}
+
+/// Rows and **data** columns of `selection`, for the clipboard.
+///
+/// The `#` gutter is not data: keeping it would put a row counter in front of every copied
+/// line and shift every column one to the right when pasted into a spreadsheet.
+pub fn copy_rect(selection: GridSelection) -> (Vec<usize>, Vec<usize>) {
+  let rows = (selection.rows.0..=selection.rows.1).collect();
+  let cols = (selection.cols.0..=selection.cols.1)
+    .filter_map(|col| col.checked_sub(INDEX_COL + 1))
+    .collect();
+  (rows, cols)
 }
 
 /// The grid delegate.
@@ -121,8 +181,16 @@ pub struct DataGridDelegate {
   /// Pinned column names (the old `leftPinnedCols` / `rightPinnedCols`).
   left_pinned: HashSet<String>,
   right_pinned: HashSet<String>,
-  /// Selection (row, column) mirrored from `TableState`, used by the context menu.
-  selection: Option<(usize, usize)>,
+  /// Selection rectangle; also the anchor a drag or Shift-click extends from.
+  selection: Option<GridSelection>,
+  /// Where the current gesture started, in delegate coordinates.
+  ///
+  /// Kept after the button comes up, so Shift-click extends from the previous block instead of
+  /// starting a new one; a plain click replaces it.
+  anchor: Option<(usize, usize)>,
+  /// Whether a press is still held (a drag in progress). Separate from `anchor`: the anchor
+  /// outlives the gesture, this does not.
+  dragging: bool,
   /// Row number of the first row on this page (page index × page size).
   ///
   /// The batch only knows its own rows; without the offset every page would restart at 1.
@@ -166,6 +234,8 @@ impl DataGridDelegate {
       left_pinned: HashSet::new(),
       right_pinned: HashSet::new(),
       selection: None,
+      anchor: None,
+      dragging: false,
       row_offset: 0,
       widths: RefCell::new(Vec::new()),
       sink: None,
@@ -177,13 +247,133 @@ impl DataGridDelegate {
     self.sink = Some(sink);
   }
 
-  /// Mirror the selection so the context menu knows what to copy.
-  pub fn set_selection(&mut self, selection: Option<(usize, usize)>) {
-    self.selection = selection;
+  /// The current rectangle, or `None` before the first click.
+  pub fn selection(&self) -> Option<GridSelection> {
+    self.selection
+  }
+
+  /// Last row / column that can be selected on this page.
+  fn last_row(&self) -> usize {
+    self.data.row_count().saturating_sub(1)
+  }
+
+  fn last_col(&self) -> usize {
+    self.data.column_count()
+  }
+
+  fn apply_selection(&mut self, selection: GridSelection, cx: &mut Context<TableState<Self>>) {
+    if self.selection != Some(selection) {
+      self.selection = Some(selection);
+      cx.notify();
+    }
+  }
+
+  /// Tint and perimeter for one selected cell, painted **before** the cell's text.
+  ///
+  /// Kit's own selected-cell overlay paints *above* the content (`table_active` has to stay
+  /// translucent because of it); this one is the first child, so the value stays fully
+  /// readable and the block can be tinted properly. Per-side borders mean the perimeter comes
+  /// out as one rectangle around the whole block - each cell draws only the edges that are on
+  /// the boundary - and `inset_0` keeps the 1 px from shifting any text.
+  fn selection_overlay(
+    &self,
+    selection: GridSelection,
+    row_ix: usize,
+    col_ix: usize,
+    cx: &mut Context<TableState<Self>>,
+  ) -> Div {
+    let theme = cx.theme();
+    let (tint, edge) = (theme.table_active, theme.table_active_border);
+
+    div()
+      .absolute()
+      .inset_0()
+      .bg(tint)
+      .when(row_ix == selection.rows.0, |this| this.border_t_1())
+      .when(row_ix == selection.rows.1, |this| this.border_b_1())
+      .when(col_ix == selection.cols.0, |this| this.border_l_1())
+      .when(col_ix == selection.cols.1, |this| this.border_r_1())
+      .border_color(edge)
+  }
+
+  /// Press on a cell: start a rectangle, or extend the previous one with Shift.
+  ///
+  /// The row-number gutter is special: pressing it selects whole rows and a vertical drag grows
+  /// the range, which is the behaviour every data browser has.
+  fn press(&mut self, row: usize, col: usize, shift: bool, cx: &mut Context<TableState<Self>>) {
+    self.dragging = true;
+    if col == INDEX_COL {
+      self.anchor = Some((row, INDEX_COL));
+      let cols = (0, self.last_col());
+      self.apply_selection(
+        GridSelection {
+          rows: (row, row),
+          cols,
+        },
+        cx,
+      );
+      return;
+    }
+
+    let anchor = match (shift, self.anchor) {
+      (true, Some(anchor)) if anchor.1 > INDEX_COL => anchor,
+      _ => (row, col),
+    };
+    self.anchor = Some(anchor);
+    self.apply_selection(GridSelection::between(anchor, (row, col)), cx);
+  }
+
+  /// Pointer moved over `(row, col)` with the button still down: grow the rectangle.
+  fn drag_to(&mut self, row: usize, col: usize, cx: &mut Context<TableState<Self>>) {
+    if !self.dragging {
+      return;
+    }
+    let Some(anchor) = self.anchor else {
+      return;
+    };
+    if anchor.1 == INDEX_COL {
+      let cols = (0, self.last_col());
+      self.apply_selection(
+        GridSelection {
+          rows: (anchor.0.min(row), anchor.0.max(row)),
+          cols,
+        },
+        cx,
+      );
+    } else {
+      // Dragging left into the gutter must not select the row numbers as well.
+      let col = col.max(INDEX_COL + 1);
+      self.apply_selection(GridSelection::between(anchor, (row, col)), cx);
+    }
+  }
+
+  fn release(&mut self) {
+    self.dragging = false;
+  }
+
+  /// Click on a header: the whole column, or the whole page on the `#` corner.
+  fn press_header(&mut self, col: usize, cx: &mut Context<TableState<Self>>) {
+    let rows = (0, self.last_row());
+    let cols = if col == INDEX_COL {
+      (0, self.last_col())
+    } else {
+      (col, col)
+    };
+    self.anchor = None;
+    self.dragging = false;
+    self.apply_selection(GridSelection { rows, cols }, cx);
   }
 
   /// First row number of the page currently in `data` (see `row_offset`).
+  ///
+  /// Rows are page-local, so paging drops the selection: keeping it would highlight the same
+  /// screen positions while showing different data.
   pub fn set_row_offset(&mut self, offset: usize) {
+    if self.row_offset != offset {
+      self.selection = None;
+      self.anchor = None;
+      self.dragging = false;
+    }
     self.row_offset = offset;
   }
 
@@ -403,6 +593,9 @@ impl TableDelegate for DataGridDelegate {
   /// Kit draws the sort arrows as a sibling of this element and the cell's `text_align` (right
   /// for numeric columns) is inherited, so both lines follow the column's alignment.
   ///
+  /// Clicking selects the whole column; the `#` corner selects the whole page. The click is
+  /// not swallowed, so a data column still sorts on the same click.
+  ///
   /// The type is not part of `Column::name`: the accessible label, the sort key, the pin sets
   /// and the "copy field name" menu all want the bare name.
   fn render_th(
@@ -411,43 +604,63 @@ impl TableDelegate for DataGridDelegate {
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) -> impl IntoElement {
-    let Some(data_ix) = Self::data_col(col_ix) else {
-      // Index gutter: Kit's default shape, right-aligned, with no type of its own.
-      return div()
-        .w_full()
-        .child(self.column(col_ix, cx).name)
-        .into_any_element();
-    };
-    let Some(name) = self.data.column_name(data_ix) else {
-      return div().w_full().into_any_element();
-    };
+    let selected = self.selection.is_some_and(|selection| {
+      selection.spans_all_rows(self.data.row_count()) && selection.contains(0, col_ix)
+    });
+    let tint = cx.theme().table_active;
 
-    let muted = cx.theme().muted_foreground;
-    let type_hint = self.header_type(col_ix);
+    let body = match Self::data_col(col_ix).and_then(|data_ix| self.data.column_name(data_ix)) {
+      // Index gutter header (`#`): no type of its own.
+      None => div()
+        .w_full()
+        .child(SharedString::from("#"))
+        .into_any_element(),
+      Some(name) => {
+        let muted = cx.theme().muted_foreground;
+        div()
+          .w_full()
+          .min_w_0()
+          .flex()
+          .flex_col()
+          .justify_center()
+          .gap(px(HEADER_LINE_GAP))
+          .child(
+            div()
+              .min_w_0()
+              .truncate()
+              .child(SharedString::from(name.to_string())),
+          )
+          .when_some(self.header_type(col_ix), |this, type_hint| {
+            this.child(
+              div()
+                .min_w_0()
+                .truncate()
+                .text_size(HEADER_TYPE_SIZE)
+                .text_color(muted)
+                .child(SharedString::from(type_hint)),
+            )
+          })
+          .into_any_element()
+      }
+    };
 
     div()
+      .id(("grid-header", col_ix))
+      // Fills the header band, so the tint is as tall as the column below it.
       .w_full()
-      .min_w_0()
+      .h_full()
       .flex()
-      .flex_col()
-      .justify_center()
-      .gap(px(HEADER_LINE_GAP))
-      .child(
-        div()
-          .min_w_0()
-          .truncate()
-          .child(SharedString::from(name.to_string())),
-      )
-      .when_some(type_hint, |this, type_hint| {
-        this.child(
-          div()
-            .min_w_0()
-            .truncate()
-            .text_size(HEADER_TYPE_SIZE)
-            .text_color(muted)
-            .child(SharedString::from(type_hint)),
-        )
+      .items_center()
+      .when(selected, |this| {
+        // An absolute overlay covers the whole cell, padding included (`inset_0` resolves
+        // against the cell's border box, not its content box), so the tint lines up with the
+        // selected cells below the header.
+        this.child(div().absolute().inset_0().bg(tint))
       })
+      .child(body)
+      .on_click(cx.listener(move |table, _: &ClickEvent, _, cx| {
+        table.delegate_mut().press_header(col_ix, cx);
+      }))
       .into_any_element()
   }
 
@@ -490,133 +703,168 @@ impl TableDelegate for DataGridDelegate {
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) -> impl IntoElement {
+    let muted = cx.theme().muted_foreground;
+
     // Quiet, tabular row number. Muted like the null marker so it never competes with data.
-    if col_ix == INDEX_COL {
-      let muted = cx.theme().muted_foreground;
-      return div()
+    let content = if col_ix == INDEX_COL {
+      div()
         .text_color(muted)
         .child(SharedString::from(self.row_number(row_ix).to_string()))
-        .into_any_element();
-    }
+        .into_any_element()
+    } else {
+      let cell = Self::data_col(col_ix)
+        .and_then(|data_ix| self.data.column(data_ix))
+        .map(|array| format_cell(array, row_ix, self.format));
 
-    let Some(data_ix) = Self::data_col(col_ix) else {
-      return div().into_any_element();
+      match cell {
+        // The old version rendered nulls as a grey `<null>`, distinct from the string "null".
+        Some(cell) if cell.is_null => div()
+          .text_color(muted.opacity(0.7))
+          .child(cell.text)
+          .into_any_element(),
+        Some(cell) => div().child(cell.text).into_any_element(),
+        None => div().into_any_element(),
+      }
     };
-    let Some(array) = self.data.column(data_ix) else {
-      return div().into_any_element();
-    };
 
-    let cell = format_cell(array, row_ix, self.format);
+    let selected = self
+      .selection
+      .filter(|selection| selection.contains(row_ix, col_ix));
 
-    if cell.is_null {
-      // The old version rendered nulls as a grey `<null>`, distinct from the string "null".
-      let muted = cx.theme().muted_foreground;
-      return div()
-        .text_color(muted.opacity(0.7))
-        .child(cell.text)
-        .into_any_element();
-    }
-
-    div().child(cell.text).into_any_element()
+    div()
+      .id(cell_element_id(row_ix, col_ix))
+      .when_some(selected, |this, selection| {
+        this.child(self.selection_overlay(selection, row_ix, col_ix, cx))
+      })
+      .child(content)
+      // A press both starts the selection and gives the table focus: `Ctrl-C` is bound to the
+      // `DataTable` key context, so a grid nobody has clicked into would copy nothing.
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |table, event: &MouseDownEvent, window, cx| {
+          window.focus(&table.focus_handle(cx), cx);
+          table
+            .delegate_mut()
+            .press(row_ix, col_ix, event.modifiers.shift, cx);
+        }),
+      )
+      // Dragging paints over the cells the pointer crosses, so each cell reports its own
+      // hovered position while the button is held.
+      .on_mouse_move(cx.listener(move |table, event: &MouseMoveEvent, _, cx| {
+        if event.pressed_button == Some(MouseButton::Left) {
+          table.delegate_mut().drag_to(row_ix, col_ix, cx);
+        }
+      }))
+      .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(|table, _, _, _| table.delegate_mut().release()),
+      )
+      .into_any_element()
   }
 
   fn context_menu(
     &mut self,
-    _row_ix: usize,
+    row_ix: usize,
     menu: PopupMenu,
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) -> PopupMenu {
-    let Some((row, col)) = self.selection else {
-      return menu;
-    };
-    let Some(data_col) = Self::data_col(col) else {
-      // The index gutter has nothing to copy, pin or name.
-      return menu;
-    };
-    let column = self
-      .data
-      .column_name(data_col)
-      .unwrap_or_default()
-      .to_string();
+    // Kit sends header right-clicks through this same hook and marks them with
+    // `row_ix == usize::MAX`; which column was hit comes from `right_clicked_cell`.
+    let clicked = cx.entity().read(cx).right_clicked_cell();
+    let grid = cx.entity();
 
-    // The old header menu had four items: copy field name, pin left, pin right, clear pins.
-    // Header right-clicks go through the same `context_menu` in Kit (row 0 is a data row too),
-    // so the two groups are split by whether the selection is the header.
-    let is_header = row == usize::MAX;
-    if is_header {
-      let grid = cx.entity();
+    if row_ix == usize::MAX {
+      let Some(column) = clicked
+        .and_then(|(_, col)| Self::data_col(col))
+        .and_then(|data_col| self.data.column_name(data_col))
+        .map(str::to_string)
+      else {
+        // The `#` corner has nothing to name or pin.
+        return menu;
+      };
+
+      // The old header menu: copy field name, pin left, pin right, clear pins.
       return menu
-        .item(PopupMenuItem::new("Copy Field Name").on_click({
-          let column = column.clone();
-          move |_, _, cx: &mut App| {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(column.clone()));
-          }
-        }))
+        .item(
+          PopupMenuItem::new(self.locale.text(Text::CopyFieldName)).on_click({
+            let column = column.clone();
+            move |_, _, cx: &mut App| {
+              cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(column.clone()));
+            }
+          }),
+        )
         .separator()
-        .item(PopupMenuItem::new("Pin to left").on_click({
-          let grid = grid.clone();
-          let column = column.clone();
-          move |_, _, cx: &mut App| {
-            grid.update(cx, |state, cx| {
-              state.delegate_mut().toggle_pin(&column, PinSide::Left);
-              cx.notify();
-            });
-          }
-        }))
-        .item(PopupMenuItem::new("Pin to right").on_click({
-          let grid = grid.clone();
-          let column = column.clone();
-          move |_, _, cx: &mut App| {
-            grid.update(cx, |state, cx| {
-              state.delegate_mut().toggle_pin(&column, PinSide::Right);
-              cx.notify();
-            });
-          }
-        }))
-        .item(PopupMenuItem::new("Clear pinned").on_click({
-          let grid = grid.clone();
-          move |_, _, cx: &mut App| {
-            grid.update(cx, |state, cx| {
-              state.delegate_mut().toggle_pin("", PinSide::Clear);
-              cx.notify();
-            });
-          }
-        }));
+        .item(
+          PopupMenuItem::new(self.locale.text(Text::PinToLeft)).on_click({
+            let grid = grid.clone();
+            let column = column.clone();
+            move |_, _, cx: &mut App| {
+              grid.update(cx, |state, cx| {
+                state.delegate_mut().toggle_pin(&column, PinSide::Left);
+                cx.notify();
+              });
+            }
+          }),
+        )
+        .item(
+          PopupMenuItem::new(self.locale.text(Text::PinToRight)).on_click({
+            let grid = grid.clone();
+            let column = column.clone();
+            move |_, _, cx: &mut App| {
+              grid.update(cx, |state, cx| {
+                state.delegate_mut().toggle_pin(&column, PinSide::Right);
+                cx.notify();
+              });
+            }
+          }),
+        )
+        .item(
+          PopupMenuItem::new(self.locale.text(Text::ClearPinned)).on_click({
+            let grid = grid.clone();
+            move |_, _, cx: &mut App| {
+              grid.update(cx, |state, cx| {
+                state.delegate_mut().toggle_pin("", PinSide::Clear);
+                cx.notify();
+              });
+            }
+          }),
+        );
     }
 
-    let grid = cx.entity();
+    // Body menu: copy whatever is selected, or the right-clicked cell when it sits outside the
+    // block (right-click does not move the selection).
     menu
-      .item(PopupMenuItem::new("Copy").on_click({
+      .item(PopupMenuItem::new(self.locale.text(Text::Copy)).on_click({
         let grid = grid.clone();
         move |_, _, cx: &mut App| {
           grid.update(cx, |state, cx| {
             state.delegate().dispatch(
               GridRequest::CopySelection {
-                rows: vec![row],
-                cols: vec![data_col],
                 as_csv: false,
+                cell: clicked,
               },
               cx,
             );
           });
         }
       }))
-      .item(PopupMenuItem::new("Copy as CSV").on_click({
-        let grid = grid.clone();
-        move |_, _, cx: &mut App| {
-          grid.update(cx, |state, cx| {
-            state.delegate().dispatch(
-              GridRequest::CopySelection {
-                rows: vec![row],
-                cols: vec![data_col],
-                as_csv: true,
-              },
-              cx,
-            );
-          });
-        }
-      }))
+      .item(
+        PopupMenuItem::new(self.locale.text(Text::CopyAsCsv)).on_click({
+          let grid = grid.clone();
+          move |_, _, cx: &mut App| {
+            grid.update(cx, |state, cx| {
+              state.delegate().dispatch(
+                GridRequest::CopySelection {
+                  as_csv: true,
+                  cell: clicked,
+                },
+                cx,
+              );
+            });
+          }
+        }),
+      )
   }
 
   fn cell_text(&self, row_ix: usize, col_ix: usize, _cx: &App) -> String {
@@ -718,6 +966,59 @@ mod tests {
       sql: None,
       elapsed_ms: 0,
     })
+  }
+
+  /// One rectangle serves every gesture, so the header and row-number tints are derived from
+  /// how far it reaches instead of from a separate "selection kind" flag.
+  #[test]
+  fn the_selection_rectangle_covers_all_four_gestures() {
+    // A drag up-left from (2,3) to (0,1) is the same block as the other way round.
+    let block = GridSelection::between((2, 3), (0, 1));
+    assert_eq!(
+      block,
+      GridSelection {
+        rows: (0, 2),
+        cols: (1, 3)
+      }
+    );
+    assert!(block.contains(1, 2));
+    assert!(!block.contains(3, 2));
+    assert!(!block.spans_all_rows(10));
+
+    // Header click: full height, one column.
+    let column = GridSelection {
+      rows: (0, 2),
+      cols: (2, 2),
+    };
+    assert!(column.spans_all_rows(3), "表头条必须算作整列选中");
+    assert!(!column.spans_all_cols(3));
+
+    // Row-number click: full width, one row.
+    let row = GridSelection {
+      rows: (1, 1),
+      cols: (0, 3),
+    };
+    assert!(row.spans_all_cols(4));
+    assert!(!row.spans_all_rows(3));
+
+    // `#` corner: both.
+    let page = GridSelection {
+      rows: (0, 2),
+      cols: (0, 3),
+    };
+    assert!(page.spans_all_rows(3) && page.spans_all_cols(4));
+  }
+
+  /// Copying drops the `#` gutter: a spreadsheet must not receive a row counter as its first
+  /// column, and every other column would shift one to the right.
+  #[test]
+  fn copying_a_block_skips_the_row_numbers() {
+    let (rows, cols) = copy_rect(GridSelection {
+      rows: (1, 3),
+      cols: (0, 2),
+    });
+    assert_eq!(rows, vec![1, 2, 3]);
+    assert_eq!(cols, vec![0, 1], "委托列 1..=2 就是数据列 0..=1");
   }
 
   /// The header stacks the name over the type, so the column must be as wide as the *wider*

@@ -6,9 +6,9 @@
 > 校准时间: 2026-12-05 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
 > + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」
 > + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」
-> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」·
+> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」+ 未提交的「结果表多选与 Ctrl-C 复制 CSV」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(248 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(259 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -227,6 +227,19 @@ cargo clippy --workspace --all-targets -- -D warnings
   **更宽的那一行**算列宽(不是两行相加). 类型**不进** `Column::name`——无障碍 label、排序键、
   pin 集合与「复制字段名」都要裸名字. 注意 `measure_column` 拿的是**数据列**下标, `render_th`
   拿的是**委托列**下标(差一个 `#` 列). 嵌套类型只显示容器名(`LIST`), 表头没地方放类型表达式.
+- **选区是一个矩形 + Ctrl-C 自己实现**: Kit 0.11 的 `DataTable` **只有单选**(行/列/单元格三选一),
+  没有区间选择、也没有复制键, 所以多选与剪贴板是本仓库自己做的: `DataGridDelegate` 里一个
+  `GridSelection { rows, cols }`(委托坐标, 含 `#` 列)同时表达拖选块、整行、整列、整页——表头/行号
+  是否高亮由「矩形是否铺满」推出来, 不要再加一个「选区类型」字段. 手势: 单元格内按下 = 起点,
+  `on_mouse_move` 只在 `pressed_button == Some(Left)` 时扩张, 行号列 = 整行, 表头 = 整列,
+  `#` 角标 = 整页(表头点击**不吞事件**, 排序照旧发生). 复制时 `copy_rect` 丢掉 `#` 列, 否则粘贴到
+  表格里会多一列行号; 单格复制原文, 多格按 RFC 4180 逗号分隔(带逗号/引号/换行的字段加引号).
+  `Ctrl-C` **只能**绑在 Kit 的 `DataTable` key context 上(`lib.rs`): 全局无谓词绑定会盖过
+  编辑器自己的 Ctrl-C(与 `Ctrl-Enter` 同一个道理), 所以单元格按下时必须
+  `window.focus(table.focus_handle(cx))`, 否则表格没焦点、按键不生效.
+  选区底色是**画在文字下面**的(第一个子节点 + `absolute().inset_0()`), 与 Kit 自己那层盖在文字
+  上面的覆盖层相反; Kit 仍会给「它认为选中的那格」叠一层 16% 罩(见 §7.11), 叠一起只是略深一点.
+  回归用例: `tests/grid_copy.rs`(真实指针 + 真实按键 + 读剪贴板).
 - **错误分类在类型上**: `datasource` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
   `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
 - **快捷键**: action 用 `gpui_kit::actions!` 定义在 `app_ui/src/lib.rs`, `init()` 里 `cx.bind_keys`.
@@ -314,13 +327,23 @@ cargo clippy --workspace --all-targets -- -D warnings
 11. **改 `theme.colors` 不会自动更新 `theme.tokens`**: TabBar、按钮等组件读的是 token, 改完颜色必须
     `theme.tokens = ThemeTokens::from(&theme.colors)`; 另外 `ThemeConfig` 的颜色只认十六进制/命名色, 
     写成 `hsl(...)` 会被 `try_parse_color` 静默拒绝并回退到 Kit 默认主题(深色会变成近黑).
-12. **`gpui-kit` 0.11 的 `Tab` 有 `icon` 时只画图标**: `label` 会被丢掉, 标签变成无名方块;要文字就不要设 icon.
-13. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
+    **`table_active` / `list_active` / `selection` 必须是半透明的**: Kit 把「选中的单元格」画成盖在内容
+    **上面**的绝对定位覆盖层, 实色会把刚点中的值整个盖掉(点谁谁空白). Kit 自己的主题管线为此把
+    `table_active` 的 alpha 卡在 0.2, 而我们手动重建 tokens 绕过了那道夹紧, 所以调色板里就得写
+    `hsla_pct(…, 0.16)` 这种透明值, 选中状态交给 1 px 边框表达. 回归用例:
+    `theme::tests::the_cell_selection_tint_never_hides_the_value` 与
+    `the_live_token_keeps_the_cell_tint_translucent`(后者查的是 `apply()` 之后真正生效的 token).
+12. **Kit 的 `DataTable` 没有多选、没有 Ctrl-C**: `TableSelection` 只有 `Row/Column/Cell` 三选一,
+    也没有区间选择与剪贴板动作, `cell_selectable` 只负责「一格」和它的键盘导航. 多选/复制必须自己
+    实现(见 §5 的选区那条); 另外 Kit 的选中单元格是**盖在内容上面**画的, 所以主题里
+    `table_active` 必须是半透明(见 §7.11), 而我们自己的选区底色画在文字下面.
+13. **`gpui-kit` 0.11 的 `Tab` 有 `icon` 时只画图标**: `label` 会被丢掉, 标签变成无名方块;要文字就不要设 icon.
+14. **Windows 10 的焦点蓝边是 DWM 非客户区边框**: GPUI 的 `WM_NCCALCSIZE` 只折叠顶部, 左/右/下仍是系统缩放边框.
     `folio` 在窗口创建后子类化 WndProc: 全边折叠 + 自算 `WM_NCHITTEST` 缩放区, 并把 sizing 的
     `WM_NCLBUTTONDOWN` 转给 `DefWindowProc`(GPUI 会吞掉), 否则窗口没法拖边缩放. `WS_THICKFRAME` 要保留.
     计算客户区必须用 `NCCALCSIZE_PARAMS.rgrc[0]`(进入消息时的拟议新窗口矩形) 并在转调 GPUI 之前读出;
     `GetWindowRect` 此刻仍是**旧**矩形, 用它会让最大化保留旧客户区、还原时又塞进最大化矩形, 表现为"没法全屏".
-14. **同一个 DuckDB 文件不能同时有两个活句柄**: `DuckDbConnection::connect()` 每次操作都新开一个句柄,
+15. **同一个 DuckDB 文件不能同时有两个活句柄**: `DuckDbConnection::connect()` 每次操作都新开一个句柄,
     DuckDB 对同一文件拒绝第二个(`IO Error ... File is already open in ... (PID)`, 报的还是自己进程的 PID;
     实例缓存只在 open 返回后才登记, 挡不住并发). 会话恢复时"侧栏结构加载"与"激活表查询"并发正是这种情形.
     现由 `DuckDbConnection::op_lock` 串行化同一数据源的每次操作, `DbService::connection` 在缓存锁内完成

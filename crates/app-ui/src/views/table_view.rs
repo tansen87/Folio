@@ -24,14 +24,16 @@ use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-  Styled as _, Window, div, px,
+  App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+  Render, SharedString, Styled as _, Window, div, px,
 };
 
 use app_service::Text;
 use app_service::i18n::Locale;
 
-use crate::components::data_grid::{DataGridDelegate, GridRequest, HEADER_ROW_HEIGHT, PinSide};
+use crate::components::data_grid::{
+  DataGridDelegate, GridRequest, GridSelection, HEADER_ROW_HEIGHT, PinSide, copy_rect,
+};
 use crate::failure::QueryFailure;
 use crate::state::{AppState, NoticeBody, NoticeLevel};
 use crate::table_data::{QuerySource, TableData, TableViewState};
@@ -150,26 +152,48 @@ impl TableView {
           self.refresh(cx);
         }
       }
-      GridRequest::CopySelection { rows, cols, as_csv } => {
-        let text = if as_csv {
-          self.view.data.selection_as_csv(&rows, &cols)
-        } else {
-          rows
-            .first()
-            .zip(cols.first())
-            .and_then(|(&row, &col)| {
-              self
-                .view
-                .data
-                .column(col)
-                .map(|array| crate::format::cell_copy_text(array, row))
-            })
-            .unwrap_or_default()
-        };
-
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-      }
+      GridRequest::CopySelection { as_csv, cell } => self.copy_grid(as_csv, cell, cx),
     }
+  }
+
+  /// Put the grid selection on the clipboard.
+  ///
+  /// One cell copies its raw value - a CSV-quoted `a,b` would be a surprise when the user
+  /// clicked a single cell. Anything larger (a block, a row, a column, the page) is comma
+  /// separated, so it pastes into a spreadsheet as a grid.
+  ///
+  /// `cell` is the context menu's right-clicked cell: it wins when it sits outside the current
+  /// block, because right-click does not move the selection.
+  fn copy_grid(&mut self, as_csv: bool, cell: Option<(usize, usize)>, cx: &mut Context<Self>) {
+    let selection = self.state.read(cx).delegate().selection();
+    let rect = match (cell, selection) {
+      (Some(cell), Some(selection)) if selection.contains(cell.0, cell.1) => selection,
+      (Some(cell), _) => GridSelection {
+        rows: (cell.0, cell.0),
+        cols: (cell.1, cell.1),
+      },
+      (None, Some(selection)) => selection,
+      (None, None) => return,
+    };
+
+    let (rows, cols) = copy_rect(rect);
+    if rows.is_empty() || cols.is_empty() {
+      return;
+    }
+
+    let single = rows.len() == 1 && cols.len() == 1;
+    let text = if as_csv || !single {
+      self.view.data.selection_as_csv(&rows, &cols)
+    } else {
+      self
+        .view
+        .data
+        .column(cols[0])
+        .map(|array| crate::format::cell_copy_text(array, rows[0]))
+        .unwrap_or_default()
+    };
+
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
   }
 
   /// Re-query the current page. All parameters come from `self.view`.
@@ -445,10 +469,16 @@ impl Render for TableView {
         // header height only and not a single data row - exactly the "100 rows but blank screen"
         // bug. `tests/query_grid_render.rs` pins this.
         div()
+          .id("grid-host")
           .flex_1()
           .min_h_0()
           .w_full()
           .h_full()
+          // `Ctrl-C` copies the selection. The binding is scoped to the table's own key
+          // context, so it reaches this handler only while the grid holds focus.
+          .on_action(cx.listener(|this, _: &crate::CopyGridSelection, _, cx| {
+            this.copy_grid(false, None, cx);
+          }))
           // The header stacks the column name over its type, so it needs more than the body
           // row's 32 px; without this the type line is clipped by the header cell.
           .child(DataTable::new(&self.state).header_row_height(HEADER_ROW_HEIGHT)),

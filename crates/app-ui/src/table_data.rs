@@ -129,9 +129,11 @@ impl TableData {
       .map(|field| field.data_type())
   }
 
-  /// Copy the selection as CSV (the "Copy as CSV" context menu item).
+  /// Copy the selection as CSV (the "Copy as CSV" item and Ctrl-C).
   ///
   /// `rows` / `cols` are inclusive index ranges; either one empty yields an empty string.
+  /// Fields containing a comma, a quote or a line break are quoted the RFC 4180 way, so
+  /// `Amber, Cook` stays one field instead of splitting the row into two columns.
   pub fn selection_as_csv(&self, rows: &[usize], cols: &[usize]) -> String {
     if rows.is_empty() || cols.is_empty() {
       return String::new();
@@ -146,13 +148,24 @@ impl TableData {
         }
         first = false;
         if let Some(array) = self.column(col) {
-          out.push_str(&crate::format::cell_copy_text(array, row));
+          push_csv_field(&mut out, &crate::format::cell_copy_text(array, row));
         }
       }
       out.push('\n');
     }
     out
   }
+}
+
+/// Append one CSV field, quoting it only when the value would otherwise break the row.
+fn push_csv_field(out: &mut String, value: &str) {
+  if !value.contains([',', '"', '\n', '\r']) {
+    out.push_str(value);
+    return;
+  }
+  out.push('"');
+  out.push_str(&value.replace('"', "\"\""));
+  out.push('"');
 }
 
 /// Paging bookkeeping. Pages start at 1, matching the old `pagination` component.
@@ -557,6 +570,34 @@ mod tests {
     let table = sample_table();
     let csv = table.selection_as_csv(&[0, 1], &[0, 1]);
     assert_eq!(csv, "1,a\n2,\n");
+  }
+
+  /// A value with a comma must not become two columns: Ctrl-C copies whatever the user
+  /// selected, and `Amber, Cook` is a common shape in real data.
+  #[test]
+  fn csv_quotes_fields_that_would_break_the_row() {
+    let schema = Arc::new(Schema::new(vec![Field::new("name", DataType::Utf8, true)]));
+    let batch = RecordBatch::try_new(
+      schema,
+      vec![Arc::new(StringArray::from(vec![
+        "Amber, Cook",
+        "a\"b",
+        "line\nbreak",
+        "plain",
+      ]))],
+    )
+    .expect("构建测试批次");
+    let table = TableData {
+      batch,
+      total: 4,
+      sql: None,
+      elapsed_ms: 0,
+    };
+
+    assert_eq!(
+      table.selection_as_csv(&[0, 1, 2, 3], &[0]),
+      "\"Amber, Cook\"\n\"a\"\"b\"\n\"line\nbreak\"\nplain\n"
+    );
   }
 
   #[test]

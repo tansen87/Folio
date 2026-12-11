@@ -1,0 +1,257 @@
+//! Ctrl-C on the result grid must copy the selection to the clipboard.
+//!
+//! The report that started this was "pressing Ctrl-C copies a screenshot": the grid had no
+//! clipboard path at all, so the system clipboard kept whatever the screenshot tool had left
+//! in it. The whole chain is what these tests cover, because any single missing link looks
+//! identical to the user:
+//!
+//! 1. a press on a cell selects it **and** gives the table focus;
+//! 2. `Ctrl-C` is bound to Kit's `DataTable` key context, so it only fires while the grid is
+//!    focused (the SQL editor keeps its own Ctrl-C for text);
+//! 3. the delegate's rectangle becomes clipboard text: one cell verbatim, anything larger as
+//!    comma-separated CSV without the `#` gutter;
+//! 4. the row-number gutter selects whole rows, a header click the whole column, the `#` corner
+//!    the whole page.
+//!
+//! Real pointer dispatch and a real key dispatch: the focus transfer is exactly the part a unit
+//! test cannot see.
+
+use app_service::dialect::DialectPayload;
+use app_ui::state::AppState;
+use app_ui::table_data::TableViewState;
+use app_ui::views::table_view::TableView;
+use gpui_kit::base::test_support;
+use gpui_kit::{
+  AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton,
+  ParentElement as _, Pixels, Render, Styled as _, VisualTestContext, Window, div, point, px,
+};
+
+struct Harness {
+  view: Entity<TableView>,
+}
+
+impl Render for Harness {
+  fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    div().size_full().child(self.view.clone())
+  }
+}
+
+/// Three rows, one of them with a comma in the value: the case that splits a naive CSV.
+fn seed_db(dir: &tempfile::TempDir) -> DialectPayload {
+  let path = dir.path().join("copy.duckdb");
+  {
+    let conn = duckdb::Connection::open(&path).unwrap();
+    conn
+      .execute_batch(
+        r#"
+        create table t (id integer, name varchar);
+        insert into t values (1, 'Amber, Cook'), (2, 'Sandra Price'), (3, 'Koo Sze Yu');
+        "#,
+      )
+      .unwrap();
+  }
+  DialectPayload::duckdb(path.to_string_lossy().to_string())
+}
+
+fn open(cx: &mut gpui_kit::TestAppContext) -> &mut VisualTestContext {
+  cx.update(app_ui::init);
+  let dir = tempfile::tempdir().unwrap();
+  let payload = seed_db(&dir);
+
+  let (_root, cx) = cx.add_window_view(move |window, cx| {
+    let app: Entity<AppState> = cx.new(AppState::new);
+    let db_id = app.update(cx, |state, cx| state.open_source(payload, cx));
+    let state = TableViewState::new_query(&db_id, "select * from t", true, "结果");
+    let view = cx.new(|cx| TableView::new(app, state, window, cx));
+    view.update(cx, |view, cx| {
+      view.set_query("select * from t limit 100", true, cx);
+    });
+    Harness { view }
+  });
+  cx.run_until_parked();
+  cx
+}
+
+/// Element id of a grid cell as `test_support` prints it.
+///
+/// Two shapes: scrollable columns register `table-cell-{row}:{col}`, fixed ones (the `#`
+/// gutter) `table-cell:{row}:{col}`.
+fn cell_id(row: usize, col: usize) -> String {
+  if col == 0 {
+    format!("table-cell:{row}:{col}")
+  } else {
+    format!("table-cell-{row}:{col}")
+  }
+}
+
+/// Element id of a column header (delegate column index, so 0 is the `#` corner).
+fn header_id(col: usize) -> String {
+  format!("NamedInteger(\"col-header\", {col})")
+}
+
+fn bounds_of(cx: &mut VisualTestContext, needle: &str) -> Bounds<Pixels> {
+  cx.update(|window, cx| {
+    window.draw(cx).clear(cx);
+    test_support::snapshots(window)
+      .into_iter()
+      .find(|snapshot| format!("{:?}", snapshot.path().last()).contains(needle))
+      .unwrap_or_else(|| panic!("找不到 {needle} 的边界"))
+      .bounds()
+  })
+}
+
+/// Click the middle of an element, then press Ctrl-C and hand back the clipboard text.
+fn click_and_copy(cx: &mut VisualTestContext, needle: &str) -> Option<String> {
+  let bounds = bounds_of(cx, needle);
+  let center = point(
+    bounds.origin.x + bounds.size.width / 2.,
+    bounds.origin.y + bounds.size.height / 2.,
+  );
+  cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+  cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// One cell copies verbatim - a CSV-quoted `Amber, Cook` would be a surprise here.
+#[gpui_kit::test]
+fn ctrl_c_on_a_cell_copies_its_value(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  assert_eq!(
+    click_and_copy(cx, &cell_id(0, 2)).as_deref(),
+    Some("Amber, Cook"),
+    "单击一个单元格后 Ctrl-C 必须复制它的值(未加引号)"
+  );
+}
+
+/// The row-number gutter selects the whole row; copying it produces one CSV line per row,
+/// with the `#` column left out and the comma inside a field quoted.
+#[gpui_kit::test]
+fn ctrl_c_after_clicking_a_row_number_copies_the_whole_row(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  assert_eq!(
+    click_and_copy(cx, &cell_id(0, 0)).as_deref(),
+    Some("1,\"Amber, Cook\"\n"),
+    "点行号应选中整行, 复制为逗号分隔的一行(不包含行号列)"
+  );
+}
+
+/// Clicking a header selects the whole column (the header is tinted by the same rectangle).
+#[gpui_kit::test]
+fn clicking_a_header_selects_the_column_and_copies_it(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  // `name` is delegate column 2 (column 0 is the `#` gutter, 1 is `id`).
+  let copied = click_and_copy(cx, &header_id(2));
+  let text = copied.expect("表头点击后 Ctrl-C 必须有内容");
+
+  let mut lines: Vec<&str> = text.lines().collect();
+  lines.sort_unstable();
+  assert_eq!(
+    lines,
+    vec!["\"Amber, Cook\"", "Koo Sze Yu", "Sandra Price"],
+    "点表头应选中整列并复制全部行; 表头点击同时排序, 所以不假设行序"
+  );
+}
+
+/// The `#` corner selects the current page: every row, every column, still without the gutter.
+#[gpui_kit::test]
+fn clicking_the_corner_selects_the_page(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  let copied = click_and_copy(cx, &header_id(0));
+  let text = copied.expect("点 # 角标后 Ctrl-C 必须有内容");
+
+  assert_eq!(
+    text.lines().count(),
+    3,
+    "点左上角应选中整页的三行: {text:?}"
+  );
+  assert!(
+    text.contains("1,\"Amber, Cook\"") && text.contains("3,Koo Sze Yu"),
+    "整页复制应是 3 行 x 2 列的逗号分隔文本: {text:?}"
+  );
+}
+
+/// Shift-click extends from the previous press instead of starting over: the anchor outlives
+/// the gesture, so "click A, shift-click C" selects A..C.
+#[gpui_kit::test]
+fn shift_click_extends_the_selection(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  // First press: (row 0, `name`).
+  let first = bounds_of(cx, &cell_id(0, 2));
+  let start = point(
+    first.origin.x + first.size.width / 2.,
+    first.origin.y + first.size.height / 2.,
+  );
+  cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+
+  // Shift-click on row 1: the block grows to rows 0..=1.
+  let second = bounds_of(cx, &cell_id(1, 2));
+  let end = point(
+    second.origin.x + second.size.width / 2.,
+    second.origin.y + second.size.height / 2.,
+  );
+  let shift = Modifiers {
+    shift: true,
+    ..Modifiers::default()
+  };
+  cx.simulate_mouse_down(end, MouseButton::Left, shift);
+  cx.simulate_mouse_up(end, MouseButton::Left, shift);
+  cx.run_until_parked();
+
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  assert_eq!(
+    cx.read_from_clipboard()
+      .and_then(|item| item.text())
+      .as_deref(),
+    Some(
+      "\"Amber, Cook\"
+Sandra Price
+"
+    ),
+    "Shift 点击应从上次按下的格子扩张选区"
+  );
+}
+
+/// A drag across cells copies the whole block, one CSV line per row.
+#[gpui_kit::test]
+fn dragging_across_cells_copies_the_block(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  let from = bounds_of(cx, &cell_id(0, 2));
+  let to = bounds_of(cx, &cell_id(1, 2));
+  let start = point(
+    from.origin.x + from.size.width / 2.,
+    from.origin.y + from.size.height / 2.,
+  );
+  let end = point(
+    to.origin.x + to.size.width / 2.,
+    to.origin.y + to.size.height / 2.,
+  );
+
+  cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+  cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  assert_eq!(
+    cx.read_from_clipboard()
+      .and_then(|item| item.text())
+      .as_deref(),
+    Some("\"Amber, Cook\"\nSandra Price\n"),
+    "拖选两行一列应复制这两行"
+  );
+  let _ = (px(0.), point(px(0.), px(0.)));
+}

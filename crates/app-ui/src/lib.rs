@@ -58,6 +58,13 @@ gpui_kit::actions!(
     /// it to the editor only while its completion menu is open, and propagates
     /// otherwise so Tab keeps inserting spaces.
     AcceptCompletion,
+    /// Copy the grid selection (Ctrl-C).
+    ///
+    /// Scoped to Kit's `DataTable` key context, not global: the SQL editor has its own
+    /// Ctrl-C for text, and a global binding would outrank it (see the `Ctrl-Enter` note
+    /// in `AGENTS.md` §5). The grid takes focus on a cell press, so the context is active
+    /// exactly while the user is working in the table.
+    CopyGridSelection,
   ]
 );
 
@@ -83,6 +90,7 @@ pub fn init(cx: &mut App) {
     KeyBinding::new("ctrl-enter", RunQuery, None),
     KeyBinding::new("ctrl-shift-f", FormatSql, None),
     KeyBinding::new("tab", AcceptCompletion, None),
+    KeyBinding::new("ctrl-c", CopyGridSelection, Some("DataTable")),
   ]);
 }
 
