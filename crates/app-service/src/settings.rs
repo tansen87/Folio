@@ -247,6 +247,13 @@ pub struct AppSettings {
   pub beautify: bool,
   /// Rows per page, matching the old `perPage` default.
   pub per_page: usize,
+  /// Width of the source-tree sidebar, in logical pixels.
+  ///
+  /// The split used to be fixed at 272 px. It is now dragged by the divider between the tree
+  /// and the work area, and a width the user chose is a workflow preference, so it is stored
+  /// here. The view clamps it before use: this value may come from a hand-edited file, and an
+  /// older window may have been much narrower.
+  pub sidebar_width: f32,
   /// Last session. Missing (old config files) means empty, i.e. restore nothing.
   pub session: SessionState,
 }
@@ -268,10 +275,15 @@ impl Default for AppSettings {
       language: LanguagePreference::default(),
       beautify: true,
       per_page: 500,
+      sidebar_width: DEFAULT_SIDEBAR_WIDTH,
       session: SessionState::default(),
     }
   }
 }
+
+/// Comfortable sidebar width before the user drags it: the value the shell shipped with while
+/// the split was fixed.
+pub const DEFAULT_SIDEBAR_WIDTH: f32 = 272.;
 
 /// The old `defaultSettings.main_font_family` was a 4-entry CSS font stack; GPUI takes a
 /// single family, so this narrows it to the fonts actually available per platform.

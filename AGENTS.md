@@ -5,9 +5,10 @@
 
 > 校准时间: 2026-12-05 · 基线提交 `1efe7c0`(toast 加宽)+ 未提交的「`connector` → `crates/datasource`」「`duckling-gpui` → `crates/folio`」两次改名
 > + 未提交的「按 `docs/design/0004` 重做标签条与查询面板」+ 未提交的「按 `docs/design/0006` 落地 i18n 全部五步(地基 / 数据侧 / 视图 / 切换按钮 / 门禁与回归)」
-> + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」·
+> + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」
+> + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(226 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(243 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -233,6 +234,12 @@ cargo clippy --workspace --all-targets -- -D warnings
   (不同库可能有同名表, 直接用 path 会撞);渲染与右键菜单靠 `index: HashMap<view_id,(db_id,DbNode)>` 回查.
   点根 = `activate_source`(切当前源 + 展开), 双击表 = `open_node(db_id, node)`(先激活源再开标签), 
   点标签 = `select_tab` 里把 `db_list.active` 跟着改.**新增的切换入口必须维持这三条的一致性**.
+- **侧栏宽度可拖, 并且记得住**: 侧栏与工作区之间是 Kit 的 `h_resizable` 组(`shell-split`), 
+  分隔线由 handle 自己画(静止是一条 1 px 细线, 悬停/拖拽变成一根变长变实的药丸 + `col-resize` 光标), 
+  因此侧栏**没有** `border_r_1`——再加一条边会和 handle 的线并成 2 px 双线.
+  宽度存 `AppSettings.sidebar_width`(默认 272, 即旧的固定值), 松手时 `on_resize` 落盘;
+  读回来一律过 `state::clamp_sidebar_width`(200–520, 非有限值回默认), 因为 `settings.json` 是用户会手改的文件.
+  `tests/sidebar_split.rs` 用真实指针派发钉住「拖得动 / 拖过头会停 / 松手写盘」; 侧栏宽度变了不要退回写死常量.
 - **搜索与过滤是纯数据层**: `SourceTree::filtered` / `count_matches`(根名命中保留整棵, 否则留命中分支), 
   `DbTreeView::rebuild` 只负责摊平成 `TreeItem`.列表头的「N 个数据源 / N 个匹配」来自这两个数.
 - **单文件数据源的根节点就是文件**: `SourceTree.openable_root` 存文件自身(`File(ext)`), 双击根打开;
@@ -339,7 +346,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 吃掉按钮与窗口按钮的点击; 去掉 36 px 图标栏;去掉 Windows 焦点蓝边;状态栏右侧通知铃铛 + 5 秒底部 toast;
 原型见 `docs/design/0003_titlebar_menu.html`)、
 自动更新 0007(标题栏入口 + 320 px 七档面板、HTTPS 清单与 semver 比较、流式下载 + minisign 验签、
-安装器交接与退出前落盘、启动 30 s / 每 24 h 的自动检查与失败退避).
+安装器交接与退出前落盘、启动 30 s / 每 24 h 的自动检查与失败退避)、
+侧栏分隔线可拖动(200–520 px, 松手把宽度写进 `settings.json`, 重启保持).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 

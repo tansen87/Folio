@@ -23,7 +23,8 @@ use app_service::ServiceError;
 use app_service::dialect::DialectPayload;
 use app_service::i18n::{LanguagePreference, Locale, Text};
 use app_service::settings::{
-  AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService, ThemePreference,
+  AppSettings, DEFAULT_SIDEBAR_WIDTH, SessionState, SessionTab, SessionTabKind, SettingsService,
+  ThemePreference,
 };
 use gpui_kit::SharedString;
 use gpui_kit::prelude::*;
@@ -761,6 +762,23 @@ impl AppState {
     cx.notify();
   }
 
+  /// Store the width the user dragged the sidebar to.
+  ///
+  /// Called once per drag, when the divider is released, so one settings write per gesture is
+  /// fine. The width is clamped here rather than only in the view: it also arrives from the
+  /// settings file, which users edit by hand.
+  pub fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+    let width = clamp_sidebar_width(width);
+    if (self.settings.sidebar_width - width).abs() < 0.5 {
+      return;
+    }
+    self.settings.sidebar_width = width;
+    if let Err(err) = self.settings_service.save(&self.settings) {
+      log::warn!("保存侧栏宽度失败: {err}");
+    }
+    cx.notify();
+  }
+
   /// Writes the current session (sources + tabs) into the settings file.
   ///
   /// Unlike [`Self::save_settings`]: sessions are written frequently (switching or closing a
@@ -789,6 +807,43 @@ impl AppState {
       .map(DatabaseEntry::completion_meta)
       .unwrap_or_default()
   }
+}
+
+/// Minimum width at which the source tree still works: the search box plus one indent level of
+/// `main > table > column` rows stays legible.
+pub const SIDEBAR_MIN_WIDTH: f32 = 200.;
+
+/// Ceiling for the split: the tree stays visibly subordinate to the work area (roughly a
+/// third of the default 1200 px window), which is also where long table names stop being the
+/// reason to widen it.
+pub const SIDEBAR_MAX_WIDTH: f32 = 520.;
+
+/// Clamp a sidebar width into the range `[SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH]`.
+///
+/// Both callers (the divider drag and the render of a restored session) can hand in nonsense:
+/// the value comes from `settings.json`, which users edit. A non-finite width would reach
+/// `px()` and collapse the shell, so it falls back to the default instead.
+pub fn clamp_sidebar_width(width: f32) -> f32 {
+  if !width.is_finite() {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+  width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+}
+
+/// Work area keeps at least this much, whatever the window width.
+pub const CONTENT_MIN_WIDTH: f32 = 360.;
+
+/// [`clamp_sidebar_width`], further capped so the divider stays inside the window.
+///
+/// A width chosen in a wide window must not survive into a narrow one: at 520 px in a 400 px
+/// window the divider itself would be off-screen, and there would be no way to drag it back.
+/// `shell_width` is the width the sidebar and the work area share.
+pub fn fit_sidebar_width(width: f32, shell_width: f32) -> f32 {
+  let width = clamp_sidebar_width(width);
+  if !shell_width.is_finite() {
+    return width;
+  }
+  width.min((shell_width - CONTENT_MIN_WIDTH).max(SIDEBAR_MIN_WIDTH))
 }
 
 /// Compresses UI state into a persistable session.
@@ -984,6 +1039,44 @@ mod tests {
   #[test]
   fn cache_key_is_stable() {
     assert_eq!(AppState::cache_key("db-1", "t"), "db-1::t");
+  }
+
+  /// The split's two callers both go through `clamp_sidebar_width`, so the range and the
+  /// hand-edited-file case are pinned once, here.
+  #[test]
+  fn the_sidebar_split_stays_inside_its_range() {
+    assert_eq!(clamp_sidebar_width(380.), 380.);
+    assert_eq!(
+      clamp_sidebar_width(20.),
+      SIDEBAR_MIN_WIDTH,
+      "拖到最窄时侧栏仍然要放得下搜索框和一级缩进"
+    );
+    assert_eq!(
+      clamp_sidebar_width(2000.),
+      SIDEBAR_MAX_WIDTH,
+      "侧栏不能宽过工作区, 上限固定"
+    );
+    assert_eq!(
+      clamp_sidebar_width(f32::NAN),
+      DEFAULT_SIDEBAR_WIDTH,
+      "settings.json 被手改成 NaN 时不能把布局算塌"
+    );
+  }
+
+  /// A width chosen in a wide window must not put the divider outside a narrow one.
+  #[test]
+  fn a_restored_split_leaves_the_work_area_usable() {
+    assert_eq!(fit_sidebar_width(380., 1920.), 380.);
+    assert_eq!(
+      fit_sidebar_width(SIDEBAR_MAX_WIDTH, 600.),
+      600. - CONTENT_MIN_WIDTH,
+      "窗口变窄时侧栏要收回, 否则分隔线会跑到窗口外拖不回来"
+    );
+    assert_eq!(
+      fit_sidebar_width(SIDEBAR_MAX_WIDTH, 300.),
+      SIDEBAR_MIN_WIDTH,
+      "窗口比最小内容还窄时也不能把侧栏算成负数"
+    );
   }
 
   /// Non-duckdb sources offer their file paths for the quote trigger; DuckDB sources offer none.

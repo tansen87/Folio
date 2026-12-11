@@ -48,14 +48,15 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
   App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-  MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
+  MouseButton, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
   StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea, div, px,
   white,
 };
 
 use crate::dialogs::load_csv::{LoadCsvDialog, open_load_csv};
 use crate::state::{
-  AppState, Notice, NoticeBody, NoticeLevel, SchemaMap, StatusLine, TabKind, TabTitle,
+  AppState, Notice, NoticeBody, NoticeLevel, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SchemaMap,
+  StatusLine, TabKind, TabTitle, fit_sidebar_width,
 };
 use crate::theme;
 use crate::tree_data::{DbNode, NodeKind};
@@ -872,6 +873,16 @@ impl AppRoot {
     cx.notify();
   }
 
+  /// Store the width the shell split was released at.
+  ///
+  /// The state layer clamps and writes the settings file; the view only forwards the measured
+  /// panel width, which is what actually has to survive a restart.
+  fn commit_sidebar_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+    self.app.update(cx, |state, cx| {
+      state.set_sidebar_width(f32::from(width), cx)
+    });
+  }
+
   /// Reorder tabs (drag, or the "move left / right" context menu).
   pub fn move_tab(&mut self, tab_id: &str, to: usize, cx: &mut Context<Self>) {
     let changed = self.app.update(cx, |state, cx| {
@@ -916,6 +927,12 @@ impl Render for AppRoot {
       .map(|entry| entry.display_name.clone())
       .unwrap_or_else(|| locale.text(Text::NoSource).to_string());
     let has_source = self.app.read(cx).db_list.active().is_some();
+    // The split remembers the width the user dragged it to, fitted to this window: `settings.json`
+    // can say 520 px from a much wider screen.
+    let sidebar_width = px(fit_sidebar_width(
+      self.app.read(cx).settings.sidebar_width,
+      f32::from(window.viewport_size().width),
+    ));
     let unread = self.app.read(cx).unread_notices();
     let notices = self.app.read(cx).notices.clone();
     let toasts: Vec<Notice> = self
@@ -956,40 +973,61 @@ impl Render for AppRoot {
       )
       .child(self.render_title_bar(window, cx))
       .child(
-        gpui_kit::component::h_flex()
-          .flex_1()
-          .min_h_0()
-          .w_full()
-          // Sidebar: one tree holds all sources (search, list header and empty state all live in the tree view).
-          .child(
-            div()
-              .w(px(272.))
-              .h_full()
-              .min_h_0()
-              .border_r_1()
-              .border_color(cx.theme().sidebar_border)
-              .child(self.tree.clone()),
-          )
-          // Content: tab bar + current view.
-          .child(
-            gpui_kit::component::v_flex()
-              .flex_1()
-              .min_w_0()
-              .h_full()
-              .child(self.render_tab_bar(&tabs, active_id.as_deref(), muted, cx))
-              .child(
-                div()
-                  .flex_1()
+        // Shell split: source tree | work area, with Kit's resize handle on the seam.
+        //
+        // The tree used to be a fixed 272 px column with a `border_r_1`, so the line was
+        // decoration and could not be dragged. It is a `h_resizable` group now: the handle
+        // paints the seam itself (hairline at rest, a pill that grows while engaged, a
+        // `col-resize` cursor over a band that straddles the boundary), so the sidebar carries
+        // no right border - a border there would double the line.
+        div().flex_1().min_h_0().w_full().child(
+          gpui_kit::component::h_resizable("shell-split")
+            .on_resize({
+              let root = cx.entity().downgrade();
+              move |state, _window, cx| {
+                // Fires when the divider is released (or the drag is cancelled), never per
+                // move: one settings write per gesture.
+                let Some(width) = state.read(cx).sizes().first().copied() else {
+                  return;
+                };
+                if let Some(root) = root.upgrade() {
+                  root.update(cx, |root, cx| root.commit_sidebar_width(width, cx));
+                }
+              }
+            })
+            // Sidebar: one tree holds all sources (search, list header and empty state all live in the tree view).
+            .child(
+              gpui_kit::component::resizable_panel()
+                .size(sidebar_width)
+                .size_range(px(SIDEBAR_MIN_WIDTH)..px(SIDEBAR_MAX_WIDTH))
+                // `fixed`: a wider window gives the extra room to the work area instead of
+                // widening the tree in proportion.
+                .fixed()
+                .child(div().size_full().min_h_0().child(self.tree.clone())),
+            )
+            // Content: tab bar + current view.
+            .child(
+              gpui_kit::component::resizable_panel().child(
+                gpui_kit::component::v_flex()
+                  .size_full()
+                  .min_w_0()
                   .min_h_0()
-                  .w_full()
-                  .when_some(active, |this, view| this.child(view.into_any()))
-                  // No active tab shows the empty state: with multiple sources, "tabs exist but none selected"
-                  // is normal (just switched to a db that has no tabs yet).
-                  .when(!has_active, |this| {
-                    this.child(self.render_empty_state(muted, has_source, cx))
-                  }),
+                  .child(self.render_tab_bar(&tabs, active_id.as_deref(), muted, cx))
+                  .child(
+                    div()
+                      .flex_1()
+                      .min_h_0()
+                      .w_full()
+                      .when_some(active, |this, view| this.child(view.into_any()))
+                      // No active tab shows the empty state: with multiple sources, "tabs exist but none selected"
+                      // is normal (just switched to a db that has no tabs yet).
+                      .when(!has_active, |this| {
+                        this.child(self.render_empty_state(muted, has_source, cx))
+                      }),
+                  ),
               ),
-          ),
+            ),
+        ),
       )
       .child(
         StatusBar::new()
