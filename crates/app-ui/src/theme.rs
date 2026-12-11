@@ -410,6 +410,36 @@ pub fn marker(cx: &App) -> Hsla {
   cx.theme().sidebar_primary
 }
 
+/// The run button's fill: one brass, identical in both palettes.
+///
+/// `primary` is the *polarity* of a theme (near-black on paper, near-white on dark wood), so the
+/// single filled control in the app changed temperature with the theme and, in dark, read as a
+/// white slab. The action colour is deliberately a constant instead - the same brass as the
+/// "you are here" tick (`hsl(34 53% 39%)`, `#986A2F`) with white ink, which stays warm and
+/// legible on white paper and on the dark canvas alike.
+const ACTION_FILL: Hsla = hsl(34., 53., 39.);
+
+/// One step lighter, so hover reads as "lit up" rather than "pressed" on a saturated fill.
+const ACTION_FILL_HOVER: Hsla = hsl(34., 56., 46.);
+
+/// Ink on the brass fill. Not `primary_foreground`: that one flips to near-black in dark.
+const ACTION_INK: Hsla = hsl(0., 0., 100.);
+
+/// Fill of the primary action button (see `ACTION_FILL`).
+pub fn action_fill() -> Hsla {
+  ACTION_FILL
+}
+
+/// Hover fill of the primary action button.
+pub fn action_fill_hover() -> Hsla {
+  ACTION_FILL_HOVER
+}
+
+/// Label / icon colour on top of [`action_fill`].
+pub fn action_foreground() -> Hsla {
+  ACTION_INK
+}
+
 /// Fill under a selected block of grid cells - the whole visual signal.
 ///
 /// A wash, not a surface: it is painted below the text and can cover a whole page, so it has to
@@ -530,6 +560,26 @@ mod tests {
     assert!(value.starts_with('#'));
     assert!(value.len() == 7 || value.len() == 9);
     assert!(gpui_kit::component::theme::try_parse_color(&value).is_ok());
+  }
+
+  #[test]
+  fn the_action_brass_is_warm_and_fixed() {
+    // The run button is the only filled control. It used `primary`, which flips polarity per
+    // theme (near-black on paper, near-white in dark); the fill is now one brass constant so
+    // both themes show the same warm button.
+    let fill = action_fill();
+    assert!(
+      (fill.h * 360. - 34.).abs() < 1.,
+      "action 底色必须是那支铜色"
+    );
+    assert_eq!(fill.a, 1., "action 底色不能带透明度");
+    assert!(
+      action_fill_hover().l > fill.l,
+      "hover 要比静止亮一档, 否则在饱和底色上看不出反馈"
+    );
+    assert_eq!(action_foreground().l, 1., "铜底上的字是白字");
+    // Same value regardless of the live theme: the functions take no `cx` on purpose.
+    assert_eq!(action_fill(), ACTION_FILL);
   }
 
   #[test]

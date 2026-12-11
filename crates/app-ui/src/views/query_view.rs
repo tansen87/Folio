@@ -639,13 +639,13 @@ impl QueryView {
           })
           .when(!running, |this| {
             this
-              .bg(cx.theme().primary)
-              .text_color(cx.theme().primary_foreground)
-              .hover(|this| this.bg(cx.theme().primary_hover))
+              .bg(theme::action_fill())
+              .text_color(theme::action_foreground())
+              .hover(|this| this.bg(theme::action_fill_hover()))
               .child(
                 Icon::new(IconName::Play)
                   .size(px(13.))
-                  .text_color(cx.theme().primary_foreground),
+                  .text_color(theme::action_foreground()),
               )
               // No keycap here: the button stays one word wide, and the shortcut lives in the
               // editor's status rail where it does not widen a filled control.

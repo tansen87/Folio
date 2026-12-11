@@ -46,6 +46,8 @@ use lsp_types::{
   CompletionTextEdit, Position, Range as LspRange, TextEdit,
 };
 
+use crate::theme;
+
 /// Source of completion data, read on every request so DB/table switches apply immediately.
 pub type MetaSource = Rc<dyn Fn(&App) -> SqlCompletion>;
 
@@ -183,15 +185,24 @@ impl SqlEditor {
 }
 
 impl Render for SqlEditor {
-  fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+  fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     // No border or rounding: in the query panel the editor sits directly on the canvas between
     // the toolbar and the result bar (design 0004), and a boxed editor left a stray rounded
     // rectangle floating inside the split.
+    //
+    // The active line's number is the brass accent (the same one as the run button's fill and the
+    // tree tick), not the default `foreground`: the caret row already gains a lighter band, and
+    // the number is the part of the gutter that points at it, so one warm mark there states
+    // "you are typing here" without coloring the statement itself.
     div().size_full().min_h_0().overflow_hidden().child(
       Editor::new(&self.state)
         .appearance(true)
         .bordered(false)
-        .gutter_style(GutterStyle::default().with_gap(px(14.)))
+        .gutter_style(
+          GutterStyle::default()
+            .with_gap(px(14.))
+            .with_active_line_number_color(theme::marker(cx)),
+        )
         .size_full(),
     )
   }
