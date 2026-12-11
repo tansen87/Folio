@@ -160,7 +160,8 @@ impl TableView {
   ///
   /// One cell copies its raw value - a CSV-quoted `a,b` would be a surprise when the user
   /// clicked a single cell. Anything larger (a block, a row, a column, the page) is comma
-  /// separated, so it pastes into a spreadsheet as a grid.
+  /// separated, so it pastes into a spreadsheet as a grid, and a block that includes the header
+  /// band starts with the column names.
   ///
   /// `cell` is the context menu's right-clicked cell: it wins when it sits outside the current
   /// block, because right-click does not move the selection.
@@ -171,6 +172,7 @@ impl TableView {
       (Some(cell), _) => GridSelection {
         rows: (cell.0, cell.0),
         cols: (cell.1, cell.1),
+        header: false,
       },
       (None, Some(selection)) => selection,
       (None, None) => return,
@@ -181,9 +183,13 @@ impl TableView {
       return;
     }
 
-    let single = rows.len() == 1 && cols.len() == 1;
+    // A header click / the `#` corner put the header band in the block, so the clipboard leads
+    // with the column names. A one-row result makes a single clicked cell look like a whole
+    // column in coordinates alone, which is why this is a flag and not a row count.
+    let with_header = rect.header;
+    let single = !with_header && rows.len() == 1 && cols.len() == 1;
     let text = if as_csv || !single {
-      self.view.data.selection_as_csv(&rows, &cols)
+      self.view.data.selection_as_csv(&rows, &cols, with_header)
     } else {
       self
         .view

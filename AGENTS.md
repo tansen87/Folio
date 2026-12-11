@@ -8,9 +8,11 @@
 > + 未提交的「按 `docs/design/0007` 落地自动更新(服务层 / 标题栏面板 / 下载验签安装 / 自动检查节流)」
 > + 未提交的「侧栏与工作区之间改成可拖动的分隔线, 宽度落盘记忆」+ 未提交的「结果表头改成两行: 列名 + 类型」+ 未提交的「结果表多选与 Ctrl-C 复制 CSV」
 > + 未提交的「结果表选区改成铺满单元格的铜色薄罩 + 1 px 框, 并关掉 Kit 的单元格覆盖层(右键改为跟手选中)」
-> + 未提交的「关掉结果表的焦点环(按 Ctrl-C 时整张表外会闪一圈铜色框)」·
+> + 未提交的「关掉结果表的焦点环(按 Ctrl-C 时整张表外会闪一圈铜色框)」
+> + 未提交的「整列/整页选中时表头一起被选中并随 Ctrl-C 复制列名(选区多一个 `header` 位)」
+> + 未提交的「选区去掉铜色边框, 只留底色」·
 > `cargo check --workspace --all-targets`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、
-> `cargo test --workspace -j 2` 均已本地跑通(266 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
+> `cargo test --workspace -j 2` 均已本地跑通(269 条, `tests/tab_drag.rs` 仍有 2 条 `#[ignore]`, 原因见 §9).
 > 修改本文件时请同步更新这三行, 否则下次阅读者会按过期信息动手.
 
 ## 1. 这是什么
@@ -231,25 +233,31 @@ cargo clippy --workspace --all-targets -- -D warnings
   拿的是**委托列**下标(差一个 `#` 列). 嵌套类型只显示容器名(`LIST`), 表头没地方放类型表达式.
 - **选区是一个矩形 + Ctrl-C 自己实现**: Kit 0.11 的 `DataTable` **只有单选**(行/列/单元格三选一),
   没有区间选择、也没有复制键, 所以多选与剪贴板是本仓库自己做的: `DataGridDelegate` 里一个
-  `GridSelection { rows, cols }`(委托坐标, 含 `#` 列)同时表达拖选块、整行、整列、整页——表头/行号
-  是否高亮由「矩形是否铺满」推出来, 不要再加一个「选区类型」字段. 手势: 单元格内按下 = 起点,
-  `on_mouse_move` 只在 `pressed_button == Some(Left)` 时扩张, 行号列 = 整行, 表头 = 整列,
-  `#` 角标 = 整页(表头点击**不吞事件**, 排序照旧发生). 复制时 `copy_rect` 丢掉 `#` 列, 否则粘贴到
-  表格里会多一列行号; 单格复制原文, 多格按 RFC 4180 逗号分隔(带逗号/引号/换行的字段加引号).
+  `GridSelection { rows, cols, header }`(委托坐标, 含 `#` 列)同时表达拖选块、整行、整列、整页.
+  `header` 只有「点表头」(整列)和「点 `#` 角标」(整页)两个手势置 true: 它**不能**由
+  「矩形是否铺满」推出来——拖到最底一行同样是满高但不选表头, 而单行结果里点一格和选中整列
+  在坐标上完全一样(用行数推会把 `select count(*)` 的结果复制成「列名 + 数字」). 手势: 单元格内
+  按下 = 起点, `on_mouse_move` 只在 `pressed_button == Some(Left)` 时扩张, 行号列 = 整行,
+  表头 = 整列, `#` 角标 = 整页(表头点击**不吞事件**, 排序照旧发生). 复制时 `copy_rect` 丢掉 `#` 列,
+  否则粘贴到表格里会多一列行号; 单格复制原文, 多格按 RFC 4180 逗号分隔(带逗号/引号/换行的字段加引号),
+  `header` 为真时首行是列名(`TableData::selection_as_csv(.., include_header)`), 列名同样过 CSV 引号.
   `Ctrl-C` **只能**绑在 Kit 的 `DataTable` key context 上(`lib.rs`): 全局无谓词绑定会盖过
   编辑器自己的 Ctrl-C(与 `Ctrl-Enter` 同一个道理), 所以单元格按下时必须
   `window.focus(table.focus_handle(cx))`, 否则表格没焦点、按键不生效.
   选区底色是**画在文字下面**的(第一个子节点), 与 Kit 自己那层盖在文字上面的覆盖层相反——所以
   Kit 的单元格覆盖层被彻底关掉了(`table_active` / `table_active_border` 全透明, 见 §7.11):
   它还只在「最后一次点过的那一格」上画一个框, 整列/整页选中之后那个孤立的框就成了画面里最刺眼的东西.
-  底色与边框是 `theme::selection_fill` / `selection_edge`(同一支铜色, 浅色 10% / 深色 16% 的薄罩 +
-  1 px 铜色框), 并且**铺满整个单元格**: 底色画在单元格的内容盒里, 必须用
+  底色是 `theme::selection_fill`(同一支铜色, 浅色 10% / 深色 16% 的薄罩), **没有边框**: 给每次
+  点选/框选描 1 px 铜框, 等于在表头带和行线旁边再加一套边, 而底色本身已经说清楚了
+  (Excel / DataGrip 也是只上底色). 底色必须**铺满整个单元格**: 它画在单元格的内容盒里, 要用
   `top/bottom(px(-CELL_PAD_Y))`、`left/right(px(-CELL_PAD_X))` 往外长回内边距, 否则一格一块、
-  格间露出纸色, 边框也落在表格内侧 8 px 处(这就是「选中时和界面不协调」的根因).
-  表头底色同样往外铺(左边 8 px, 右边还要盖过排序箭头那条道), 由单元格的 `overflow_hidden` 收边.
+  格间露出纸色(这就是「选中时和界面不协调」的根因). 表头底色同样往外铺(左边 8 px, 右边还要盖过
+  排序箭头那条道), 由单元格的 `overflow_hidden` 收边; `selection.header` 为真时表头带一起上色,
+  一整块从表头带顶端一路到底, 中间不断开.
   右键会把选区挪到指针所在的那一格(已在选区内则保持整块): Kit 原本用 `right_clicked_cell` 画的那圈
   淡框随覆盖层一起没了, 而菜单必须让人看见它要对哪一格动手.
-  回归用例: `tests/grid_copy.rs`(真实指针 + 真实按键 + 读剪贴板)与
+  回归用例: `tests/grid_copy.rs`(真实指针 + 真实按键 + 读剪贴板: 底色铺满/相邻格无缝已挪到
+  `grid_selection.rs`, 复制侧钉「表头点选带列名、拖到底不带、单行不带」)与
   `tests/grid_selection.rs`(底色铺满单元格 / 相邻格无缝 / 表头铺满整列 / 右键跟手).
 - **错误分类在类型上**: `datasource` 用 `anyhow`, 跨层统一由 `ServiceError::query()` 收敛到
   `Query`;UI 按变体 `match` 渲染, **不要解析错误字符串**.
@@ -342,10 +350,10 @@ cargo clippy --workspace --all-targets -- -D warnings
     实色会盖掉内容. 而 `table_active` / `table_active_border` 在本仓库是**全透明**的: Kit 把它画成
     盖在单元格文字**上面**的绝对定位覆盖层, 且只画「最后一次点过的那一格」, 与我们的矩形选区
     天然冲突(锚点格叠出第二层底色 + 整列/整页选中后还留一个孤立的框). 选区真正用的颜色在
-    `theme::selection_fill`(铜色 10% / 深色 16%)与 `theme::selection_edge`, 由 `data_grid` 自绘.
+    `theme::selection_fill`(铜色 10% / 深色 16% 的薄罩, 无边框), 由 `data_grid` 自绘.
     回归用例: `theme::tests::kit_cell_overlay_is_switched_off`、
     `the_live_tokens_keep_the_kit_overlay_off`(查 `apply()` 之后真正生效的 token)与
-    `the_selection_wash_is_a_tint_framed_by_brass`.
+    `the_selection_wash_is_a_tint`.
 12. **Kit 的 `DataTable` 没有多选、没有 Ctrl-C**: `TableSelection` 只有 `Row/Column/Cell` 三选一,
     也没有区间选择与剪贴板动作, `cell_selectable` 只负责「一格」和它的键盘导航. 多选/复制必须自己
     实现(见 §5 的选区那条); 另外 Kit 的选中单元格是**盖在内容上面**画的, 所以它的那套 token 在本仓库

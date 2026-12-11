@@ -134,12 +134,29 @@ impl TableData {
   /// `rows` / `cols` are inclusive index ranges; either one empty yields an empty string.
   /// Fields containing a comma, a quote or a line break are quoted the RFC 4180 way, so
   /// `Amber, Cook` stays one field instead of splitting the row into two columns.
-  pub fn selection_as_csv(&self, rows: &[usize], cols: &[usize]) -> String {
+  ///
+  /// `include_header` leads with the column names, which is what a selected *column* or the
+  /// whole page means (`GridSelection::header`): the header cell is part of that block, so the
+  /// pasted block has to carry its field names or the user gets a column of numbers with no
+  /// idea what they are.
+  pub fn selection_as_csv(&self, rows: &[usize], cols: &[usize], include_header: bool) -> String {
     if rows.is_empty() || cols.is_empty() {
       return String::new();
     }
 
     let mut out = String::new();
+    if include_header {
+      let mut first = true;
+      for &col in cols {
+        if !first {
+          out.push(',');
+        }
+        first = false;
+        push_csv_field(&mut out, self.column_name(col).unwrap_or_default());
+      }
+      out.push('\n');
+    }
+
     for &row in rows {
       let mut first = true;
       for &col in cols {
@@ -568,8 +585,40 @@ mod tests {
   #[test]
   fn selection_as_csv_uses_copy_text() {
     let table = sample_table();
-    let csv = table.selection_as_csv(&[0, 1], &[0, 1]);
+    let csv = table.selection_as_csv(&[0, 1], &[0, 1], false);
     assert_eq!(csv, "1,a\n2,\n");
+  }
+
+  /// A block that includes the header band leads with the column names, quoted like any other
+  /// field: pasting a column of numbers with no idea what they are is the bug this fixed.
+  #[test]
+  fn a_header_selection_leads_with_the_column_names() {
+    let table = sample_table();
+    assert_eq!(
+      table.selection_as_csv(&[0], &[0, 1], true),
+      "id,name
+1,a
+",
+      "整列选中要带上列名"
+    );
+
+    // A name with a comma goes through the same RFC 4180 quoting as the values, or the header
+    // line would split into two columns and shift every value one to the right.
+    let schema = Arc::new(Schema::new(vec![Field::new("a,b", DataType::Utf8, true)]));
+    let batch = RecordBatch::try_new(schema, vec![Arc::new(StringArray::from(vec!["x"]))])
+      .expect("构建测试批次");
+    let odd = TableData {
+      batch,
+      total: 1,
+      sql: None,
+      elapsed_ms: 0,
+    };
+    assert_eq!(
+      odd.selection_as_csv(&[0], &[0], true),
+      "\"a,b\"
+x
+"
+    );
   }
 
   /// A value with a comma must not become two columns: Ctrl-C copies whatever the user
@@ -595,7 +644,7 @@ mod tests {
     };
 
     assert_eq!(
-      table.selection_as_csv(&[0, 1, 2, 3], &[0]),
+      table.selection_as_csv(&[0, 1, 2, 3], &[0], false),
       "\"Amber, Cook\"\n\"a\"\"b\"\n\"line\nbreak\"\nplain\n"
     );
   }
@@ -603,7 +652,7 @@ mod tests {
   #[test]
   fn empty_selection_is_empty_string() {
     let table = sample_table();
-    assert_eq!(table.selection_as_csv(&[], &[0]), "");
+    assert_eq!(table.selection_as_csv(&[], &[0], true), "");
   }
 
   /// The result-bar menu offers one float choice; these two fields carry it.

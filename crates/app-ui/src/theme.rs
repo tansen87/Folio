@@ -107,7 +107,7 @@ pub fn light_colors() -> gpui_kit::component::ThemeColor {
   // Kit's own cell selection is switched off: it paints the cell it *thinks* is selected as a
   // full-cover overlay above the text, which cannot express a block and keeps drawing a box
   // around the last-clicked cell after a row/column/page selection. `data_grid` owns the whole
-  // rectangle instead - see `selection_fill` / `selection_edge` below.
+  // rectangle instead - see `selection_fill` below.
   c.table_active = Hsla::transparent_black();
   c.table_active_border = Hsla::transparent_black();
   c.table_row_border = hsl(40., 28., 93.);
@@ -410,23 +410,20 @@ pub fn marker(cx: &App) -> Hsla {
   cx.theme().sidebar_primary
 }
 
-/// Fill under a selected block of grid cells.
+/// Fill under a selected block of grid cells - the whole visual signal.
 ///
-/// A wash, not a surface: it is painted below the text and can cover a whole page, so it has
-/// to stay light enough that the grid still reads as paper - the 1 px frame ([`selection_edge`])
-/// is what carries the selection. `ThemeColor::table_active` cannot do this job: Kit paints it
-/// *above* the text and only for a single cell.
+/// A wash, not a surface: it is painted below the text and can cover a whole page, so it has to
+/// stay light enough that the grid still reads as paper. There is deliberately **no frame**: the
+/// wash is unambiguous on its own (what every desktop grid does), and a 1 px brass rectangle
+/// around every clicked cell or dragged block was a second edge competing with the table's own
+/// header band and row rules - the interface has one brass accent for "you are here" (the tree
+/// tick, the active tab), not one for every gesture.
 ///
 /// Dark needs more alpha for the same read, because the same brass over a dark canvas
 /// disappears faster than over white.
 pub fn selection_fill(cx: &App) -> Hsla {
   let alpha = if is_dark(cx) { 0.16 } else { 0.1 };
   marker(cx).opacity(alpha)
-}
-
-/// The 1 px perimeter of a selected block: the same brass as every other "you are here" mark.
-pub fn selection_edge(cx: &App) -> Hsla {
-  marker(cx)
 }
 
 #[cfg(test)]
@@ -478,24 +475,22 @@ mod tests {
     });
   }
 
-  /// The grid's own selection: a wash that a whole page can live under, framed by brass.
+  /// The grid's own selection: a wash a whole page can live under, with no frame on top.
   #[gpui_kit::test]
-  fn the_selection_wash_is_a_tint_framed_by_brass(cx: &mut gpui_kit::TestAppContext) {
+  fn the_selection_wash_is_a_tint(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|cx| {
       crate::init(cx);
       for preference in [ThemePreference::Light, ThemePreference::Dark] {
         apply(preference, None, cx);
         let fill = selection_fill(cx);
-        let edge = selection_edge(cx);
         assert!(
           (0.05..=0.2).contains(&fill.a),
           "选区底色要是薄薄一层({:?}): 太淡看不出来, 太浓整页铺上就成了一块色板",
           fill.a
         );
-        assert_eq!(edge.a, 1., "选区边框必须实色, 它是选区的唯一硬信号");
         assert!(
-          (fill.h * 360. - edge.h * 360.).abs() < 1.,
-          "底色和边框必须是同一支铜色, 否则选区自己就有两套语言"
+          (fill.h * 360. - marker(cx).h * 360.).abs() < 1.,
+          "选区底色必须是那支铜色变的薄罩, 不能自己另开一种颜色"
         );
       }
     });

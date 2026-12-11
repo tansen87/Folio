@@ -258,7 +258,8 @@ fn right_click_selects_the_cell_it_acts_on(cx: &mut gpui_kit::TestAppContext) {
     selection,
     Some(GridSelection {
       rows: (1, 1),
-      cols: (3, 3)
+      cols: (3, 3),
+      header: false
     }),
     "右键点在选区外面时选区必须跟过去: 否则菜单说的是 A 格, 选中的还是 B 格"
   );
@@ -283,7 +284,8 @@ fn right_click_inside_the_block_keeps_it(cx: &mut gpui_kit::TestAppContext) {
     selection,
     Some(GridSelection {
       rows: (0, 1),
-      cols: (2, 3)
+      cols: (2, 3),
+      header: false
     }),
     "右键落在选区内部时不能把选区缩成一格 - 菜单复制的是整块"
   );

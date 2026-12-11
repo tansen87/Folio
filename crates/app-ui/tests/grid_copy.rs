@@ -29,6 +29,9 @@ use gpui_kit::{
 
 struct Harness {
   view: Entity<TableView>,
+  /// Keeps the DuckDB file alive for the whole test: the connection is opened per query, so a
+  /// dropped `TempDir` turns every later query into "0 rows" instead of a failure.
+  _dir: tempfile::TempDir,
 }
 
 impl Render for Harness {
@@ -74,7 +77,7 @@ fn open_with_view(
     view.update(cx, |view, cx| {
       view.set_query("select * from t limit 100", true, cx);
     });
-    Harness { view }
+    Harness { view, _dir: dir }
   });
   cx.run_until_parked();
   let view = cx.update(|_, cx| root.read(cx).view.clone());
@@ -149,7 +152,8 @@ fn ctrl_c_after_clicking_a_row_number_copies_the_whole_row(cx: &mut gpui_kit::Te
   );
 }
 
-/// Clicking a header selects the whole column (the header is tinted by the same rectangle).
+/// Clicking a header selects the whole column, header included: the band is tinted and framed
+/// like the cells below it, and the clipboard leads with the column name.
 #[gpui_kit::test]
 fn clicking_a_header_selects_the_column_and_copies_it(cx: &mut gpui_kit::TestAppContext) {
   let cx = open(cx);
@@ -159,6 +163,12 @@ fn clicking_a_header_selects_the_column_and_copies_it(cx: &mut gpui_kit::TestApp
   let text = copied.expect("表头点击后 Ctrl-C 必须有内容");
 
   let mut lines: Vec<&str> = text.lines().collect();
+  assert_eq!(
+    lines.first().copied(),
+    Some("name"),
+    "整列复制必须带列名: {text:?}"
+  );
+  lines.remove(0);
   lines.sort_unstable();
   assert_eq!(
     lines,
@@ -176,9 +186,14 @@ fn clicking_the_corner_selects_the_page(cx: &mut gpui_kit::TestAppContext) {
   let text = copied.expect("点 # 角标后 Ctrl-C 必须有内容");
 
   assert_eq!(
+    text.lines().next(),
+    Some("id,name"),
+    "整页复制也要带表头: {text:?}"
+  );
+  assert_eq!(
     text.lines().count(),
-    3,
-    "点左上角应选中整页的三行: {text:?}"
+    4,
+    "点左上角应选中整页: 表头行 + 三行数据: {text:?}"
   );
   assert!(
     text.contains("1,\"Amber, Cook\"") && text.contains("3,Koo Sze Yu"),
@@ -291,5 +306,66 @@ fn ctrl_c_does_not_frame_the_table(cx: &mut gpui_kit::TestAppContext) {
   assert!(
     !cx.update(|_, cx| view.read(cx).grid().is_focus_ring_enabled()),
     "结果表不该画 Kit 的焦点环: 按 Ctrl-C 时它会在整张表外面闪一圈铜色框"
+  );
+}
+
+/// A one-row result makes a single clicked cell *look* like a whole selected column in
+/// coordinates alone (row 0 to row 0 is every row). The header bit is what keeps them apart, so
+/// `select count(*)` still copies its bare number instead of a name line nobody asked for.
+#[gpui_kit::test]
+fn a_single_cell_in_a_one_row_result_copies_without_a_header(cx: &mut gpui_kit::TestAppContext) {
+  let (view, cx) = open_with_view(cx);
+  view.update(cx, |view, cx| {
+    view.set_query("select * from t where id = 1", true, cx);
+  });
+  cx.run_until_parked();
+
+  assert_eq!(
+    cx.update(|_, cx| view.read(cx).view.data.row_count()),
+    1,
+    "where id = 1 只该剩一行"
+  );
+  assert_eq!(
+    click_and_copy(cx, &cell_id(0, 2)).as_deref(),
+    Some("Amber, Cook"),
+    "只有一行时点一格也只是点一格: 不该冒出列名"
+  );
+}
+
+/// A drag that happens to cover every row is still a drag: no header in the block, so the
+/// clipboard stays three bare values.
+#[gpui_kit::test]
+fn dragging_over_every_row_does_not_grab_the_header(cx: &mut gpui_kit::TestAppContext) {
+  let cx = open(cx);
+
+  let from = bounds_of(cx, &cell_id(0, 2));
+  let to = bounds_of(cx, &cell_id(2, 2));
+  let start = point(
+    from.origin.x + from.size.width / 2.,
+    from.origin.y + from.size.height / 2.,
+  );
+  let end = point(
+    to.origin.x + to.size.width / 2.,
+    to.origin.y + to.size.height / 2.,
+  );
+  cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+  cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+  cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+  cx.run_until_parked();
+  cx.simulate_keystrokes("ctrl-c");
+  cx.run_until_parked();
+
+  let text = cx
+    .read_from_clipboard()
+    .and_then(|item| item.text())
+    .expect("拖选后 Ctrl-C 必须有内容");
+  assert_eq!(
+    text.lines().count(),
+    3,
+    "拖满三行不该把表头算进去: {text:?}"
+  );
+  assert!(
+    !text.contains("name"),
+    "拖选到底不等于选中整列, 不该带列名: {text:?}"
   );
 }

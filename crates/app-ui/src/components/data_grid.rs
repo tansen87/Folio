@@ -142,15 +142,23 @@ pub enum GridRequest {
 /// A rectangle of grid cells, in **delegate** coordinates (column 0 is the `#` gutter).
 ///
 /// One rectangle serves all four gestures: a dragged block, a whole row (full width), a whole
-/// column (full height) and the whole page (both). Painting, copying and "does this header
-/// belong to the selection" therefore all read the same value - there is no second, parallel
-/// idea of "what is selected".
+/// column (full height) and the whole page (both). Painting and copying read the same value -
+/// there is no second, parallel idea of "what is selected".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridSelection {
   /// Inclusive row range on the current page.
   pub rows: (usize, usize),
   /// Inclusive delegate-column range.
   pub cols: (usize, usize),
+  /// Whether the header band is part of the block.
+  ///
+  /// Only the two gestures that select a *column* - a header click and the `#` corner - put it
+  /// there, and it is a separate bit because `rows` cannot answer the question: a drag from the
+  /// first row to the last covers every row without selecting the column, and a one-row result
+  /// makes a single clicked cell look exactly like a whole selected column. Both gestures read
+  /// this bit: the header paints itself as selected, and the clipboard leads with the column
+  /// names (a pasted block without its field names is the bug this fixed).
+  pub header: bool,
 }
 
 impl GridSelection {
@@ -159,22 +167,12 @@ impl GridSelection {
     Self {
       rows: (anchor.0.min(focus.0), anchor.0.max(focus.0)),
       cols: (anchor.1.min(focus.1), anchor.1.max(focus.1)),
+      header: false,
     }
   }
 
   pub fn contains(&self, row: usize, col: usize) -> bool {
     (self.rows.0..=self.rows.1).contains(&row) && (self.cols.0..=self.cols.1).contains(&col)
-  }
-
-  /// Whether the rectangle covers every row on the page. A header click selects a column this
-  /// way, which is also what makes the header itself look selected.
-  pub fn spans_all_rows(&self, rows: usize) -> bool {
-    self.rows.0 == 0 && self.rows.1 + 1 >= rows
-  }
-
-  /// Whether it covers every column: a row-number click selects a row this way.
-  pub fn spans_all_cols(&self, cols: usize) -> bool {
-    self.cols.0 == 0 && self.cols.1 + 1 >= cols
   }
 }
 
@@ -285,23 +283,23 @@ impl DataGridDelegate {
     }
   }
 
-  /// Tint and perimeter for one selected cell, painted **before** the cell's text.
+  /// Wash over one selected cell, painted **before** the cell's text.
   ///
   /// Two things differ from Kit's own selected-cell overlay: this one is the first child (so the
-  /// value stays fully readable and the block can be tinted properly, while Kit's overlay sits
-  /// on top of the text), and it grows back over the cell padding so it reaches the cell's edges.
-  /// A block of cells therefore reads as one rectangle: the fills meet edge to edge, and per-side
-  /// borders mean the perimeter is drawn once, around the whole block, on the same lines as the
-  /// header band and the table's own bounds.
+  /// value stays fully readable and the block can be tinted properly, while Kit's overlay sits on
+  /// top of the text), and it grows back over the cell padding so it reaches the cell's edges.
+  /// A block of cells therefore reads as one continuous field: the fills meet edge to edge, on the
+  /// same lines as the header band and the table's own bounds.
+  ///
+  /// No border. The wash is the whole selection signal: a 1 px frame around every clicked cell
+  /// and every dragged block added a second edge right next to the header band and the row rules,
+  /// and it said nothing the fill did not already say.
   fn selection_overlay(
     &self,
-    selection: GridSelection,
     row_ix: usize,
     col_ix: usize,
     cx: &mut Context<TableState<Self>>,
   ) -> impl IntoElement {
-    let (fill, edge) = (theme::selection_fill(cx), theme::selection_edge(cx));
-
     div()
       // Identified so headless tests can compare the painted rectangle with the cell box.
       .id(("grid-selection", cell_index(row_ix, col_ix)))
@@ -311,12 +309,7 @@ impl DataGridDelegate {
       .bottom(px(-CELL_PAD_Y))
       .left(px(-CELL_PAD_X))
       .right(px(-CELL_PAD_X))
-      .bg(fill)
-      .when(row_ix == selection.rows.0, |this| this.border_t_1())
-      .when(row_ix == selection.rows.1, |this| this.border_b_1())
-      .when(col_ix == selection.cols.0, |this| this.border_l_1())
-      .when(col_ix == selection.cols.1, |this| this.border_r_1())
-      .border_color(edge)
+      .bg(theme::selection_fill(cx))
   }
 
   /// Press on a cell: start a rectangle, or extend the previous one with Shift.
@@ -332,6 +325,7 @@ impl DataGridDelegate {
         GridSelection {
           rows: (row, row),
           cols,
+          header: false,
         },
         cx,
       );
@@ -360,6 +354,7 @@ impl DataGridDelegate {
         GridSelection {
           rows: (anchor.0.min(row), anchor.0.max(row)),
           cols,
+          header: false,
         },
         cx,
       );
@@ -393,6 +388,8 @@ impl DataGridDelegate {
   }
 
   /// Click on a header: the whole column, or the whole page on the `#` corner.
+  ///
+  /// These are the only two gestures that select the header band as well (`GridSelection::header`).
   fn press_header(&mut self, col: usize, cx: &mut Context<TableState<Self>>) {
     let rows = (0, self.last_row());
     let cols = if col == INDEX_COL {
@@ -402,7 +399,14 @@ impl DataGridDelegate {
     };
     self.anchor = None;
     self.dragging = false;
-    self.apply_selection(GridSelection { rows, cols }, cx);
+    self.apply_selection(
+      GridSelection {
+        rows,
+        cols,
+        header: true,
+      },
+      cx,
+    );
   }
 
   /// First row number of the page currently in `data` (see `row_offset`).
@@ -645,10 +649,9 @@ impl TableDelegate for DataGridDelegate {
     _window: &mut Window,
     cx: &mut Context<TableState<Self>>,
   ) -> impl IntoElement {
-    let selected = self.selection.is_some_and(|selection| {
-      selection.spans_all_rows(self.data.row_count()) && selection.contains(0, col_ix)
-    });
-    let fill = theme::selection_fill(cx);
+    let selected = self
+      .selection
+      .filter(|selection| selection.header && selection.contains(0, col_ix));
 
     let body = match Self::data_col(col_ix).and_then(|data_ix| self.data.column_name(data_ix)) {
       // Index gutter header (`#`): no type of its own.
@@ -692,13 +695,13 @@ impl TableDelegate for DataGridDelegate {
       .h_full()
       .flex()
       .items_center()
-      .when(selected, |this| {
+      .when_some(selected, |this, _selection| {
         // The header is the one place the wash has to be poured from here, because the body
         // cells' rectangle ends at the first row. It bleeds left over the cell padding and right
-        // past the sort-arrow lane, so the tint starts and ends on the column's own edges rather
-        // than on the label's box - a narrower floating tile in a band of equal-width cells was
-        // exactly what made a selected column look foreign. Overshooting on the right is
-        // harmless: the cell clips it (`overflow_hidden` in Kit's `render_cell`).
+        // past the sort-arrow lane (8 px + the 16 px arrow), so the tint starts and ends on the
+        // column's own edges rather than on the label's box - a narrower floating tile in a band
+        // of equal-width cells was exactly what made a selected column look foreign. What it
+        // overshoots on a header without an arrow (the `#` corner) is clipped by the cell.
         this.child(
           div()
             .id(("grid-header-fill", col_ix))
@@ -708,7 +711,7 @@ impl TableDelegate for DataGridDelegate {
             .bottom_0()
             .left(px(-CELL_PAD_X))
             .right(px(-(CELL_PAD_X + SORT_ICON)))
-            .bg(fill),
+            .bg(theme::selection_fill(cx)),
         )
       })
       .child(body)
@@ -783,7 +786,7 @@ impl TableDelegate for DataGridDelegate {
 
     let selected = self
       .selection
-      .filter(|selection| selection.contains(row_ix, col_ix));
+      .is_some_and(|selection| selection.contains(row_ix, col_ix));
 
     div()
       .id(cell_element_id(row_ix, col_ix))
@@ -792,8 +795,8 @@ impl TableDelegate for DataGridDelegate {
       // is as tall as the content area.
       .w_full()
       .h_full()
-      .when_some(selected, |this, selection| {
-        this.child(self.selection_overlay(selection, row_ix, col_ix, cx))
+      .when(selected, |this| {
+        this.child(self.selection_overlay(row_ix, col_ix, cx))
       })
       .child(content)
       // A press both starts the selection and gives the table focus: `Ctrl-C` is bound to the
@@ -1035,8 +1038,9 @@ mod tests {
     })
   }
 
-  /// One rectangle serves every gesture, so the header and row-number tints are derived from
-  /// how far it reaches instead of from a separate "selection kind" flag.
+  /// One rectangle serves every gesture; only the two gestures that select a *column* put the
+  /// header band inside the block, and no property of the rectangle's extent can stand in for
+  /// that bit (see `GridSelection::header`).
   #[test]
   fn the_selection_rectangle_covers_all_four_gestures() {
     // A drag up-left from (2,3) to (0,1) is the same block as the other way round.
@@ -1045,35 +1049,47 @@ mod tests {
       block,
       GridSelection {
         rows: (0, 2),
-        cols: (1, 3)
+        cols: (1, 3),
+        header: false,
       }
     );
     assert!(block.contains(1, 2));
     assert!(!block.contains(3, 2));
-    assert!(!block.spans_all_rows(10));
 
-    // Header click: full height, one column.
+    // Header click: one column, full height, header included.
     let column = GridSelection {
       rows: (0, 2),
       cols: (2, 2),
+      header: true,
     };
-    assert!(column.spans_all_rows(3), "表头条必须算作整列选中");
-    assert!(!column.spans_all_cols(3));
+    assert!(
+      column.header && column.contains(0, 2),
+      "表头条必须连表头一起选中"
+    );
 
-    // Row-number click: full width, one row.
+    // A drag that happens to cover every row is *not* a column selection: same extent, no
+    // header. This is the case a derived flag gets wrong, and with it the clipboard would grow
+    // a name line nobody asked for.
+    let dragged = GridSelection::between((0, 2), (2, 2));
+    assert_eq!(dragged.rows, column.rows);
+    assert!(!dragged.header, "拖到底不算选中整列");
+
+    // Row-number click: full width, one row, header not involved.
     let row = GridSelection {
       rows: (1, 1),
       cols: (0, 3),
+      header: false,
     };
-    assert!(row.spans_all_cols(4));
-    assert!(!row.spans_all_rows(3));
+    assert_eq!(row.cols, (0, 3));
 
-    // `#` corner: both.
+    // `#` corner: every row, every column, header included.
     let page = GridSelection {
       rows: (0, 2),
       cols: (0, 3),
+      header: true,
     };
-    assert!(page.spans_all_rows(3) && page.spans_all_cols(4));
+    assert!(page.header);
+    assert_eq!((page.rows, page.cols), (column.rows, (0, 3)));
   }
 
   /// Copying drops the `#` gutter: a spreadsheet must not receive a row counter as its first
@@ -1083,6 +1099,7 @@ mod tests {
     let (rows, cols) = copy_rect(GridSelection {
       rows: (1, 3),
       cols: (0, 2),
+      header: false,
     });
     assert_eq!(rows, vec![1, 2, 3]);
     assert_eq!(cols, vec![0, 1], "委托列 1..=2 就是数据列 0..=1");
