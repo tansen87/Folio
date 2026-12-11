@@ -548,7 +548,7 @@
       <tr><td>品牌</td><td>文字宽 · 右 12</td><td>13 / 600 · <code>--ink</code></td><td>纯文字，不加图标</td></tr>
       <tr><td>竖分隔线</td><td>1×16 · 品牌两侧 12；系统区左 10 / 右 0</td><td><code>--line</code></td><td>品牌与应用动作之间；系统区那条贴着第一个格子，作为分区边界</td></tr>
       <tr><td>应用动作</td><td>高 28 · 内边距 0 8 · 圆角 5 · 间隙 4</td><td>12.5 / 500 · <code>--ink-2</code> → 悬停 <code>--ink</code></td><td>打开带 12 px caret；悬停底色 <code>--hover</code>；4 px 让三个色块不粘在一起</td></tr>
-      <tr><td>主题按钮</td><td>28×28 · 圆角 5 · 距系统区分组线 10</td><td>图标 16 / 1.5 · <code>--ink-3</code>；系统=云朵、浅色=太阳、深色=月亮</td><td>唯一主题入口；图标表示“当前模式”，不只表示明暗；10 px + 图标留白 6 = 格内留白 16</td></tr>
+      <tr><td>主题按钮</td><td>28×28 · 圆角 5 · 距系统区分组线 10</td><td>图标 16 / 1.5 · <code>--ink-3</code>；固定 <code>sun-moon</code>（“外观”），当前档由菜单里的对勾表示</td><td>唯一主题入口；点击展开三档菜单（跟随系统 · 深色 / 浅色 / 深色），与语言入口同构——三档里有两档在图标上看不出来，所以不再用“图标即状态”的循环切换；10 px + 图标留白 6 = 格内留白 16</td></tr>
       <tr><td>窗口按钮组</td><td>44×36 ×3 · 间隙 0 · 贴右边</td><td>图标 12 / 1.25 · <code>--ink-2</code></td><td>方角、满高；悬停铺满整格；格距 44，比应用动作宽，但不再松散</td></tr>
       <tr><td>最小化 / 最大化悬停</td><td>—</td><td>底 <code>--hover</code> · 图标 <code>--ink</code></td><td>保持中性，不引入第二种强调色</td></tr>
       <tr><td>关闭悬停</td><td>—</td><td>底 <span class="swatch" style="background:#C42B1C"></span><code>#C42B1C</code> · 图标 <code>#fff</code></td><td>按下 <code>#B1271A</code>；深色同值</td></tr>

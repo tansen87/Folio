@@ -216,6 +216,8 @@
       <h1>语言切换与文案层</h1>
       <p class="lede">界面提供三档语言：跟随系统、简体中文、English。入口是标题栏主题按钮左边的一个
         28×28 图标按钮，点开是三项菜单——不是循环切换，因为三种状态里有两种在图标上看不出来。
+        主题按钮也改成了同一造型（固定 <code>sun-moon</code> 图标 + 三档菜单 + 对勾），两个入口因此可以
+        并排看一眼就懂：图标说明“这是什么”，对勾说明“现在是哪一档”。
         真正的工作量不在这个按钮，而在于<strong>把已经烤进数据里的中文句子拆出来</strong>：状态栏、
         通知历史、标签名、树节点计数、错误前缀，这几处如果不先结构化，切换后界面会半中半英。</p>
     </div>
@@ -411,7 +413,7 @@
         <td><code>PopupMenuItem::checked(true)</code>，右侧（<code>check_side=Right</code>）；
           铜色 = <code>theme.sidebar_primary</code>，与"你在哪里"的其他标记同源</td></tr>
       <tr><td class="k">tooltip</td><td class="n">语言: 跟随系统 / 简体中文 / English</td>
-        <td>与主题按钮的 <code>theme_label</code> 同构，加"语言:"前缀以免与主题混淆</td></tr>
+        <td>与主题按钮的 <code>theme_tooltip</code> 同构，加"语言:"前缀以免与主题混淆</td></tr>
     </tbody>
   </table>
 

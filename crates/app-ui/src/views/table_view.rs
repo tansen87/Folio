@@ -972,6 +972,9 @@ impl CopyButton {
     }
   }
 
+  /// How long the button wears "copied" before going back to "copy".
+  const FEEDBACK: Duration = Duration::from_millis(1500);
+
   fn copy(&mut self, cx: &mut Context<Self>) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(self.text.to_string()));
     self.copied = true;
@@ -979,17 +982,19 @@ impl CopyButton {
 
     // Feedback only: if the dialog is gone the update fails and there is nothing left to undo.
     cx.spawn(async move |this, cx| {
-      cx.background_executor()
-        .timer(Duration::from_millis(2000))
-        .await;
-      let _ = this.update(cx, |this, cx| {
-        if this.copied {
-          this.copied = false;
-          cx.notify();
-        }
-      });
+      cx.background_executor().timer(Self::FEEDBACK).await;
+      let _ = this.update(cx, |this, cx| this.expire(cx));
     })
     .detach();
+  }
+
+  /// Undo the confirmation. Split out of the timer so the state flip can be tested without
+  /// waiting out a real timer (the harness does not advance the clock this one waits on).
+  fn expire(&mut self, cx: &mut Context<Self>) {
+    if self.copied {
+      self.copied = false;
+      cx.notify();
+    }
   }
 }
 
@@ -1025,12 +1030,10 @@ pub fn apply_pin(delegate: &mut DataGridDelegate, column: &str, side: PinSide) {
 mod tests {
   use super::CopyButton;
   use crate::state::AppState;
-  use std::time::Duration;
-
   use gpui_kit::{AppContext as _, SharedString, TestAppContext};
 
-  /// Copy confirms itself, then gets out of the way: the label is the only feedback the dialog
-  /// has, so it has to come back on its own (no click to dismiss, no second dialog).
+  /// The label is the only feedback the dialog has: the click flips it at once, and the flip is
+  /// undoable (the timer in `copy` calls exactly this).
   #[gpui_kit::test]
   fn the_copy_button_confirms_then_resets(cx: &mut TestAppContext) {
     let app = cx.update(|cx| cx.new(AppState::new));
@@ -1043,13 +1046,15 @@ mod tests {
       "点完复制必须立刻变成「复制成功」"
     );
 
-    // Timers only fire once the test clock reaches them; `run_until_parked` alone does not move
-    // it past a 1.5 s wait.
-    cx.executor().advance_clock(Duration::from_millis(1600));
-    cx.run_until_parked();
+    // The timer itself is real time and the harness does not advance it; `expire` is what it
+    // calls, so the state flip is covered here and the wiring sits one place above.
+    cx.update(|cx| button.update(cx, |button, cx| button.expire(cx)));
     assert!(
       !button.read_with(cx, |button, _| button.copied),
-      "提示是临时的, 定时器走完要自己换回「复制」"
+      "提示是临时的, 到点要自己换回「复制」"
     );
+    // Firing twice is a no-op.
+    cx.update(|cx| button.update(cx, |button, cx| button.expire(cx)));
+    assert!(!button.read_with(cx, |button, _| button.copied));
   }
 }

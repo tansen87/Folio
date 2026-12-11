@@ -172,6 +172,30 @@ impl Locale {
     }
   }
 
+  /// Theme menu entry for "follow the system": `跟随系统 · 深色` / `System · Dark`.
+  ///
+  /// Mirrors [`Self::system_choice`]: "follow the system" alone does not say what you are
+  /// looking at right now, and the theme has no other place to show the resolved side.
+  pub fn system_theme_choice(self, is_dark: bool) -> String {
+    let resolved = self.text(if is_dark { Text::Dark } else { Text::Light });
+    format!("{} · {resolved}", self.text(Text::FollowSystem))
+  }
+
+  /// Theme button tooltip: `主题: 跟随系统 · 深色` / `Theme: System · Dark`.
+  pub fn theme_tooltip(
+    self,
+    preference: crate::settings::ThemePreference,
+    is_dark: bool,
+  ) -> String {
+    use crate::settings::ThemePreference;
+    let current = match preference {
+      ThemePreference::System => self.system_theme_choice(is_dark),
+      ThemePreference::Light => self.text(Text::Light).to_string(),
+      ThemePreference::Dark => self.text(Text::Dark).to_string(),
+    };
+    format!("{}: {current}", self.text(Text::Theme))
+  }
+
   /// Where the import will write: `目标库: /data/a.duckdb` / `Output: /data/a.duckdb`.
   pub fn target_db(self, path: &str) -> String {
     match self {

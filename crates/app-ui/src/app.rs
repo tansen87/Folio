@@ -897,50 +897,6 @@ impl AppRoot {
   pub fn tab_count(&self) -> usize {
     self.views.len()
   }
-
-  // ---------------------------------------------------------------- theme
-
-  fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-    let next = match self.app.read(cx).settings.theme {
-      ThemePreference::System => ThemePreference::Light,
-      ThemePreference::Light => ThemePreference::Dark,
-      ThemePreference::Dark => ThemePreference::System,
-    };
-
-    self.app.update(cx, |state, cx| {
-      state.settings.theme = next;
-      let settings = state.settings.clone();
-      if let Err(err) = state.settings_service.save(&settings) {
-        log::warn!("保存主题失败: {err}");
-      }
-      cx.notify();
-    });
-
-    theme::apply(next, Some(window), cx);
-  }
-
-  fn theme_label(&self, cx: &App) -> &'static str {
-    let state = self.app.read(cx);
-    let key = match state.settings.theme {
-      ThemePreference::System => Text::FollowSystem,
-      ThemePreference::Light => Text::Light,
-      ThemePreference::Dark => Text::Dark,
-    };
-    state.locale.text(key)
-  }
-
-  /// Icon for the theme entry.
-  ///
-  /// The entry cycles *modes*, so the glyph shows the mode rather than the resolved appearance:
-  /// with only sun/moon, "follow system" looked identical to whichever side the OS happened to
-  /// be on. System gets a cloud; light is the sun, dark is the moon.
-  fn theme_icon(&self, cx: &App) -> IconName {
-    match self.app.read(cx).settings.theme {
-      ThemePreference::System => IconName::Cloud,
-      ThemePreference::Light => IconName::Sun,
-      ThemePreference::Dark => IconName::Moon,
-    }
-  }
 }
 
 impl Render for AppRoot {
@@ -1126,10 +1082,10 @@ impl AppRoot {
         theme.sidebar_primary,
       )
     };
-    let theme_label = self.theme_label(cx);
-    let theme_icon = self.theme_icon(cx);
     let locale = self.app.read(cx).locale;
     let language_preference = self.app.read(cx).settings.language;
+    let theme_preference = self.app.read(cx).settings.theme;
+    let theme_tooltip = locale.theme_tooltip(theme_preference, theme::is_dark(cx));
 
     // The trigger shows "there is a result worth looking at", not "check is running":
     // the badge never changes the button geometry (design 0007).
@@ -1331,16 +1287,52 @@ impl AppRoot {
       // 2 px between the two icon buttons: same size, different semantics.
       .child(div().w(px(2.)))
       .child(
-        // One theme entry: light shows a moon (switch to dark), dark shows a sun.
-        // `medium` sets the 16 px glyph the design asks for; the 28×28 cell is imposed below.
+        // A menu, like the language entry next to it: the glyph says "appearance" and the check
+        // mark says which mode is on, so the icon no longer has to carry the state (three modes,
+        // three glyphs, and "follow system" was indistinguishable from the side it resolved to).
         Button::new("title-theme")
           .ghost()
           .with_size(gpui_kit::component::Size::Medium)
           .w(px(28.))
           .h(px(28.))
-          .icon(Icon::new(theme_icon))
-          .tooltip(theme_label)
-          .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
+          .icon(Icon::new(IconName::SunMoon))
+          .tooltip(theme_tooltip)
+          .dropdown_menu({
+            let app = self.app.clone();
+            move |menu, _, cx| {
+              let dark = theme::is_dark(cx);
+              let preference = app.read(cx).settings.theme;
+              let app_system = app.clone();
+              let app_light = app.clone();
+              let app_dark = app.clone();
+              menu
+                .item(
+                  PopupMenuItem::new(locale.system_theme_choice(dark))
+                    .checked(preference == ThemePreference::System)
+                    .on_click(move |_, window, cx: &mut App| {
+                      app_system
+                        .update(cx, |state, cx| state.set_theme(ThemePreference::System, cx));
+                      theme::apply(ThemePreference::System, Some(window), cx);
+                    }),
+                )
+                .item(
+                  PopupMenuItem::new(locale.text(Text::Light))
+                    .checked(preference == ThemePreference::Light)
+                    .on_click(move |_, window, cx: &mut App| {
+                      app_light.update(cx, |state, cx| state.set_theme(ThemePreference::Light, cx));
+                      theme::apply(ThemePreference::Light, Some(window), cx);
+                    }),
+                )
+                .item(
+                  PopupMenuItem::new(locale.text(Text::Dark))
+                    .checked(preference == ThemePreference::Dark)
+                    .on_click(move |_, window, cx: &mut App| {
+                      app_dark.update(cx, |state, cx| state.set_theme(ThemePreference::Dark, cx));
+                      theme::apply(ThemePreference::Dark, Some(window), cx);
+                    }),
+                )
+            }
+          }),
       )
       .child(div().w(px(1.)).h(px(16.)).ml(px(10.)).bg(line))
       .child(Self::caption_cell(

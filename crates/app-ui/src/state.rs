@@ -23,7 +23,7 @@ use app_service::ServiceError;
 use app_service::dialect::DialectPayload;
 use app_service::i18n::{LanguagePreference, Locale, Text};
 use app_service::settings::{
-  AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService,
+  AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService, ThemePreference,
 };
 use gpui_kit::SharedString;
 use gpui_kit::prelude::*;
@@ -747,6 +747,16 @@ impl AppState {
     self.locale = preference.resolve();
     if let Err(err) = self.settings_service.save(&self.settings) {
       log::warn!("保存语言失败: {err}");
+    }
+    cx.notify();
+  }
+
+  /// Persist the theme choice. The palette itself is applied by the view, which is the only
+  /// layer that has the window (`theme::apply` needs one).
+  pub fn set_theme(&mut self, preference: ThemePreference, cx: &mut Context<Self>) {
+    self.settings.theme = preference;
+    if let Err(err) = self.settings_service.save(&self.settings) {
+      log::warn!("保存主题失败: {err}");
     }
     cx.notify();
   }
