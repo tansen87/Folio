@@ -249,11 +249,7 @@ impl AppRoot {
             }
             TreeRequest::FillSql(sql) => root.fill_query(&sql, window, cx),
             TreeRequest::Preview { entry, top } => {
-              root.history_preview = Some(entry);
-              root.history_preview_top = px(top);
-              // Take focus so Escape reaches `DismissOverlay`; a click on a row focuses nothing.
-              window.focus(&root.focus, cx);
-              cx.notify();
+              root.open_history_preview(entry, px(top), window, cx);
             }
             TreeRequest::ClearHistory => {
               root.confirm_clear_history = true;
@@ -1264,7 +1260,7 @@ impl Render for AppRoot {
         self.history_preview.is_some() || self.confirm_clear_history,
         |this| {
           this.on_action(cx.listener(|this, _: &crate::DismissOverlay, _, cx| {
-            this.history_preview = None;
+            this.close_history_preview(cx);
             this.confirm_clear_history = false;
             cx.notify();
           }))
@@ -1681,6 +1677,38 @@ impl AppRoot {
       )
   }
 
+  /// Open the preview card for one run, and mark its row in the sidebar.
+  ///
+  /// The mark travels down to the tree view instead of being derived there: the card lives on
+  /// the root, and the tick has to land on the row the card belongs to - the same brass tick a
+  /// run that is currently in the editor gets.
+  fn open_history_preview(
+    &mut self,
+    entry: app_service::HistoryEntry,
+    top: Pixels,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) {
+    self
+      .tree
+      .update(cx, |tree, cx| tree.set_previewed(Some(entry.at_ms), cx));
+    self.history_preview = Some(entry);
+    self.history_preview_top = top;
+    // Take focus so Escape reaches `DismissOverlay`; a click on a row focuses nothing.
+    window.focus(&self.focus, cx);
+    cx.notify();
+  }
+
+  /// Close the card and take its mark off the row.
+  fn close_history_preview(&mut self, cx: &mut Context<Self>) {
+    if self.history_preview.take().is_some() {
+      self
+        .tree
+        .update(cx, |tree, cx| tree.set_previewed(None, cx));
+      cx.notify();
+    }
+  }
+
   /// Full statement card (design 0008): what a single click on a history row opens.
   ///
   /// A floating card rather than a wider sidebar: the row can only show one truncated line, and
@@ -1739,15 +1767,16 @@ impl AppRoot {
       .on_mouse_down(
         MouseButton::Left,
         cx.listener(|this, _, _, cx| {
-          this.history_preview = None;
-          cx.notify();
+          this.close_history_preview(cx);
         }),
       )
       .child(
         gpui_kit::component::v_flex()
           .id("history-preview")
           .absolute()
-          .left(sidebar_width + px(10.))
+          // Hard against the sidebar's divider: the card is the continuation of the row it
+          // belongs to, so the gap to the list is as small as the shadow allows.
+          .left(sidebar_width + px(2.))
           // Level with the top edge of the row that was clicked (its hover band starts there),
           // so the card reads as that row's detail rather than as a floating panel.
           .top(top)
@@ -1809,8 +1838,7 @@ impl AppRoot {
                       .xsmall()
                       .icon(Icon::new(IconName::X))
                       .on_click(cx.listener(|this, _, _, cx| {
-                        this.history_preview = None;
-                        cx.notify();
+                        this.close_history_preview(cx);
                       })),
                   ),
               ),

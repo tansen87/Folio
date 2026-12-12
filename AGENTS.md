@@ -312,14 +312,15 @@ cargo clippy --workspace --all-targets -- -D warnings
   不要再调 Kit 的 `window.push_notification`, 也不要把通知写进 session.
 - **执行历史是侧栏的第二页(0008)**: 侧栏顶部一个 `数据源 | 历史` 分段(`DbTreeView::panel`,
   切换时按面板重建搜索框换占位符, 输入内容保留). 历史行 44 px 两行: 等宽 SQL 首行(空白折成
-  一个空格) + `时间 · 耗时 · 行数`, 失败行用红字「失败」而不是红底; 与编辑器当前语句相同的
-  **最新**一条挂 2×18 铜刻线. 手势只读不跑: **单击 = 查看**(浮层显示完整 SQL + 元信息, 可复制,
+  一个空格) + `时间 · 耗时 · 行数`, 失败行用红字「失败」而不是红底; 铜刻线只有一个含义——
+  「你正在看的那一行」: 与编辑器当前语句相同的**最新**一条挂 2×18 铜刻线, 预览卡片打开时被点的那一行
+  也挂同一根(标记由根视图 `DbTreeView::set_previewed` 下发, 关闭卡片即撤). 手势只读不跑: **单击 = 查看**(浮层显示完整 SQL + 元信息, 可复制,
   Esc/点空白/✕ 关闭), **双击 = 回填**(填当前查询标签; 活动标签是表或没有标签时开新标签).
   执行仍然是显式动作(执行按钮 / Ctrl-Enter)——浏览列表里的双击不该对用户的库执行 SQL.
   列表头 `⋯` 是历史级动作: 清空(二次确认, `confirm_clear_history`)与导出
   `folio_history_<时间戳>.sql` 到**程序所在目录**(`current_exe().parent()`, 成功走
   `StatusLine::Exported`). 预览卡的「复制 SQL」只弹 1.5 s 的底部小胶囊(`copied_sql`), **不进**通知中心.
-  预览卡顶边与**被点的那一行**齐平(它的 hover 带上沿), 左缘贴侧栏右侧. 位置不能算: 行在滚动容器里、
+  预览卡顶边与**被点的那一行**齐平(它的 hover 带上沿), 左缘几乎贴住侧栏分隔线(`left = 侧栏宽 + 2`). 位置不能算: 行在滚动容器里、
   日期头高度不固定, 所以每行包一层 `on_children_prepainted` 报出自己的窗口坐标 `top`, 随 `Preview`
   请求传给根视图, 再夹在工具栏底(112)与视口底之间.
   浮层的写法: 外层 `div().absolute().inset_0()` 自己负责"点空白关闭", 卡片 `cx.stop_propagation()`
@@ -330,7 +331,8 @@ cargo clippy --workspace --all-targets -- -D warnings
   与导出 `.sql` 同一处, 不是 `%APPDATA%`; 上限 500,
   超限丢最旧), **每次执行落地后**写盘(不是退出时), 失败记录保留. 目录只在 `AppState::new`
   里取 `HistoryService::app_dir()`, `with_settings_service`(测试入口)改放设置文件旁边, 否则
-  headless 测试会往 `target/debug` 里写; 装到只读目录时保存失败只记日志, 面板当次会话照常可用. 记录点是 `QueryView` 订阅
+  headless 测试会往 `target/debug` 里写; 装到只读目录时保存失败只记日志, 面板当次会话照常可用.
+  记录点是 `QueryView` 订阅
   `TableViewEvent::Loaded`(事件带 `elapsed_ms` / `rows`, 失败用墙钟补耗时); SQL 取发起执行时
   捕获的 `last_run`, 不读完成后可能已被改过的编辑器. `QueryView::set_sql` 必须同时写 `Tab.sql`:
   `SqlEditor::set_value` 会先把值标成"已同步", 编辑器的 Change 回调因此跳过, 只改编辑器会让

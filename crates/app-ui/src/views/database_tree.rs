@@ -173,6 +173,9 @@ pub struct DbTreeView {
   search_panel: SidebarPanel,
   /// Which list is showing. UI-local (not persisted): it is a view choice, not configuration.
   panel: SidebarPanel,
+  /// `at_ms` of the row whose preview card is open right now, if any. The root owns the card
+  /// and pushes this down, because the tick has to sit on the row the card belongs to.
+  previewed: Option<i64>,
   sink: Option<TreeSink>,
 }
 
@@ -262,12 +265,21 @@ impl DbTreeView {
       search_panel: panel,
       panel,
       matches: 0,
+      previewed: None,
       sink: None,
     }
   }
 
   pub fn set_sink(&mut self, sink: TreeSink) {
     self.sink = Some(sink);
+  }
+
+  /// Which row (by `at_ms`) is showing its preview card; `None` clears the mark.
+  pub fn set_previewed(&mut self, at_ms: Option<i64>, cx: &mut Context<Self>) {
+    if self.previewed != at_ms {
+      self.previewed = at_ms;
+      cx.notify();
+    }
   }
 
   pub fn is_empty(&self) -> bool {
@@ -755,6 +767,10 @@ impl DbTreeView {
       let for_fill = row.entry.sql.clone();
       let sink = self.sink.clone();
       let tops_for_click = tops.clone();
+      // One mark, two states: the row whose text is in the editor, and the row whose preview is
+      // open. Both mean "this is the row you are looking at", and only one preview exists at a
+      // time, so they share the brass tick rather than inventing a second mark.
+      let ticked = row.loaded || self.previewed == Some(row.at_ms);
 
       let mut meta = div()
         .flex()
@@ -810,7 +826,7 @@ impl DbTreeView {
               .gap(px(3.))
               .rounded(px(5.))
               .hover(move |this| this.bg(hover))
-              .when(row.loaded, |this| {
+              .when(ticked, |this| {
                 this.child(
                   div()
                     .absolute()
