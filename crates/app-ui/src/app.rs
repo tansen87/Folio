@@ -153,6 +153,10 @@ pub struct AppRoot {
   hovered_tab: Option<String>,
   /// One history record shown in a floating card (design 0008: single click = view).
   history_preview: Option<app_service::HistoryEntry>,
+  /// Top edge of the history row the preview belongs to, in window coordinates. The card opens
+  /// level with that row, so the two read as one pair instead of the card floating at a
+  /// fixed offset.
+  history_preview_top: Pixels,
   /// Whether the "clear every recorded run?" confirmation is open.
   confirm_clear_history: bool,
   /// A short "SQL copied" pill at the bottom: 1.5 s, then it removes itself.
@@ -244,8 +248,9 @@ impl AppRoot {
               tree.update(cx, |tree, cx| tree.set_panel(panel, window, cx));
             }
             TreeRequest::FillSql(sql) => root.fill_query(&sql, window, cx),
-            TreeRequest::Preview(entry) => {
+            TreeRequest::Preview { entry, top } => {
               root.history_preview = Some(entry);
+              root.history_preview_top = px(top);
               // Take focus so Escape reaches `DismissOverlay`; a click on a row focuses nothing.
               window.focus(&root.focus, cx);
               cx.notify();
@@ -328,6 +333,7 @@ impl AppRoot {
       _update_guard: update_guard,
       hovered_tab: None,
       history_preview: None,
+      history_preview_top: px(112.),
       confirm_clear_history: false,
       copied_sql: false,
       focus: cx.focus_handle(),
@@ -1240,7 +1246,14 @@ impl Render for AppRoot {
       // History surfaces (design 0008): the preview card and the clear confirmation. Each
       // carries its own click-catching layer, so the order is backdrop -> card.
       .when(self.history_preview.is_some(), |this| {
-        this.child(self.render_history_preview(sidebar_width, cx))
+        // Level with the row it describes, but never above the toolbar and never so low that
+        // the card runs off the window.
+        let viewport = window.viewport_size();
+        let top = self
+          .history_preview_top
+          .max(px(112.))
+          .min((viewport.height - px(560.)).max(px(112.)));
+        this.child(self.render_history_preview(sidebar_width, top, cx))
       })
       .when(self.confirm_clear_history, |this| {
         this.child(self.render_clear_history_confirm(confirm_top, cx))
@@ -1673,7 +1686,12 @@ impl AppRoot {
   /// A floating card rather than a wider sidebar: the row can only show one truncated line, and
   /// a 272 px column cannot widen itself for a forty-line statement. It is anchored to the
   /// sidebar's right edge, below the query toolbar, so it never covers the list it came from.
-  fn render_history_preview(&self, sidebar_width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+  fn render_history_preview(
+    &self,
+    sidebar_width: Pixels,
+    top: Pixels,
+    cx: &mut Context<Self>,
+  ) -> AnyElement {
     let Some(entry) = self.history_preview.clone() else {
       return div().into_any_element();
     };
@@ -1730,10 +1748,9 @@ impl AppRoot {
           .id("history-preview")
           .absolute()
           .left(sidebar_width + px(10.))
-          // Top-aligned with the first line of the editor, not with the toolbar: 112 is where
-          // the toolbar ends, the editor's own line box starts 12 px below it (measured on the
-          // running window), so the card's top edge sits exactly on line 1.
-          .top(px(124.))
+          // Level with the top edge of the row that was clicked (its hover band starts there),
+          // so the card reads as that row's detail rather than as a floating panel.
+          .top(top)
           .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
           .w(px(440.))
           .max_h(px(520.))

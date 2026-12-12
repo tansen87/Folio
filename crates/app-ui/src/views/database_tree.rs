@@ -133,8 +133,13 @@ pub enum TreeRequest {
   LoadCsv,
   /// Switch the sidebar between the source tree and the execution history.
   SetPanel(SidebarPanel),
-  /// Show one history statement in full, without touching the editor (single click).
-  Preview(app_service::HistoryEntry),
+  /// Show one history statement in full, without touching the editor (single click). `top` is
+  /// the row's own top edge in window coordinates, so the card can line up with the row the
+  /// pointer is on rather than with a fixed offset.
+  Preview {
+    entry: app_service::HistoryEntry,
+    top: f32,
+  },
   /// Load a history statement into the active query tab (double click).
   FillSql(String),
   /// Open the "clear every record" confirmation.
@@ -725,6 +730,11 @@ impl DbTreeView {
       .pb(px(6.));
     let mut last_day = String::new();
 
+    // Window-space top of each row, filled at prepaint. A click then reports where its own row
+    // sits, which is what the preview card aligns to - the rows are inside a scroller with
+    // variable-height day headers, so the position cannot be derived from the index.
+    let tops = std::rc::Rc::new(std::cell::RefCell::new(vec![0f32; rows.len()]));
+
     for (index, row) in rows.into_iter().enumerate() {
       let day = history_day_label(row.at_ms, now_ms, locale);
       if day != last_day {
@@ -744,6 +754,7 @@ impl DbTreeView {
       let for_preview = row.entry.clone();
       let for_fill = row.entry.sql.clone();
       let sink = self.sink.clone();
+      let tops_for_click = tops.clone();
 
       let mut meta = div()
         .flex()
@@ -769,52 +780,73 @@ impl DbTreeView {
       };
 
       list = list.child(
+        // One wrapper per row only to observe where the row landed; it adds no styling.
         div()
-          .id(SharedString::from(format!("history-row-{index}")))
-          .relative()
           .flex_none()
-          .h(px(44.))
-          .mx(px(4.))
-          .px_3()
-          // No vertical padding: 44 px is exactly the two line boxes plus their gap, and
-          // `justify_center` inside a padded box clips both lines by ~3 px (the first line loses
-          // its top half) - the row looked like it was scrolled behind the header.
-          .py_0()
-          .flex()
-          .flex_col()
-          .justify_center()
-          .gap(px(3.))
-          .rounded(px(5.))
-          .hover(move |this| this.bg(hover))
-          .when(row.loaded, |this| {
-            this.child(
-              div()
-                .absolute()
-                .left(px(3.))
-                .top(px(13.))
-                .w(px(2.))
-                .h(px(18.))
-                .rounded(px(1.))
-                .bg(brass),
-            )
+          .on_children_prepainted({
+            let tops = tops.clone();
+            move |bounds, _, _| {
+              if let (Some(bounds), Some(slot)) = (bounds.first(), tops.borrow_mut().get_mut(index))
+              {
+                *slot = bounds.origin.y.into();
+              }
+            }
           })
           .child(
             div()
-              .truncate()
-              .text_size(px(11.5))
-              .font_family(mono.clone())
-              .text_color(if row.loaded { ink } else { ink.opacity(0.86) })
-              .child(SharedString::from(row.text)),
-          )
-          .child(meta)
-          .on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, cx| {
-            let request = if event.click_count >= 2 {
-              TreeRequest::FillSql(for_fill.clone())
-            } else {
-              TreeRequest::Preview(for_preview.clone())
-            };
-            emit(&sink, request, window, cx);
-          }),
+              .id(SharedString::from(format!("history-row-{index}")))
+              .relative()
+              .flex_none()
+              .h(px(44.))
+              .mx(px(4.))
+              .px_3()
+              // No vertical padding: 44 px is exactly the two line boxes plus their gap, and
+              // `justify_center` inside a padded box clips both lines by ~3 px (the first line loses
+              // its top half) - the row looked like it was scrolled behind the header.
+              .py_0()
+              .flex()
+              .flex_col()
+              .justify_center()
+              .gap(px(3.))
+              .rounded(px(5.))
+              .hover(move |this| this.bg(hover))
+              .when(row.loaded, |this| {
+                this.child(
+                  div()
+                    .absolute()
+                    .left(px(3.))
+                    .top(px(13.))
+                    .w(px(2.))
+                    .h(px(18.))
+                    .rounded(px(1.))
+                    .bg(brass),
+                )
+              })
+              .child(
+                div()
+                  .truncate()
+                  .text_size(px(11.5))
+                  .font_family(mono.clone())
+                  .text_color(if row.loaded { ink } else { ink.opacity(0.86) })
+                  .child(SharedString::from(row.text)),
+              )
+              .child(meta)
+              .on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, cx| {
+                let request = if event.click_count >= 2 {
+                  TreeRequest::FillSql(for_fill.clone())
+                } else {
+                  TreeRequest::Preview {
+                    entry: for_preview.clone(),
+                    top: tops_for_click
+                      .borrow()
+                      .get(index)
+                      .copied()
+                      .unwrap_or_default(),
+                  }
+                };
+                emit(&sink, request, window, cx);
+              }),
+          ),
       );
     }
 

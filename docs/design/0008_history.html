@@ -674,7 +674,8 @@
       超出丢最旧；每次执行后落盘，与导出文件同一处。</li>
     <li><b>视图</b>：<code>views/database_tree.rs</code> 里加一页（<code>SidebarPanel</code>），顶部是
       <code>数据源 / 历史</code> 分段，搜索框按面板换占位符；面板选择只活在视图里，不落盘。</li>
-    <li><b>手势</b>：单击 = 查看（浮层显示完整 SQL，可复制，Esc / 点空白 / ✕ 关闭，顶边与编辑器首行齐平）；
+    <li><b>手势</b>：单击 = 查看（浮层显示完整 SQL，可复制，Esc / 点空白 / ✕ 关闭，顶边与被点那一行的
+      上沿齐平）；
       双击 = 回填当前标签（<code>SqlEditor::set_value</code>，同时写 <code>Tab.sql</code>）。列表头
       <code>⋯</code> 放 <code>清空历史</code>（二次确认）与 <code>导出为 .sql</code>。</li>
     <li><b>导出</b>：写到程序所在目录（<code>current_exe().parent()</code>）的

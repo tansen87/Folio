@@ -319,7 +319,9 @@ cargo clippy --workspace --all-targets -- -D warnings
   列表头 `⋯` 是历史级动作: 清空(二次确认, `confirm_clear_history`)与导出
   `folio_history_<时间戳>.sql` 到**程序所在目录**(`current_exe().parent()`, 成功走
   `StatusLine::Exported`). 预览卡的「复制 SQL」只弹 1.5 s 的底部小胶囊(`copied_sql`), **不进**通知中心.
-  预览卡顶边对齐编辑器首行(工具栏底 112 + 编辑器行盒 12 = `top(124)`), 左缘贴侧栏右侧.
+  预览卡顶边与**被点的那一行**齐平(它的 hover 带上沿), 左缘贴侧栏右侧. 位置不能算: 行在滚动容器里、
+  日期头高度不固定, 所以每行包一层 `on_children_prepainted` 报出自己的窗口坐标 `top`, 随 `Preview`
+  请求传给根视图, 再夹在工具栏底(112)与视口底之间.
   浮层的写法: 外层 `div().absolute().inset_0()` 自己负责"点空白关闭", 卡片 `cx.stop_propagation()`
   挡住自己的按下事件; **不要**再加一个全屏兄弟 `div` 当背景板——鼠标命中按 z-index 走, 那个兄弟会把
   卡片上的点击先吃掉(按钮点不动、卡片一点就关). 另外, 包一层的普通 `div` 零高度、不是定位祖先,
