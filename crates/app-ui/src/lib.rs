@@ -65,6 +65,11 @@ gpui_kit::actions!(
     /// in `AGENTS.md` §5). The grid takes focus on a cell press, so the context is active
     /// exactly while the user is working in the table.
     CopyGridSelection,
+    /// Close the topmost transient surface: the history preview or the clear confirmation.
+    ///
+    /// Bound globally, but handled only while one of those is open (the root attaches the
+    /// handler conditionally), so a closed preview never takes Escape away from the search box.
+    DismissOverlay,
   ]
 );
 
@@ -91,6 +96,9 @@ pub fn init(cx: &mut App) {
     KeyBinding::new("ctrl-shift-f", FormatSql, None),
     KeyBinding::new("tab", AcceptCompletion, None),
     KeyBinding::new("ctrl-c", CopyGridSelection, Some("DataTable")),
+    // Handled only while a history surface is open (see `AppRoot::render`); otherwise it stays
+    // unhandled and the search box keeps its own Escape.
+    KeyBinding::new("escape", DismissOverlay, None),
   ]);
 }
 

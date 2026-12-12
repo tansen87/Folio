@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio · SQL 执行历史 · 设计稿 0008</title>
+<style>
+  :root{
+    --page:#F3F1EA;
+    --paper:#FAF8F3;
+    --paper-2:#F4F0E7;
+    --raised:#FFFFFF;
+    --canvas:#FFFFFF;
+    --ink:#211F1A;
+    --ink-2:#56514A;
+    --ink-3:#6F695C;
+    --ink-4:#A79E8E;
+    --faint:#A79E8E;
+    --line:#E7E1D5;
+    --line-soft:#EFEAE0;
+    --hover:#F2EEE6;
+    --row-hover:#FBFAF6;
+    --brass:#986A2F;
+    --brass-hover:#B77E34;
+    --brass-mark:rgba(152,106,47,.14);
+    --kw:#8A5A1A;
+    --danger:#A9432A;
+    --seg-on:#FFFFFF;
+    --mono:"Cascadia Mono",Consolas,"SFMono-Regular",ui-monospace,monospace;
+    --ui:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  }
+  [data-theme="dark"]{
+    --page:#191817;
+    --paper:#211E1B;
+    --paper-2:#2A2621;
+    --raised:#2E2B25;
+    --canvas:#2C2E30;
+    --ink:#E8E5DD;
+    --ink-2:#B5AFA3;
+    --ink-3:#9A9386;
+    --ink-4:#6E685D;
+    --faint:#8C8578;
+    --line:#3C3830;
+    --line-soft:#332F29;
+    --hover:#2C2823;
+    --row-hover:#323437;
+    --brass:#D29B46;
+    --brass-hover:#DEAC5C;
+    --brass-mark:rgba(210,155,70,.16);
+    --kw:#D8A25A;
+    --danger:#E08268;
+    --seg-on:#39332B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--page);color:var(--ink);font-family:var(--ui);
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  .page{max-width:1280px;margin:0 auto;padding:56px 40px 96px}
+  .eyebrow{font-size:11px;color:var(--ink-3);margin:0 0 10px;letter-spacing:.02em}
+  h1{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0 0 10px}
+  .lede{font-size:13.5px;line-height:1.75;color:var(--ink-2);margin:0;max-width:72ch}
+  .lede code{font-family:var(--mono);font-size:12px;background:var(--paper-2);padding:1px 4px;border-radius:3px}
+  .page-head{display:flex;justify-content:space-between;align-items:flex-start;gap:32px;
+    padding-bottom:28px;border-bottom:1px solid var(--line)}
+  .stamp{font-family:var(--mono);font-size:11px;color:var(--ink-3);text-align:right;line-height:1.9;
+    white-space:nowrap;padding-top:4px}
+  .theme-toggle{border:1px solid var(--line);background:var(--paper);color:var(--ink-2);
+    height:26px;padding:0 10px;border-radius:5px;font:inherit;font-size:11.5px;cursor:pointer;margin-top:12px}
+  .theme-toggle:hover{background:var(--hover);color:var(--ink)}
+
+  h2{font-size:12px;font-weight:600;color:var(--ink-2);margin:44px 0 14px;letter-spacing:.01em}
+  h2 span{font-family:var(--mono);font-size:10px;color:var(--ink-4);margin-left:8px;font-weight:400}
+
+  .dir{display:grid;grid-template-columns:132px 1fr;border-top:1px solid var(--line);margin:0}
+  .dir dt,.dir dd{margin:0;padding:11px 0;border-bottom:1px solid var(--line-soft);font-size:12.5px;line-height:1.65}
+  .dir dt{color:var(--ink-3);font-size:11.5px;padding-top:13px}
+  .dir dd b{font-weight:600}
+
+  table.spec{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}
+  table.spec th{font-size:11px;font-weight:500;color:var(--ink-3);text-align:left;
+    padding:0 12px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+  table.spec td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line-soft);
+    color:var(--ink-2);vertical-align:top;line-height:1.6}
+  table.spec td.k{color:var(--ink);font-weight:500;white-space:nowrap}
+  table.spec td.n{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+  table.spec td b{color:var(--ink);font-weight:500}
+
+  /* ---------- 应用框 ---------- */
+  .stage{margin-top:18px;display:flex;justify-content:center;overflow-x:auto;padding-bottom:6px}
+  .frame{width:1200px;height:780px;background:var(--canvas);border:1px solid #DCD6C9;border-radius:10px;
+    box-shadow:0 1px 2px rgba(35,29,18,.05),0 18px 48px -24px rgba(35,29,18,.28);
+    display:flex;flex-direction:column;overflow:hidden;font-size:12.5px;flex:none}
+  [data-theme="dark"] .frame{border-color:#3C3830;background:var(--canvas)}
+
+  .icon{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.6;
+    stroke-linecap:round;stroke-linejoin:round;flex:none}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+  /* 标题栏 */
+  .titlebar{height:36px;flex:none;display:flex;align-items:center;padding:0 0 0 12px;
+    background:var(--paper);border-bottom:1px solid var(--line)}
+  .app-mark{display:flex;align-items:center;gap:8px;padding-right:10px}
+  .app-mark .icon{width:15px;height:15px;color:var(--ink-2);stroke-width:1.7}
+  .app-name{font-size:13px;font-weight:600;letter-spacing:-.005em}
+  .title-sep{width:1px;height:16px;background:var(--line);margin:0 10px 0 2px;flex:none}
+  .title-actions{display:flex;align-items:center;gap:2px}
+  .title-action{height:26px;padding:0 8px;border:0;background:none;border-radius:5px;
+    font:500 12.5px var(--ui);color:var(--ink-2);display:flex;align-items:center;gap:5px;cursor:default}
+  .title-action:hover{background:var(--hover);color:var(--ink)}
+  .title-action .icon{width:13px;height:13px;color:var(--ink-3)}
+  .drag{flex:1;height:100%;min-width:24px}
+  .title-right{display:flex;align-items:center;gap:2px;padding-right:2px}
+  .win-controls{display:flex;align-items:stretch;height:100%;margin-left:2px}
+  .win-btn{width:44px;height:100%;border:0;background:none;color:var(--ink-2);
+    display:flex;align-items:center;justify-content:center;cursor:default;padding:0}
+  .win-btn:hover{background:var(--hover);color:var(--ink)}
+  .win-btn.close:hover{background:#C42B1C;color:#fff}
+  .win-btn .icon{width:12px;height:12px;stroke-width:1.4}
+
+  /* 主体 */
+  .shell{flex:1;display:flex;min-height:0}
+  .sidebar{width:272px;flex:0 0 272px;background:var(--paper);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;min-height:0}
+  .panel-tools{display:flex;align-items:center;gap:8px;padding:10px 12px 8px;flex:none}
+  .search{flex:1;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;
+    background:var(--paper-2);border-radius:6px;color:var(--ink-3);min-width:0}
+  .search .icon{width:13px;height:13px;stroke-width:1.7}
+  .search span{font-size:12px;color:var(--ink-3)}
+
+  /* 分段：数据源 / 历史 */
+  .segwrap{padding:0 12px 8px;flex:none}
+  .seg{display:flex;gap:2px;padding:2px;background:var(--paper-2);border-radius:6px;height:28px}
+  .seg button{flex:1;border:0;background:none;border-radius:4px;font:500 11.5px var(--ui);
+    color:var(--ink-3);cursor:default;display:flex;align-items:center;justify-content:center;gap:5px}
+  .seg button .icon{width:12px;height:12px;stroke-width:1.7}
+  .seg button.on{background:var(--seg-on);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+  .seg button:not(.on):hover{color:var(--ink-2)}
+
+  .list-head{height:28px;display:flex;align-items:center;gap:8px;padding:0 12px;
+    border-bottom:1px solid var(--line-soft);flex:none}
+  .list-count{font-family:var(--mono);font-size:10.5px;color:var(--ink-3)}
+  .list-head .spacer{flex:1}
+  .mini{width:20px;height:20px;border:0;background:none;border-radius:4px;color:var(--ink-4);
+    display:flex;align-items:center;justify-content:center;padding:0;cursor:default}
+  .mini:hover{background:var(--hover);color:var(--ink-2)}
+  .mini .icon{width:12px;height:12px}
+
+  /* 历史列表 */
+  .hlist{flex:1;min-height:0;overflow:hidden;padding:0 0 6px}
+  .hday{font-family:var(--mono);font-size:10px;color:var(--ink-4);padding:11px 12px 4px;
+    letter-spacing:.02em}
+  .hrow{position:relative;padding:7px 12px;cursor:default}
+  .hrow + .hrow{box-shadow:inset 0 1px 0 var(--line-soft)}
+  .hrow:hover{background:var(--hover)}
+  .h-sql{font:11.5px/16px var(--mono);color:var(--ink-2);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .h-meta{display:flex;align-items:center;gap:7px;margin-top:3px;font-family:var(--mono);
+    font-size:10px;color:var(--ink-4);white-space:nowrap}
+  .h-meta .d{width:2px;height:2px;border-radius:50%;background:currentColor;opacity:.55;flex:none}
+  .hrow.is-loaded .h-sql{color:var(--ink)}
+  .hrow.is-loaded::before{content:"";position:absolute;left:3px;top:9px;bottom:9px;width:2px;
+    border-radius:1px;background:var(--brass)}
+  .hrow.is-failed .h-meta .fail{color:var(--danger)}
+  .side-foot{height:26px;flex:none;display:flex;align-items:center;padding:0 12px;
+    border-top:1px solid var(--line-soft);font-family:var(--mono);font-size:10px;color:var(--ink-4)}
+
+  /* 内容区 */
+  .canvas{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+  .tabstrip{height:36px;flex:none;display:flex;align-items:flex-end;gap:2px;padding:0 8px;
+    background:var(--paper);border-bottom:1px solid var(--line)}
+  .tab{position:relative;height:30px;max-width:200px;display:flex;align-items:center;gap:7px;
+    padding:0 6px 0 14px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;
+    color:var(--ink-3);font-size:12.5px;cursor:default;flex:none}
+  .tab .icon{width:13px;height:13px;color:var(--ink-4);stroke-width:1.6}
+  .tab .tick{display:none;position:absolute;left:5px;top:50%;margin-top:-7px;width:2px;height:14px;
+    border-radius:1px;background:var(--brass)}
+  .tab.is-active{background:var(--canvas);border-color:var(--line);margin-bottom:-1px;
+    padding-bottom:1px;color:var(--ink);font-weight:500}
+  .tab.is-active .tick{display:block}
+  .tab.is-active .icon{color:var(--ink-3)}
+  .tab .tab-x{width:16px;height:16px;border:0;background:none;border-radius:4px;color:var(--ink-4);
+    display:flex;align-items:center;justify-content:center;padding:0;opacity:0;flex:none}
+  .tab .tab-x .icon{width:10px;height:10px;stroke-width:2}
+  .tab:hover{background:var(--paper-2);color:var(--ink-2)}
+  .tab.is-active:hover{background:var(--canvas)}
+  .tab:hover .tab-x,.tab.is-active .tab-x{opacity:1}
+  .tab-new{width:26px;height:26px;margin-bottom:3px;border:0;background:none;border-radius:5px;
+    color:var(--ink-3);display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+  .tab-new:hover{background:var(--hover);color:var(--ink)}
+  .tab-new .icon{width:14px;height:14px;stroke-width:1.8}
+  .tab-tail{width:120px;height:100%;flex:none}
+
+  /* 工具条：执行 = 暖铜底 */
+  .qbar{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;
+    border-bottom:1px solid var(--line);background:var(--canvas)}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:5px;
+    border:1px solid transparent;background:none;font:500 12.5px var(--ui);white-space:nowrap;
+    cursor:default;flex:none}
+  .btn .icon{width:13px;height:13px}
+  .btn.primary{background:#986A2F;color:#FFFFFF}
+  .btn.primary .icon{stroke-width:1.8;color:#FFFFFF}
+  .btn.primary:hover{background:#B77E34}
+  .btn.ghost{color:var(--ink-2);height:26px;padding:0 8px;font-weight:400}
+  .btn.ghost:hover{background:var(--hover);color:var(--ink)}
+  .btn.ghost .icon{color:var(--ink-3)}
+  .vsep{width:1px;height:18px;background:var(--line);margin:0 2px;flex:none}
+  .spacer{flex:1}
+  .limit{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:5px;
+    border:1px solid var(--line);background:var(--paper);font-family:var(--mono);font-size:11px;
+    color:var(--ink-2);flex:none;white-space:nowrap}
+  .limit .dot{width:5px;height:5px;border-radius:50%;background:var(--brass);flex:none}
+  .source{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 9px;
+    border:1px solid var(--line);background:var(--paper);border-radius:5px;font-size:12px;
+    font-weight:500;color:var(--ink);flex:none;max-width:220px}
+  .source .icon{width:13px;height:13px;color:var(--ink-3)}
+  .source .caret{width:12px;height:12px;color:var(--ink-4);stroke-width:1.8}
+
+  /* 编辑器 */
+  .editor{height:240px;flex:none;display:flex;flex-direction:column;background:var(--canvas)}
+  .ed-code{flex:1;display:flex;padding:9px 0;font:12.5px/22px var(--mono);min-height:0;overflow:hidden}
+  .gutter{width:48px;flex:none;padding:0 10px 0 12px;text-align:right;color:var(--faint);
+    font-size:11.5px;user-select:none}
+  .gl{position:relative;height:22px}
+  .gl.is-cursor{color:var(--brass)}
+  .gl.is-cursor::before{content:"";position:absolute;left:-11px;top:5px;width:2px;height:12px;
+    border-radius:1px;background:var(--brass)}
+  .code{flex:1;min-width:0;padding-right:10px}
+  .cl{height:22px;white-space:pre;color:var(--ink)}
+  .cl .k{color:var(--kw)}
+  .cl .p{color:var(--ink-4)}
+  .caret-bar{display:inline-block;width:1.5px;height:15px;background:var(--ink);vertical-align:-3px;margin-left:1px}
+  .erail{height:24px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px;
+    font-family:var(--mono);font-size:10.5px;color:var(--ink-3)}
+  .erail .hint{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .kbd{font-family:var(--mono);font-size:9.5px;line-height:1;padding:2px 4px;border-radius:3px;
+    border:1px solid currentColor;opacity:.5}
+
+  .divider{height:6px;flex:none;background:var(--canvas);border-top:1px solid var(--line);position:relative}
+
+  /* 结果条 */
+  .rbar{height:38px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;
+    border-bottom:1px solid var(--line);background:var(--canvas)}
+  .rtab{display:flex;align-items:center;gap:6px;height:26px;padding:0 5px 0 9px;border-radius:5px;
+    border:1px solid transparent;font-size:12px;color:var(--ink-3);flex:none;max-width:200px}
+  .rtab .rt-x{width:16px;height:16px;border:0;background:none;border-radius:4px;color:var(--ink-4);
+    display:flex;align-items:center;justify-content:center;padding:0;opacity:0;flex:none}
+  .rtab .rt-x .icon{width:9px;height:9px;stroke-width:2}
+  .rtab.is-active{background:var(--paper);border-color:var(--line);color:var(--ink);font-weight:500}
+  [data-theme="dark"] .rtab.is-active{background:var(--paper-2)}
+  .rtab.is-active .rt-x{opacity:1}
+  .rmeta{font-family:var(--mono);font-size:11px;color:var(--ink-3);white-space:nowrap;flex:none;
+    font-variant-numeric:tabular-nums}
+  .rmeta b{font-weight:400;color:var(--ink-2)}
+  .rmeta-sep{width:1px;height:12px;background:var(--line);flex:none;margin:0 2px}
+  .pg{width:22px;height:22px;border:0;background:none;border-radius:4px;color:var(--ink-3);
+    display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+  .pg .icon{width:12px;height:12px;stroke-width:1.9}
+
+  /* 网格 */
+  .grid{flex:1;min-height:0;overflow:hidden}
+  .grid table{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+  .grid th{height:32px;font-family:var(--mono);font-size:11px;font-weight:400;color:var(--ink-3);
+    text-align:left;padding:0 12px;border-bottom:1px solid var(--line);white-space:nowrap;
+    background:var(--canvas)}
+  .grid th.num{text-align:right}
+  .grid td{height:30px;font-size:12px;padding:0 12px;border-bottom:1px solid var(--line-soft);
+    color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .grid td.num{text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--ink)}
+  .grid td.mono{font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+  .grid td.key{color:var(--ink);font-family:var(--mono);font-size:11.5px}
+  .grid tr:hover td{background:var(--row-hover)}
+
+  .statusbar{height:26px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;
+    border-top:1px solid var(--line);background:var(--paper);font-size:11px;color:var(--ink-3)}
+  .statusbar .icon{width:12px;height:12px}
+  .statusbar .bell{width:22px;height:22px;border:0;background:none;border-radius:4px;color:var(--ink-3);
+    display:flex;align-items:center;justify-content:center;padding:0}
+
+  /* 行状态 / 备选方案 */
+  .cbox{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--paper)}
+  .cbox .cap{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;
+    border-bottom:1px solid var(--line);font-size:11.5px;color:var(--ink-3);background:var(--paper-2)}
+  .cbox .cap b{color:var(--ink);font-weight:500}
+  .cbox .cap span{font-family:var(--mono);font-size:10px;color:var(--ink-4)}
+  .cbox .note{padding:9px 12px;border-top:1px solid var(--line);font-size:11.5px;line-height:1.65;
+    color:var(--ink-2);background:var(--paper)}
+  .rowstates{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .rowstates .cbox .body{background:var(--paper);padding:6px 0;height:auto}
+  .rowstates .hrow + .hrow{box-shadow:none}
+
+  /* 下拉（备选方案 2） */
+  .dwrap{padding:14px;background:var(--canvas);display:flex;justify-content:center}
+  .dstack{display:flex;flex-direction:column;align-items:flex-start;gap:0}
+  .drop{width:320px;margin-left:34px;margin-top:4px;background:var(--raised);border:1px solid var(--line);
+    border-radius:6px;box-shadow:0 14px 30px -18px rgba(35,29,18,.55);overflow:hidden}
+  .dhead{height:26px;display:flex;align-items:center;padding:0 10px;font-family:var(--mono);
+    font-size:10px;color:var(--ink-4);border-bottom:1px solid var(--line-soft)}
+  .drow{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;cursor:default}
+  .drow:hover{background:var(--hover)}
+  .drow .sql{flex:1;min-width:0;font:11px var(--mono);color:var(--ink-2);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis}
+  .drow .t{font-family:var(--mono);font-size:10px;color:var(--ink-4);flex:none}
+  .drow .fail{color:var(--danger)}
+  .dfoot{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;
+    border-top:1px solid var(--line-soft);font-family:var(--mono);font-size:10px;color:var(--ink-3)}
+  .btn.has-caret{border-radius:5px 0 0 5px;padding-right:9px}
+  .btn.caret-only{border-radius:0 5px 5px 0;padding:0 5px;border-left:1px solid rgba(0,0,0,.14)}
+
+  ul.plain{margin:0;padding-left:18px;font-size:12.5px;line-height:1.85;color:var(--ink-2)}
+  ul.plain code{font-family:var(--mono);font-size:11.5px;background:var(--paper-2);padding:1px 4px;
+    border-radius:3px;color:var(--ink-2)}
+  ul.plain b{color:var(--ink);font-weight:500}
+
+  footer{margin-top:56px;padding-top:14px;border-top:1px solid var(--line);display:flex;
+    justify-content:space-between;font-family:var(--mono);font-size:10.5px;color:var(--ink-4)}
+
+  /* 截图模式：只留一个 1200×780 的窗口 */
+  html.shot .page{display:none}
+  html.shot body{background:var(--canvas)}
+  html.shot .shotwrap .frame{width:1200px;height:780px;border:0;border-radius:0;box-shadow:none}
+</style>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3.5v17l14.5-8.5z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="m21.6 3.6-1.2-1.2a1.2 1.2 0 0 0-1.7 0L2.4 18.6a1.2 1.2 0 0 0 0 1.7l1.3 1.3a1.2 1.2 0 0 0 1.7 0L21.6 5.4a1.2 1.2 0 0 0 0-1.8z"/><path d="m14 7 3 3"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1.5"/><path d="M3 9h18M3 15h18M9 3v18"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z"/></symbol>
+  <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/><path d="M12 8v4l3 2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8z"/></symbol>
+  <symbol id="i-win-min" viewBox="0 0 24 24"><path d="M3 12h18"/></symbol>
+  <symbol id="i-win-max" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></symbol>
+  <symbol id="i-win-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+</svg>
+
+<main class="page">
+  <header class="page-head">
+    <div>
+      <p class="eyebrow">Folio · 设计稿 0008</p>
+      <h1>SQL 执行历史：侧栏第二块</h1>
+      <p class="lede">历史是「翻找」的东西，需要一个站得住的地方：侧栏顶部加一段切换，数据源树和
+        执行历史共用同一块 272–520 px 的可拖宽区域。历史行两行高——<code>SQL 首行</code> +
+        <code>时间 · 耗时 · 行数</code>；<b>单击看全文</b>（侧栏右缘浮出卡片，Esc 关掉），
+        <b>双击回填</b>当前标签。执行始终是显式动作，列表里不做「双击就跑」。</p>
+      <button class="theme-toggle" id="themeToggle">切换深色</button>
+    </div>
+    <div class="stamp">
+      2026-12-12<br>
+      1200 × 780 · 1:1<br>
+      侧栏 272 · 行 44
+    </div>
+  </header>
+
+  <h2>方向 <span>五句话定调，不改产品</span></h2>
+  <dl class="dir">
+    <dt>产品</dt>
+    <dd>轻量本地数据浏览器，单人反复对着几个库跑 SQL，跑过的语句明天还要再跑。</dd>
+    <dt>性格</dt>
+    <dd><b>冷静、精确、一点暖</b>。历史是一份值班记录，不是社交时间线。</dd>
+    <dt>世界</dt>
+    <dd>纸、墨、黄铜刻度。暖纸底 + 石墨字 + 一支铜色，与 0002 / 0004 同一套。</dd>
+    <dt>时刻</dt>
+    <dd>列表里那条「正在编辑器里」的记录：2 × 18 的铜刻线；失败记录的那一个红字「失败」。</dd>
+    <dt>签名</dt>
+    <dd>每一行都是 <code>SQL 首行</code> 打头、等宽小字元信息收尾，和编辑器里的行号同一种字。</dd>
+  </dl>
+
+  <h2>主视图 <span>历史选中 · 浅色</span></h2>
+  <div class="stage">
+    <div class="frame" id="frameMain">
+
+      <div class="titlebar">
+        <div class="app-mark">
+          <svg class="icon"><use href="#i-layers"/></svg>
+          <span class="app-name">Folio</span>
+        </div>
+        <div class="title-sep"></div>
+        <div class="title-actions">
+          <button class="title-action"><svg class="icon"><use href="#i-folder"/></svg>打开</button>
+          <button class="title-action"><svg class="icon"><use href="#i-plus"/></svg>新建查询</button>
+          <div class="title-sep"></div>
+          <button class="title-action"><svg class="icon"><use href="#i-download"/></svg>导入</button>
+        </div>
+        <div class="drag"></div>
+        <div class="title-right">
+          <button class="title-action"><svg class="icon"><use href="#i-moon"/></svg></button>
+          <div class="win-controls">
+            <button class="win-btn"><svg class="icon"><use href="#i-win-min"/></svg></button>
+            <button class="win-btn"><svg class="icon"><use href="#i-win-max"/></svg></button>
+            <button class="win-btn close"><svg class="icon"><use href="#i-win-close"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="shell">
+        <aside class="sidebar">
+          <div class="panel-tools">
+            <div class="search"><svg class="icon"><use href="#i-search"/></svg><span>搜索历史 SQL</span></div>
+          </div>
+          <div class="segwrap">
+            <div class="seg">
+              <button><svg class="icon"><use href="#i-db"/></svg>数据源</button>
+              <button class="on"><svg class="icon"><use href="#i-history"/></svg>历史</button>
+            </div>
+          </div>
+          <div class="list-head">
+            <span class="list-count">38 条 · 上限 500</span>
+            <div class="spacer"></div>
+            <button class="mini"><svg class="icon"><use href="#i-more"/></svg></button>
+          </div>
+
+          <div class="hlist">
+            <div class="hday">今天 12-12</div>
+
+            <div class="hrow is-loaded">
+              <div class="h-sql">select o.order_id, c.cust_name, o.amount</div>
+              <div class="h-meta"><span>14:02</span><i class="d"></i><span>38 ms</span><i class="d"></i><span>12,480 行</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">select region, count(*) as n, sum(amount) as gmv from orders</div>
+              <div class="h-meta"><span>13:47</span><i class="d"></i><span>112 ms</span><i class="d"></i><span>6 行</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">select * from customers where created_at &gt;= current_date - 30</div>
+              <div class="h-meta"><span>11:20</span><i class="d"></i><span>21 ms</span><i class="d"></i><span>1,204 行</span></div>
+            </div>
+
+            <div class="hrow is-failed">
+              <div class="h-sql">update orders set status = '已出库' where order_id = 'SO-20481'</div>
+              <div class="h-meta"><span>10:58</span><i class="d"></i><span class="fail">失败</span><i class="d"></i><span>0.3 ms</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">desc orders</div>
+              <div class="h-meta"><span>09:31</span><i class="d"></i><span>4 ms</span><i class="d"></i><span>12 行</span></div>
+            </div>
+
+            <div class="hday">昨天 12-11</div>
+
+            <div class="hrow">
+              <div class="h-sql">select date_trunc('month', created_at) as m, sum(amount) from orders group by 1</div>
+              <div class="h-meta"><span>22:41</span><i class="d"></i><span>96 ms</span><i class="d"></i><span>18 行</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">select * from lineitem limit 500</div>
+              <div class="h-meta"><span>18:03</span><i class="d"></i><span>14 ms</span><i class="d"></i><span>500 行</span></div>
+            </div>
+
+            <div class="hday">12-10</div>
+
+            <div class="hrow">
+              <div class="h-sql">select count(*) from orders where status = '待发货'</div>
+              <div class="h-meta"><span>16:22</span><i class="d"></i><span>7 ms</span><i class="d"></i><span>1 行</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">copy (select * from orders) to 'D:/out/orders.csv' (header)</div>
+              <div class="h-meta"><span>15:40</span><i class="d"></i><span>1.24 s</span><i class="d"></i><span>0 行</span></div>
+            </div>
+
+            <div class="hday">12-09</div>
+
+            <div class="hrow">
+              <div class="h-sql">select status, count(*) from orders group by 1 order by 2 desc</div>
+              <div class="h-meta"><span>17:12</span><i class="d"></i><span>18 ms</span><i class="d"></i><span>4 行</span></div>
+            </div>
+
+            <div class="hrow">
+              <div class="h-sql">select * from orders where order_id like 'SO-204%'</div>
+              <div class="h-meta"><span>10:05</span><i class="d"></i><span>26 ms</span><i class="d"></i><span>312 行</span></div>
+            </div>
+          </div>
+
+          <div class="side-foot">单击查看 · 双击回填</div>
+        </aside>
+
+        <div class="canvas">
+          <div class="tabstrip">
+            <div class="tab is-active">
+              <span class="tick"></span>
+              <svg class="icon"><use href="#i-terminal"/></svg>
+              <span>查询 1</span>
+              <button class="tab-x"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="tab">
+              <svg class="icon"><use href="#i-table"/></svg>
+              <span>orders</span>
+              <button class="tab-x"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <button class="tab-new"><svg class="icon"><use href="#i-plus"/></svg></button>
+            <div class="tab-tail"></div>
+          </div>
+
+          <div class="qbar">
+            <button class="btn primary">
+              <svg class="icon"><use href="#i-play"/></svg>执行
+            </button>
+            <button class="btn ghost">
+              <svg class="icon"><use href="#i-plus"/></svg>新标签
+            </button>
+            <div class="vsep"></div>
+            <button class="btn ghost">
+              <svg class="icon"><use href="#i-wand"/></svg>格式化
+            </button>
+            <div class="limit"><span class="dot"></span>LIMIT 500</div>
+            <div class="spacer"></div>
+            <button class="source">
+              <svg class="icon"><use href="#i-db"/></svg>
+              <span>G10.duckdb</span>
+              <svg class="icon caret"><use href="#i-caret"/></svg>
+            </button>
+          </div>
+
+          <div class="editor">
+            <div class="ed-code">
+              <div class="gutter">
+                <div class="gl">1</div>
+                <div class="gl is-cursor">2</div>
+                <div class="gl">3</div>
+                <div class="gl">4</div>
+                <div class="gl">5</div>
+              </div>
+              <div class="code">
+                <div class="cl"><span class="k">select</span> o.order_id, c.cust_name, o.amount<span class="caret-bar"></span></div>
+                <div class="cl"><span class="k">from</span> orders o</div>
+                <div class="cl"><span class="k">join</span> customers c <span class="k">using</span> (cust_id)</div>
+                <div class="cl"><span class="k">where</span> o.amount &gt; 1000</div>
+                <div class="cl"><span class="k">order by</span> o.amount <span class="k">desc</span></div>
+              </div>
+            </div>
+            <div class="erail">
+              <span>5 行</span>
+              <span>14:02 · 来自历史</span>
+              <span class="hint">Ctrl ↵ 执行<span class="kbd">选区优先</span></span>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="rbar">
+            <div class="rtab is-active">
+              <span class="label">结果 1</span>
+              <button class="rt-x"><svg class="icon"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="spacer"></div>
+            <span class="rmeta">第 <b>1–500</b> 行 · 共 <b>12,480</b> 行</span>
+            <span class="rmeta-sep"></span>
+            <span class="rmeta">38 ms</span>
+            <button class="pg"><svg class="icon"><use href="#i-chev-l"/></svg></button>
+            <button class="pg"><svg class="icon"><use href="#i-chev-r"/></svg></button>
+            <button class="pg"><svg class="icon"><use href="#i-refresh"/></svg></button>
+            <button class="pg"><svg class="icon"><use href="#i-more"/></svg></button>
+          </div>
+
+          <div class="grid">
+            <table>
+              <colgroup>
+                <col style="width:104px"><col style="width:132px"><col style="width:104px">
+                <col style="width:112px"><col style="width:150px"><col style="width:110px">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>order_id</th><th>cust_name</th><th>region</th>
+                  <th class="num">amount</th><th>created_at</th><th>status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="key">SO-20481</td><td>沈砚秋</td><td>华东</td><td class="num">18,420.00</td><td class="mono">2026-12-03 14:26</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20477</td><td>周予安</td><td>华东</td><td class="num">16,905.50</td><td class="mono">2026-12-03 11:02</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20469</td><td>陆知行</td><td>华东</td><td class="num">14,200.00</td><td class="mono">2026-12-03 09:41</td><td>待发货</td></tr>
+                <tr><td class="key">SO-20452</td><td>沈砚秋</td><td>华东</td><td class="num">12,860.00</td><td class="mono">2026-12-02 17:55</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20441</td><td>许南乔</td><td>华东</td><td class="num">9,760.00</td><td class="mono">2026-12-02 15:18</td><td>已取消</td></tr>
+                <tr><td class="key">SO-20430</td><td>周予安</td><td>华东</td><td class="num">8,140.00</td><td class="mono">2026-12-02 10:07</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20418</td><td>宋清和</td><td>华东</td><td class="num">6,388.50</td><td class="mono">2026-12-01 16:32</td><td>待发货</td></tr>
+                <tr><td class="key">SO-20407</td><td>陆知行</td><td>华东</td><td class="num">5,920.00</td><td class="mono">2026-12-01 13:09</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20395</td><td>许南乔</td><td>华东</td><td class="num">4,470.00</td><td class="mono">2026-12-01 09:24</td><td>已出库</td></tr>
+                <tr><td class="key">SO-20382</td><td>宋清和</td><td>华东</td><td class="num">3,150.00</td><td class="mono">2026-11-30 18:03</td><td>已取消</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="statusbar">
+            <span>G10.duckdb</span><span>·</span><span>就绪 · 38 条历史</span>
+            <div class="spacer"></div>
+            <button class="bell"><svg class="icon"><use href="#i-bell"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>同一屏 · 深色 <span>铜色、红字、纸阶全部换一档，结构不动</span></h2>
+  <div class="stage" data-theme="dark" id="darkStage"></div>
+
+  <h2>行状态 <span>四种，缺一个就是没做完</span></h2>
+  <div class="rowstates">
+    <div class="cbox">
+      <div class="cap"><b>普通 / 悬停</b><span>44 px</span></div>
+      <div class="body" style="background:var(--canvas)">
+        <div class="hrow">
+          <div class="h-sql">select region, count(*) as n from orders group by 1</div>
+          <div class="h-meta"><span>13:47</span><i class="d"></i><span>112 ms</span><i class="d"></i><span>6 行</span></div>
+        </div>
+        <div class="hrow" style="background:var(--hover)">
+          <div class="h-sql">select * from customers where created_at &gt;= current_date - 30</div>
+          <div class="h-meta"><span>11:20</span><i class="d"></i><span>21 ms</span><i class="d"></i><span>1,204 行</span></div>
+        </div>
+      </div>
+      <div class="note">悬停只换底色（<code>--hover</code>），不动字色；两行之间的分隔线是内阴影，
+        不占高度，所以每行都是同一个 44。</div>
+    </div>
+
+    <div class="cbox">
+      <div class="cap"><b>已回填 / 失败</b><span>44 px</span></div>
+      <div class="body" style="background:var(--canvas)">
+        <div class="hrow is-loaded">
+          <div class="h-sql">select o.order_id, c.cust_name, o.amount</div>
+          <div class="h-meta"><span>14:02</span><i class="d"></i><span>38 ms</span><i class="d"></i><span>12,480 行</span></div>
+        </div>
+        <div class="hrow is-failed">
+          <div class="h-sql">update orders set status = '已出库' where order_id = 'SO-20481'</div>
+          <div class="h-meta"><span>10:58</span><i class="d"></i><span class="fail">失败</span><i class="d"></i><span>0.3 ms</span></div>
+        </div>
+      </div>
+      <div class="note">「已回填」是 2 × 18 的铜刻线，和侧栏里的当前数据源同一支笔；失败不靠颜色说话，
+        元信息里写着「失败」两个字，红只是让它先被看见。</div>
+    </div>
+  </div>
+
+  <h2>备选方案 2 <span>执行按钮右侧的 ▾：只装最近 12 条</span></h2>
+  <div class="cbox">
+    <div class="cap"><b>工具条局部</b><span>1:1</span></div>
+    <div class="dwrap">
+      <div class="dstack">
+        <div style="display:flex">
+          <button class="btn primary has-caret"><svg class="icon"><use href="#i-play"/></svg>执行</button>
+          <button class="btn primary caret-only"><svg class="icon" style="width:12px;height:12px"><use href="#i-caret"/></svg></button>
+        </div>
+        <div class="drop">
+          <div class="dhead">最近 12 条</div>
+          <div class="drow"><span class="sql">select o.order_id, c.cust_name, o.amount</span><span class="t">14:02</span></div>
+          <div class="drow"><span class="sql">select region, count(*) as n, sum(amount)</span><span class="t">13:47</span></div>
+          <div class="drow"><span class="sql">select * from customers where created_at &gt;= …</span><span class="t">11:20</span></div>
+          <div class="drow"><span class="sql">update orders set status = '已出库' …</span><span class="t fail">失败</span></div>
+          <div class="drow"><span class="sql">desc orders</span><span class="t">09:31</span></div>
+          <div class="dfoot"><span>↑↓ 选择 · ↵ 回填</span><span>全部历史在侧栏</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="note">只适合「重跑上一条」：一屏放不下 12 条以上，翻找必须回侧栏。两个入口同时存在时，
+      这个下拉是快捷键的替代品，不是历史的第二个家。</div>
+  </div>
+
+  <h2>落地 <span>按现有模块接，不新开面板</span></h2>
+  <ul class="plain">
+    <li><b>数据</b>：每次执行落地落一条 <code>HistoryEntry</code>——SQL 原文、数据源 path、时间、
+      耗时、行数、成功/失败。存独立的 <code>history.json</code>，上限 500，超出丢最旧；每次执行后落盘。</li>
+    <li><b>视图</b>：<code>views/database_tree.rs</code> 里加一页（<code>SidebarPanel</code>），顶部是
+      <code>数据源 / 历史</code> 分段，搜索框按面板换占位符；面板选择只活在视图里，不落盘。</li>
+    <li><b>手势</b>：单击 = 查看（浮层显示完整 SQL，可复制，Esc / 点空白 / ✕ 关闭，顶边与编辑器首行齐平）；
+      双击 = 回填当前标签（<code>SqlEditor::set_value</code>，同时写 <code>Tab.sql</code>）。列表头
+      <code>⋯</code> 放 <code>清空历史</code>（二次确认）与 <code>导出为 .sql</code>。</li>
+    <li><b>导出</b>：写到程序所在目录（<code>current_exe().parent()</code>）的
+      <code>folio_history_&lt;YYYYMMDD_HHMMSS&gt;.sql</code>，时间正序、每条带注释头、补分号；
+      状态栏显示完整落点。<b>复制</b>只弹 1.5 s 的底部小胶囊「已复制 SQL」，不进通知中心。</li>
+    <li><b>文案</b>：全部走 <code>Text</code> 目录（<code>History</code> / <code>PreviewSql</code> /
+      <code>ClearHistory</code> / <code>ExportSql</code>…），<code>scripts/check-ui-strings.sh</code> 是门禁。</li>
+  </ul>
+
+  <h2>验收 <span>提交前自己走一遍</span></h2>
+  <ol class="plain">
+    <li>侧栏切到「历史」再切回「数据源」，树的展开状态、当前数据源铜刻线都不变。</li>
+    <li>单击一条：浮层显示完整 SQL 与元信息，编辑器<b>不变</b>；Esc / 点空白 / ✕ 都能关掉。</li>
+    <li>双击一条：编辑器出现同一段 SQL，行号铜色跟着走，铜刻线只有一条，<b>不执行</b>。</li>
+    <li><code>⋯</code> 里「清空历史」先出二次确认，确认后列表空、<code>history.json</code> 变成 <code>[]</code>；
+      「导出为 .sql」在程序目录落下 <code>folio_history_&lt;时间戳&gt;.sql</code>，状态栏显示落点。</li>
+    <li>点卡片上的按钮只做按钮的事（复制 / ✕ / 清空），不会因为点到卡片就关掉浮层。</li>
+    <li>拖侧栏到 200 与 520，SQL 首行都只截断、不换行；44 px 行高不变。</li>
+    <li>深色下铜刻线对比度 ≥ 3:1，红字「失败」在深色纸阶上不刺眼。</li>
+  </ol>
+
+  <footer>
+    <span>Folio · 设计稿 0008 · SQL 执行历史</span>
+    <span>侧栏分段 · 行 44 · 铜刻线 2×18</span>
+  </footer>
+</main>
+
+<script>
+  const root = document.documentElement;
+  const params = new URLSearchParams(location.search);
+
+  // 深色那一屏就是主视图的克隆，改一处两边都改，不会漂。
+  const darkStage = document.getElementById('darkStage');
+  if (darkStage) {
+    const clone = document.getElementById('frameMain').cloneNode(true);
+    clone.removeAttribute('id');
+    darkStage.appendChild(clone);
+  }
+
+  document.getElementById('themeToggle').addEventListener('click', () => {
+    const dark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', dark ? 'light' : 'dark');
+    document.getElementById('themeToggle').textContent = dark ? '切换深色' : '切换浅色';
+  });
+
+  // 截图模式：?shot=1[&theme=dark]，只渲染一个 1200×780 的窗口。
+  if (params.has('shot')) {
+    if (params.get('theme') === 'dark') root.setAttribute('data-theme', 'dark');
+    root.classList.add('shot');
+    const wrap = document.createElement('div');
+    wrap.className = 'shotwrap';
+    const frame = document.getElementById('frameMain').cloneNode(true);
+    frame.removeAttribute('id');
+    wrap.appendChild(frame);
+    document.body.appendChild(wrap);
+  }
+</script>
+</body>
+</html>

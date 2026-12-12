@@ -101,6 +101,46 @@ impl Locale {
     }
   }
 
+  /// History row meta: `12,480 行` / `12,480 rows`.
+  ///
+  /// Not [`Self::lines_label`] - that one says "lines" in English, which is editor talk, and a
+  /// history row reports rows returned.
+  pub fn history_rows(self, rows: usize) -> String {
+    match self {
+      Self::ZhHans => format!("{rows} 行"),
+      Self::En if rows == 1 => "1 row".to_string(),
+      Self::En => format!("{rows} rows"),
+    }
+  }
+
+  /// Consequence line of the "clear history" confirmation: what will be lost, and that it is final.
+  pub fn history_clear_body(self, count: usize) -> String {
+    match self {
+      Self::ZhHans => format!("将删除全部 {count} 条记录，无法恢复"),
+      Self::En if count == 1 => "The single entry will be deleted. Cannot be undone.".to_string(),
+      Self::En => format!("All {count} entries will be deleted. Cannot be undone."),
+    }
+  }
+
+  /// `已导出 D:/…/history.sql` / `Exported D:/…/history.sql`.
+  pub fn history_exported(self, path: &str) -> String {
+    match self {
+      Self::ZhHans => format!("已导出 {path}"),
+      Self::En => format!("Exported {path}"),
+    }
+  }
+
+  /// History head: `38 条 · 上限 500` / `38 entries · max 500`.  ///
+  /// The cap rides along because the list silently drops the oldest entry when it is hit;
+  /// stating the number is what keeps that from looking like data loss.
+  pub fn history_count(self, count: usize, limit: usize) -> String {
+    match self {
+      Self::ZhHans => format!("{count} 条 · 上限 {limit}"),
+      Self::En if count == 1 => format!("1 entry · max {limit}"),
+      Self::En => format!("{count} entries · max {limit}"),
+    }
+  }
+
   /// Status after opening a source: `已打开 · 3 张表` / `Opened · 3 tables`.
   pub fn source_opened(self, tables: usize) -> String {
     match self {

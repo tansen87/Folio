@@ -133,6 +133,11 @@ pub struct QueryView {
   has_limit: bool,
   /// Running: guards against double submission.
   running: bool,
+  /// Statement captured when the current run started, for the history entry (design 0008).
+  ///
+  /// Not read from the editor when the result lands: the editor stays editable while a query
+  /// runs, and the history has to describe what actually executed.
+  last_run: Option<String>,
   error: Option<QueryFailure>,
   /// Result chip under the pointer; reveals its ✕ without a second hover layer.
   hovered_result: Option<String>,
@@ -194,6 +199,7 @@ impl QueryView {
       active_result: None,
       has_limit: true,
       running: false,
+      last_run: None,
       error: None,
       hovered_result: None,
     }
@@ -238,6 +244,9 @@ impl QueryView {
       return;
     }
 
+    // The history entry is written when the result lands; remember what is being run now.
+    self.last_run = Some(sql.clone());
+
     // Subtab add/remove goes through `AppState`, so tabs can be restored on reopen.
     let target_result = {
       let current = self.active_result.clone();
@@ -279,14 +288,22 @@ impl QueryView {
       cx.subscribe(
         &view,
         |this: &mut Self, _, event: &TableViewEvent, cx| match event {
-          TableViewEvent::Loaded { error, .. } => {
+          TableViewEvent::Loaded {
+            error,
+            elapsed_ms,
+            rows,
+          } => {
             this.running = false;
+            let failed = error.is_some();
             if let Some(error) = error.clone() {
               this.report_error(error, cx);
             } else {
               this.error = None;
               cx.notify();
             }
+            // Failed runs are kept too: "adjust one condition and retry" usually starts from
+            // the statement that just broke, so the red row is the useful one.
+            this.record_history(*elapsed_ms, *rows, !failed, cx);
           }
         },
       )
@@ -304,6 +321,65 @@ impl QueryView {
       return;
     };
     view.update(cx, |view, cx| view.set_query(&sql, self.has_limit, cx));
+  }
+
+  /// Put external SQL into this tab: the history row's "click to load" (design 0008).
+  ///
+  /// Goes through the editor rather than around it: `SqlEditor::set_value` is a no-op when the
+  /// text is already there (cursor and undo stack survive).
+  ///
+  /// `Tab.sql` is written here as well. `set_value` marks its own value as "already synced"
+  /// before the change event fires, so the editor's callback deliberately skips that event -
+  /// without this line the session file and the "which row is loaded" tick would both keep the
+  /// previous statement.
+  pub fn set_sql(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
+    self
+      .editor
+      .update(cx, |editor, cx| editor.set_value(sql, window, cx));
+    self.app.update(cx, |state, cx| {
+      if let Some(tab) = state.tabs.tab_mut(&self.tab_id) {
+        tab.sql = sql.to_string();
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  /// Append the finished run to the sidebar history (design 0008).
+  ///
+  /// The source is the tab's data source at record time: a run belongs to the database it was
+  /// executed against, not to whatever happens to be active afterwards.
+  fn record_history(&mut self, elapsed_ms: u64, rows: usize, ok: bool, cx: &mut Context<Self>) {
+    let Some(sql) = self.last_run.clone() else {
+      return;
+    };
+    let source = {
+      let state = self.app.read(cx);
+      let db_id = state
+        .tabs
+        .tab(&self.tab_id)
+        .map(|tab| tab.db_id.clone())
+        .unwrap_or_default();
+      state
+        .db_list
+        .entry(&db_id)
+        .and_then(|entry| entry.payload.path.clone())
+    };
+    let at_ms = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|elapsed| elapsed.as_millis() as i64)
+      .unwrap_or(0);
+    let entry = app_service::HistoryEntry {
+      sql,
+      source,
+      at_ms,
+      elapsed_ms,
+      rows,
+      ok,
+    };
+    self
+      .app
+      .update(cx, |state, cx| state.record_history(entry, cx));
   }
 
   /// Put the failure into this result, and nowhere else.

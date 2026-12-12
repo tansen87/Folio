@@ -21,6 +21,7 @@ use std::time::Instant;
 use app_service::DbService;
 use app_service::ServiceError;
 use app_service::dialect::DialectPayload;
+use app_service::history::{HistoryEntry, HistoryService};
 use app_service::i18n::{LanguagePreference, Locale, Text};
 use app_service::settings::{
   AppSettings, DEFAULT_SIDEBAR_WIDTH, SessionState, SessionTab, SessionTabKind, SettingsService,
@@ -610,6 +611,12 @@ pub struct AppState {
   pub status: StatusLine,
   /// Newest first.
   pub notices: Vec<Notice>,
+  /// Executed statements, newest first (design 0008).
+  ///
+  /// Not part of `settings`: it lives in its own `history.json` and is written after every run,
+  /// so a SQL statement never ends up in the hand-editable configuration file.
+  pub history: Vec<HistoryEntry>,
+  history_service: HistoryService,
   next_notice_id: u64,
   last_read_id: u64,
 }
@@ -627,6 +634,10 @@ impl AppState {
     let settings = settings_service.load();
     // Resolve once: "follow system" is a startup decision, not a per-frame query (design §9).
     let locale = settings.language.resolve();
+    // Derived from the settings path so tests with a temp settings file also write history to
+    // that temp directory, not into the developer's real config folder.
+    let history_service = HistoryService::next_to(settings_service.path());
+    let history = history_service.load();
 
     Self {
       db_list: DbList::new(),
@@ -638,9 +649,55 @@ impl AppState {
       cache: HashMap::new(),
       status: StatusLine::Ready,
       notices: Vec::new(),
+      history,
+      history_service,
       next_notice_id: 0,
       last_read_id: 0,
     }
+  }
+
+  /// Record one finished run (design 0008), newest first, then write `history.json`.
+  ///
+  /// Persisting after every run - rather than only on quit - is what makes the list survive a
+  /// crash or a kill from the task manager. The file is capped at
+  /// [`app_service::HISTORY_LIMIT`] entries, so this stays a ~100 KB write.
+  pub fn record_history(&mut self, entry: HistoryEntry, cx: &mut Context<Self>) {
+    app_service::history::push(&mut self.history, entry);
+    if let Err(err) = self.history_service.save(&self.history) {
+      log::warn!("保存执行历史失败: {err}");
+    }
+    cx.notify();
+  }
+
+  /// Where history is stored; the sidebar shows it in a tooltip and tests read it.
+  pub fn history_path(&self) -> &std::path::Path {
+    self.history_service.path()
+  }
+
+  /// Drop every recorded run and rewrite the file (the confirmation lives in the UI).
+  pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+    self.history.clear();
+    if let Err(err) = self.history_service.save(&self.history) {
+      log::warn!("清空执行历史失败: {err}");
+    }
+    cx.notify();
+  }
+
+  /// Write every statement to `folio_history_<timestamp>.sql`, next to the running executable.
+  ///
+  /// A fixed sibling of the binary rather than a save dialog: the export is a whole-session
+  /// dump with no per-run options, the status bar states where it landed, and putting it where
+  /// the user launched the app from means they can find it without hunting through `%APPDATA%`.
+  /// The timestamp keeps consecutive exports from overwriting each other.
+  pub fn export_history(&self) -> std::io::Result<std::path::PathBuf> {
+    let dir = std::env::current_exe()
+      .ok()
+      .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+      .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+    let path = dir.join(format!("folio_history_{stamp}.sql"));
+    std::fs::write(&path, crate::format::history_to_sql(&self.history))?;
+    Ok(path)
   }
 
   pub fn set_status(&mut self, status: StatusLine, cx: &mut Context<Self>) {
@@ -1013,6 +1070,58 @@ mod tests {
     // The status line follows it without being rebuilt: it is stored as a shape.
     let status = cx.update(|cx| state.read(cx).status.clone());
     assert_eq!(status.text(locale), "Ready");
+  }
+
+  /// A finished run lands in `history.json` next to the settings file, newest first.
+  ///
+  /// The point of the test is the wiring, not the file format (`app-service` covers that):
+  /// recording through `AppState` has to reach disk, or the panel forgets everything on restart.
+  #[gpui_kit::test]
+  fn a_recorded_run_reaches_the_history_file(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let settings_path = dir.path().join("settings.json");
+    let state = cx.update(|cx| {
+      cx.new(|cx| AppState::with_settings_service(SettingsService::at(&settings_path), cx))
+    });
+
+    cx.update(|cx| {
+      state.update(cx, |state, cx| {
+        state.record_history(
+          HistoryEntry {
+            sql: "select 1".into(),
+            source: Some("/data/a.duckdb".into()),
+            at_ms: 1_700_000_000_000,
+            elapsed_ms: 12,
+            rows: 1,
+            ok: true,
+          },
+          cx,
+        );
+        state.record_history(
+          HistoryEntry {
+            sql: "update orders set x = 1".into(),
+            at_ms: 1_700_000_001_000,
+            ok: false,
+            ..HistoryEntry::default()
+          },
+          cx,
+        );
+      });
+    });
+
+    let sqls = cx.update(|cx| {
+      state
+        .read(cx)
+        .history
+        .iter()
+        .map(|entry| entry.sql.clone())
+        .collect::<Vec<_>>()
+    });
+    assert_eq!(sqls, vec!["update orders set x = 1", "select 1"]);
+
+    let reloaded = app_service::HistoryService::next_to(&settings_path).load();
+    assert_eq!(reloaded.len(), 2, "每次执行都要落盘, 崩溃才不丢历史");
+    assert!(!reloaded[0].ok, "失败记录也保留");
   }
 
   /// A switch updates the resolved locale *and* the persisted preference: the menu writes

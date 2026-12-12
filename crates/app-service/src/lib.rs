@@ -14,6 +14,7 @@ pub mod db_service;
 pub mod dialect;
 pub mod error;
 pub mod export;
+pub mod history;
 pub mod i18n;
 pub mod settings;
 pub mod sql_completion;
@@ -26,6 +27,7 @@ pub use db_service::{
 pub use dialect::DialectPayload;
 pub use error::{InputError, Result, ServiceError};
 pub use export::{ExportFormat, SEPARATOR_VALUES, normalize_separator};
+pub use history::{HISTORY_LIMIT, HistoryEntry, HistoryService};
 pub use i18n::{LanguagePreference, Locale, Text};
 pub use settings::{AppSettings, SessionState, SessionTab, SessionTabKind, SettingsService};
 pub use sql_completion::{

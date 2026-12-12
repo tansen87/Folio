@@ -46,7 +46,15 @@ use crate::table_data::{QuerySource, TableData, TableViewState};
 #[derive(Debug, Clone)]
 pub enum TableViewEvent {
   /// A query finished (successfully or not).
-  Loaded { error: Option<QueryFailure> },
+  ///
+  /// Carries the two numbers the history row needs. They cannot be read back from the view
+  /// afterwards: `elapsed_ms` is the engine's own measurement and `rows` is the total that the
+  /// paging wrapper counted, and both are gone once the delegate owns the page.
+  Loaded {
+    error: Option<QueryFailure>,
+    elapsed_ms: u64,
+    rows: usize,
+  },
 }
 
 /// How much chrome a table view draws for itself.
@@ -307,6 +315,22 @@ impl TableView {
         let locale = this.app.read(cx).locale;
 
         this.view.loading = false;
+        // Snapshot what the history row needs before `result` is consumed by `TableData`.
+        // A failure reports the wall clock of the attempt: the engine never got far enough to
+        // time it, and `0 ms` next to a red "失败" would read as "instant success".
+        let (elapsed_ms, rows) = match &result {
+          Ok(result) => (
+            u64::try_from(result.elapsed_ms).unwrap_or(u64::MAX),
+            result.total,
+          ),
+          Err(_) => (
+            this
+              .started_at
+              .map(|start| start.elapsed().as_millis() as u64)
+              .unwrap_or(0),
+            0,
+          ),
+        };
         match result {
           Ok(result) => {
             this.view.pagination.update_total(result.total);
@@ -334,6 +358,8 @@ impl TableView {
         }
         cx.emit(TableViewEvent::Loaded {
           error: this.view.error.clone(),
+          elapsed_ms,
+          rows,
         });
         cx.notify();
       });

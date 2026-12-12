@@ -4,6 +4,11 @@
 //! tree roots. "Switch source" and "expand a database" become the same gesture, and one search
 //! covers file names, schemas, tables and columns. See `docs/design/sidebar.html`.
 //!
+//! Since design 0008 the panel has two lists behind a segment at the top: the source tree and
+//! the SQL execution history. They share the 272-520 px column, the search box and the row
+//! language (2 x 18 brass tick for "this is the one in the workspace", hairlines instead of
+//! cards), so the sidebar reads as one tool window with two pages, not two widgets stacked.
+//!
 //! Three implementation notes:
 //!
 //! 1. **Node ids carry a source prefix.** Two databases can have the same table (`main.t1`),
@@ -13,27 +18,31 @@
 //!    this module just flattens the result into `TreeItem`s.
 //! 3. **Click semantics:** clicking a source root switches the active source (Kit handles
 //!    fold/unfold); double-clicking a table opens it; the context menu keeps copy-path, open,
-//!    new query and close-source.
+//!    new query and close-source. History rows follow the same split: click loads the
+//!    statement into the editor, double-click runs it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use app_service::Text;
+use app_service::history::{HISTORY_LIMIT, count_matches, matches};
 use app_service::i18n::Locale;
 use datasource::types::TreeNode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeEntry, TreeItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-  Styled as _, Window, div, px,
+  AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+  ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+  div, px,
 };
 
+use crate::format::{format_elapsed, history_clock, history_day_label};
 use crate::state::{AppState, TabKind};
 use crate::tree_data::{DbNode, NodeKind, SourceTree, copy_path_for};
 
@@ -85,6 +94,14 @@ const TRAIL_GAP: f32 = 8.;
 /// card full width, and the ✕ stays at the same x whether or not the tree happens to overflow.
 const SCROLLBAR_W: f32 = 16.;
 
+/// Which of the sidebar's two lists is showing (design 0008).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SidebarPanel {
+  #[default]
+  Sources,
+  History,
+}
+
 /// Interaction requests from the tree. Every node request carries `db_id`: several databases
 /// are visible at once, so a path alone cannot say which one.
 #[derive(Debug, Clone)]
@@ -114,6 +131,16 @@ pub enum TreeRequest {
   /// Open the system "Open File" dialog (toolbar +).
   OpenFile,
   LoadCsv,
+  /// Switch the sidebar between the source tree and the execution history.
+  SetPanel(SidebarPanel),
+  /// Show one history statement in full, without touching the editor (single click).
+  Preview(app_service::HistoryEntry),
+  /// Load a history statement into the active query tab (double click).
+  FillSql(String),
+  /// Open the "clear every record" confirmation.
+  ClearHistory,
+  /// Write the whole history to `history.sql` beside `history.json`.
+  ExportHistory,
 }
 
 /// Interaction outlet. Carries `&mut Window`: opening a node creates a view entity, which needs a window.
@@ -136,13 +163,23 @@ pub struct DbTreeView {
   /// Locale the search box was built with. Kit's `InputState` exposes a placeholder getter but
   /// no setter, so a language switch rebuilds the box (keeping what the user typed).
   search_locale: Locale,
+  /// Panel the search box was built for: the placeholder is panel-specific (`搜索数据源和表` /
+  /// `搜索执行过的 SQL`), so switching panels rebuilds the box the same way a language switch does.
+  search_panel: SidebarPanel,
+  /// Which list is showing. UI-local (not persisted): it is a view choice, not configuration.
+  panel: SidebarPanel,
   sink: Option<TreeSink>,
 }
 
 impl DbTreeView {
   /// The search box, subscribed to `InputEvent::Change`.
-  fn new_search(locale: Locale, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-    let placeholder = locale.text(Text::SearchPlaceholder);
+  fn new_search(
+    locale: Locale,
+    panel: SidebarPanel,
+    window: &mut Window,
+    cx: &mut Context<Self>,
+  ) -> Entity<InputState> {
+    let placeholder = search_placeholder(locale, panel);
     let search = cx.new(|cx| {
       InputState::new(window, cx)
         .placeholder(placeholder)
@@ -150,42 +187,60 @@ impl DbTreeView {
     });
 
     // Filtering is pure in-memory work; rebuild on each keystroke, no debounce (as in v1).
+    // The tree rebuild is skipped while the history page is showing: the filter there is a
+    // `retain` during render, and rebuilding 500 tree items per keystroke would be wasted work.
     cx.subscribe(&search, |this, _, event, cx| {
       if matches!(event, InputEvent::Change) {
-        this.rebuild(true, cx);
+        if this.panel == SidebarPanel::Sources {
+          this.rebuild(true, cx);
+        } else {
+          cx.notify();
+        }
       }
     })
     .detach();
     search
   }
 
-  /// Rebuild the search box when the UI language changed, keeping the typed text.
-  fn sync_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+  /// Rebuild the search box when the UI language or the panel changed, keeping the typed text.
+  ///
+  /// `InputState` has no placeholder setter (design 0006 §5), so this is a rebuild rather than
+  /// an update. The text carries over: a filter typed for the tree is still a filter for the
+  /// history, and clearing it behind the user's back would look like a lost keystroke.
+  fn sync_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
     let locale = self.app.read(cx).locale;
-    if locale == self.search_locale {
+    if locale == self.search_locale && self.panel == self.search_panel {
       return;
     }
     self.search_locale = locale;
+    self.search_panel = self.panel;
     let value = self.search.read(cx).value().to_string();
-    let placeholder = locale.text(Text::SearchPlaceholder);
-    let search = cx.new(|cx| {
-      InputState::new(window, cx)
-        .placeholder(placeholder)
-        .default_value(value)
-        .clean_on_escape()
-    });
-    cx.subscribe(&search, |this, _, event, cx| {
-      if matches!(event, InputEvent::Change) {
-        this.rebuild(true, cx);
-      }
-    })
-    .detach();
-    self.search = search;
+    self.search = Self::new_search(locale, self.panel, window, cx);
+    if !value.is_empty() {
+      self
+        .search
+        .update(cx, |search, cx| search.set_value(value, window, cx));
+    }
+  }
+
+  /// Switch lists (the segment at the top of the sidebar).
+  pub fn set_panel(&mut self, panel: SidebarPanel, window: &mut Window, cx: &mut Context<Self>) {
+    if self.panel == panel {
+      return;
+    }
+    self.panel = panel;
+    self.sync_search(window, cx);
+    cx.notify();
+  }
+
+  pub fn panel(&self) -> SidebarPanel {
+    self.panel
   }
 
   pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     let search_locale = app.read(cx).locale;
-    let search = Self::new_search(search_locale, window, cx);
+    let panel = SidebarPanel::Sources;
+    let search = Self::new_search(search_locale, panel, window, cx);
 
     // A language switch changes every render's inputs without touching domain state, so the
     // view repaints on any `AppState` change (design 0006 §5).
@@ -199,6 +254,8 @@ impl DbTreeView {
       sources: Vec::new(),
       index: HashMap::new(),
       search_locale,
+      search_panel: panel,
+      panel,
       matches: 0,
       sink: None,
     }
@@ -410,21 +467,33 @@ impl DbTreeView {
     let theme = cx.theme();
     let searching = !self.search.read(cx).value().trim().is_empty();
     let locale = self.app.read(cx).locale;
-    let label = if searching {
-      locale.match_count(self.matches)
-    } else {
-      locale.source_count(self.sources.len())
-    };
     let hint = theme.sidebar_foreground.opacity(0.55);
+    let border = theme.sidebar_border;
 
-    gpui_kit::component::h_flex()
+    let label = match self.panel {
+      SidebarPanel::Sources if searching => locale.match_count(self.matches),
+      SidebarPanel::Sources => locale.source_count(self.sources.len()),
+      SidebarPanel::History => {
+        let query = self.search.read(cx).value().to_string();
+        let count = count_matches(&self.app.read(cx).history, &query);
+        if searching {
+          locale.match_count(count)
+        } else {
+          // The cap rides in the head: the oldest entry drops silently when it is reached, and
+          // a number on screen is what keeps that from looking like data loss.
+          locale.history_count(count, HISTORY_LIMIT)
+        }
+      }
+    };
+
+    let mut row = gpui_kit::component::h_flex()
       .flex_none()
       .h(px(28.))
       .px_3()
       .gap_1()
       .items_center()
       .border_b_1()
-      .border_color(theme.sidebar_border)
+      .border_color(border)
       .child(
         div()
           .flex_1()
@@ -433,22 +502,345 @@ impl DbTreeView {
           .text_size(px(10.5))
           .text_color(hint)
           .child(SharedString::from(label)),
-      )
-      .child(
-        Button::new("tree-expand")
+      );
+
+    // Expand / collapse only mean something for the tree.
+    if self.panel == SidebarPanel::Sources {
+      row = row
+        .child(
+          Button::new("tree-expand")
+            .ghost()
+            .xsmall()
+            .icon(Icon::new(IconName::ChevronsUpDown).xsmall())
+            .tooltip(locale.text(Text::ExpandAll))
+            .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
+        )
+        .child(
+          Button::new("tree-collapse")
+            .ghost()
+            .xsmall()
+            .icon(Icon::new(IconName::ChevronsDownUp).xsmall())
+            .tooltip(locale.text(Text::CollapseAll))
+            .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+        );
+    } else {
+      // History-level actions. Per-row actions stay out: a 272 px row cannot carry a menu
+      // button without eating the SQL, and the two gestures already cover "look" and "load".
+      let sink = self.sink.clone();
+      row = row.child(
+        Button::new("history-more")
           .ghost()
           .xsmall()
-          .icon(Icon::new(IconName::ChevronsUpDown).xsmall())
-          .tooltip(locale.text(Text::ExpandAll))
-          .on_click(cx.listener(|this, _, _, cx| this.expand_all(cx))),
-      )
+          .icon(Icon::new(IconName::Ellipsis).xsmall())
+          .dropdown_menu(move |menu, _, _| {
+            let clear = sink.clone();
+            let export = sink.clone();
+            menu
+              .item(
+                PopupMenuItem::new(locale.text(Text::ClearHistory)).on_click(
+                  move |_, window, cx: &mut App| {
+                    emit(&clear, TreeRequest::ClearHistory, window, cx);
+                  },
+                ),
+              )
+              .item(PopupMenuItem::new(locale.text(Text::ExportSql)).on_click(
+                move |_, window, cx: &mut App| {
+                  emit(&export, TreeRequest::ExportHistory, window, cx);
+                },
+              ))
+          }),
+      );
+    }
+    row
+  }
+
+  /// `数据源 | 历史` segment (design 0008).
+  ///
+  /// A segmented control rather than a second tab strip: the sidebar is a tool window, and a
+  /// strip under the main tabs would read as a third level of tabs.
+  fn render_segment(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    let accent = cx.theme().sidebar_accent;
+    let panel = self.panel;
+
+    div().flex_none().px_3().pb_2().child(
+      div()
+        .flex()
+        .flex_row()
+        .gap(px(2.))
+        .h(px(28.))
+        .px(px(2.))
+        .py(px(2.))
+        .rounded(px(6.))
+        .bg(accent)
+        .child(self.segment_button(
+          SidebarPanel::Sources,
+          Text::Sources,
+          IconName::Database,
+          panel == SidebarPanel::Sources,
+          cx,
+        ))
+        .child(self.segment_button(
+          SidebarPanel::History,
+          Text::History,
+          IconName::Clock,
+          panel == SidebarPanel::History,
+          cx,
+        )),
+    )
+  }
+
+  /// One half of the segment. The active side is a paper card with a hairline, the same
+  /// "selected = surface" language the tree's rows use for the active source.
+  fn segment_button(
+    &self,
+    panel: SidebarPanel,
+    label: Text,
+    icon: IconName,
+    selected: bool,
+    cx: &mut Context<Self>,
+  ) -> impl IntoElement {
+    let theme = cx.theme();
+    let ink = theme.sidebar_foreground;
+    let line = theme.sidebar_border;
+    let paper = theme.background;
+    let brass = theme.sidebar_primary;
+    let locale = self.app.read(cx).locale;
+
+    div()
+      .id(match panel {
+        SidebarPanel::Sources => "sidebar-segment-sources",
+        SidebarPanel::History => "sidebar-segment-history",
+      })
+      .flex_1()
+      .h(px(24.))
+      .flex()
+      .items_center()
+      .justify_center()
+      .gap(px(5.))
+      .rounded(px(4.))
+      .text_size(px(11.5))
+      .font_weight(gpui_kit::FontWeight::MEDIUM)
+      .text_color(if selected { ink } else { ink.opacity(0.6) })
+      .when(selected, |this| {
+        this.bg(paper).border_1().border_color(line)
+      })
       .child(
-        Button::new("tree-collapse")
-          .ghost()
+        Icon::new(icon)
           .xsmall()
-          .icon(Icon::new(IconName::ChevronsDownUp).xsmall())
-          .tooltip(locale.text(Text::CollapseAll))
-          .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
+          .text_color(if selected { brass } else { ink.opacity(0.45) }),
+      )
+      .child(div().child(locale.text(label)))
+      .on_click(cx.listener(move |this, _, window, cx| {
+        this.set_panel(panel, window, cx);
+      }))
+  }
+
+  /// History page: day headers plus 44 px two-line rows (design 0008).
+  ///
+  /// Returns `AnyElement` because the empty and non-empty cases are different element trees.
+  fn render_history(&self, cx: &mut Context<Self>) -> AnyElement {
+    let locale = self.app.read(cx).locale;
+    let theme = cx.theme();
+    let ink = theme.sidebar_foreground;
+    let muted = ink.opacity(0.55);
+    let brass = theme.sidebar_primary;
+    let danger = theme.danger;
+    let hover = theme.sidebar_accent;
+    let mono = theme.mono_font_family.clone();
+
+    let query = self.search.read(cx).value().to_string();
+    let now_ms = now_millis();
+
+    // The row that matches the active tab's text is the one "in the editor"; only the newest
+    // such row gets the tick, otherwise re-running the same statement would light up the list.
+    let active_sql = self
+      .app
+      .read(cx)
+      .tabs
+      .active()
+      .map(|tab| tab.sql.trim().to_string())
+      .unwrap_or_default();
+
+    // Pre-compute the rows so the `AppState` borrow ends before any listener is built
+    // (`cx.listener` needs `&mut Context`, which cannot coexist with `app.read`).
+    let mut rows: Vec<HistoryRow> = Vec::new();
+    let mut marked = false;
+    for entry in self
+      .app
+      .read(cx)
+      .history
+      .iter()
+      .filter(|entry| matches(entry, &query))
+    {
+      let loaded = !marked && !active_sql.is_empty() && entry.sql.trim() == active_sql;
+      marked |= loaded;
+      rows.push(HistoryRow {
+        entry: entry.clone(),
+        text: collapse_sql(&entry.sql),
+        clock: history_clock(entry.at_ms),
+        elapsed: format_elapsed(std::time::Duration::from_millis(entry.elapsed_ms)),
+        rows: locale.history_rows(entry.rows),
+        ok: entry.ok,
+        at_ms: entry.at_ms,
+        loaded,
+      });
+    }
+
+    if rows.is_empty() {
+      // "Nothing ran yet" is wrong while a filter is active: the list has entries, they just
+      // do not match. The head already counts them, so the body states the zero.
+      let empty_label = if query.trim().is_empty() {
+        SharedString::from(locale.text(Text::NoHistoryYet))
+      } else {
+        SharedString::from(locale.match_count(0))
+      };
+      return gpui_kit::component::v_flex()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .pb_10()
+        .child(
+          Icon::new(IconName::Clock)
+            .small()
+            .text_color(ink.opacity(0.3)),
+        )
+        .child(
+          div()
+            .text_size(px(11.5))
+            .text_color(ink.opacity(0.6))
+            .child(empty_label),
+        )
+        .into_any_element();
+    }
+
+    // `.id` first: `overflow_y_scroll` lives on `StatefulInteractiveElement`, which `Div` only
+    // implements once it has an id (the same shape the notification list uses).
+    let mut list = gpui_kit::component::v_flex()
+      .id("history-list")
+      .flex_1()
+      .min_h_0()
+      .overflow_y_scroll()
+      .pb(px(6.));
+    let mut last_day = String::new();
+
+    for (index, row) in rows.into_iter().enumerate() {
+      let day = history_day_label(row.at_ms, now_ms, locale);
+      if day != last_day {
+        last_day = day.clone();
+        list = list.child(
+          div()
+            .pt(px(8.))
+            .pb(px(4.))
+            .px_3()
+            .text_size(px(10.))
+            .font_family(mono.clone())
+            .text_color(muted)
+            .child(SharedString::from(day)),
+        );
+      }
+
+      let for_preview = row.entry.clone();
+      let for_fill = row.entry.sql.clone();
+      let sink = self.sink.clone();
+
+      let mut meta = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(7.))
+        .text_size(px(10.))
+        .font_family(mono.clone())
+        .text_color(muted)
+        .child(div().child(SharedString::from(row.clock)))
+        .child(div().w(px(2.)).h(px(2.)).rounded(px(1.)).bg(muted))
+        .child(div().child(SharedString::from(row.elapsed)));
+
+      // A failure says the word; the red is only what makes it visible in a column of grey.
+      meta = if row.ok {
+        meta
+          .child(div().w(px(2.)).h(px(2.)).rounded(px(1.)).bg(muted))
+          .child(div().child(SharedString::from(row.rows)))
+      } else {
+        meta
+          .child(div().w(px(2.)).h(px(2.)).rounded(px(1.)).bg(muted))
+          .child(div().text_color(danger).child(locale.text(Text::Failed)))
+      };
+
+      list = list.child(
+        div()
+          .id(SharedString::from(format!("history-row-{index}")))
+          .relative()
+          .flex_none()
+          .h(px(44.))
+          .mx(px(4.))
+          .px_3()
+          // No vertical padding: 44 px is exactly the two line boxes plus their gap, and
+          // `justify_center` inside a padded box clips both lines by ~3 px (the first line loses
+          // its top half) - the row looked like it was scrolled behind the header.
+          .py_0()
+          .flex()
+          .flex_col()
+          .justify_center()
+          .gap(px(3.))
+          .rounded(px(5.))
+          .hover(move |this| this.bg(hover))
+          .when(row.loaded, |this| {
+            this.child(
+              div()
+                .absolute()
+                .left(px(3.))
+                .top(px(13.))
+                .w(px(2.))
+                .h(px(18.))
+                .rounded(px(1.))
+                .bg(brass),
+            )
+          })
+          .child(
+            div()
+              .truncate()
+              .text_size(px(11.5))
+              .font_family(mono.clone())
+              .text_color(if row.loaded { ink } else { ink.opacity(0.86) })
+              .child(SharedString::from(row.text)),
+          )
+          .child(meta)
+          .on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, cx| {
+            let request = if event.click_count >= 2 {
+              TreeRequest::FillSql(for_fill.clone())
+            } else {
+              TreeRequest::Preview(for_preview.clone())
+            };
+            emit(&sink, request, window, cx);
+          }),
+      );
+    }
+
+    list.into_any_element()
+  }
+
+  /// Footer rail of the history page: the two gestures, in the same monospace the rows use.
+  fn render_history_foot(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    let ink = cx.theme().sidebar_foreground;
+    let border = cx.theme().sidebar_border;
+    let mono = cx.theme().mono_font_family.clone();
+    let locale = self.app.read(cx).locale;
+
+    gpui_kit::component::h_flex()
+      .flex_none()
+      .h(px(26.))
+      .px_3()
+      .items_center()
+      .border_t_1()
+      .border_color(border)
+      .child(
+        div()
+          .text_size(px(10.))
+          .font_family(mono)
+          .text_color(ink.opacity(0.5))
+          .child(locale.text(Text::HistoryHint)),
       )
   }
 
@@ -723,116 +1115,161 @@ impl Render for DbTreeView {
     let paper = cx.theme().sidebar;
     let view = cx.entity();
     let sink = self.sink.clone();
-    self.sync_locale(window, cx);
+    self.sync_search(window, cx);
     let app_for_menu = self.app.clone();
 
-    let body = if self.sources.is_empty() {
-      self.render_empty(cx).into_any_element()
-    } else {
-      let view_for_render = view.clone();
-      let view_for_menu = view.clone();
-      div()
-        .flex_1()
-        .min_h_0()
-        .child(
-          Tree::new(
-            &self.tree_state,
-            move |_ix, entry, selected, _window, cx| {
-              view_for_render
-                .read(cx)
-                .render_item(&entry.item().id, entry, selected, &*cx)
-            },
-          )
-          .context_menu(move |_ix, entry, menu, _window, cx| {
-            let locale = app_for_menu.read(cx).locale;
-            let raw = entry.item().id.to_string();
-            let (db_id, node_id) = raw
-              .split_once(SEP)
-              .map(|(db, node)| (db.to_string(), node.to_string()))
-              .unwrap_or((raw.clone(), String::new()));
-            let is_source = node_id.is_empty();
-            let sink_for_menu = sink.clone();
-            // Source rows carry only `db_id`; the view resolves their real location.
-            let copy_path = view_for_menu.read(cx).copy_path_for_row(&db_id, &node_id);
+    let body = match self.panel {
+      SidebarPanel::History => self.render_history(cx),
+      SidebarPanel::Sources if self.sources.is_empty() => self.render_empty(cx).into_any_element(),
+      SidebarPanel::Sources => {
+        let view_for_render = view.clone();
+        let view_for_menu = view.clone();
+        div()
+          .flex_1()
+          .min_h_0()
+          .child(
+            Tree::new(
+              &self.tree_state,
+              move |_ix, entry, selected, _window, cx| {
+                view_for_render
+                  .read(cx)
+                  .render_item(&entry.item().id, entry, selected, &*cx)
+              },
+            )
+            .context_menu(move |_ix, entry, menu, _window, cx| {
+              let locale = app_for_menu.read(cx).locale;
+              let raw = entry.item().id.to_string();
+              let (db_id, node_id) = raw
+                .split_once(SEP)
+                .map(|(db, node)| (db.to_string(), node.to_string()))
+                .unwrap_or((raw.clone(), String::new()));
+              let is_source = node_id.is_empty();
+              let sink_for_menu = sink.clone();
+              // Source rows carry only `db_id`; the view resolves their real location.
+              let copy_path = view_for_menu.read(cx).copy_path_for_row(&db_id, &node_id);
 
-            let menu = menu
-              .item(PopupMenuItem::new(locale.text(Text::CopyPath)).on_click({
-                move |_, _, cx: &mut App| {
-                  cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_path.clone()));
-                }
-              }))
-              .when(!is_source, |this| {
-                this.item(PopupMenuItem::new(locale.text(Text::Open)).on_click({
+              let menu = menu
+                .item(PopupMenuItem::new(locale.text(Text::CopyPath)).on_click({
+                  move |_, _, cx: &mut App| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy_path.clone()));
+                  }
+                }))
+                .when(!is_source, |this| {
+                  this.item(PopupMenuItem::new(locale.text(Text::Open)).on_click({
+                    let db_id = db_id.clone();
+                    let node_id = node_id.clone();
+                    let sink = sink_for_menu.clone();
+                    move |_, window, cx: &mut App| {
+                      emit(
+                        &sink,
+                        TreeRequest::OpenPath {
+                          db_id: db_id.clone(),
+                          path: node_id.clone(),
+                        },
+                        window,
+                        cx,
+                      );
+                    }
+                  }))
+                })
+                .separator()
+                .item(PopupMenuItem::new(locale.text(Text::NewQuery)).on_click({
                   let db_id = db_id.clone();
-                  let node_id = node_id.clone();
                   let sink = sink_for_menu.clone();
                   move |_, window, cx: &mut App| {
                     emit(
                       &sink,
-                      TreeRequest::OpenPath {
+                      TreeRequest::NewQuery {
                         db_id: db_id.clone(),
-                        path: node_id.clone(),
                       },
                       window,
                       cx,
                     );
                   }
                 }))
-              })
-              .separator()
-              .item(PopupMenuItem::new(locale.text(Text::NewQuery)).on_click({
+                .item(PopupMenuItem::new(locale.text(Text::ImportCsv)).on_click({
+                  let sink = sink_for_menu.clone();
+                  move |_, window, cx: &mut App| emit(&sink, TreeRequest::LoadCsv, window, cx)
+                }));
+
+              if is_source {
                 let db_id = db_id.clone();
                 let sink = sink_for_menu.clone();
-                move |_, window, cx: &mut App| {
-                  emit(
-                    &sink,
-                    TreeRequest::NewQuery {
-                      db_id: db_id.clone(),
+                menu
+                  .separator()
+                  .item(PopupMenuItem::new(locale.text(Text::CloseSource)).on_click(
+                    move |_, window, cx: &mut App| {
+                      emit(
+                        &sink,
+                        TreeRequest::CloseSource {
+                          db_id: db_id.clone(),
+                        },
+                        window,
+                        cx,
+                      );
                     },
-                    window,
-                    cx,
-                  );
-                }
-              }))
-              .item(PopupMenuItem::new(locale.text(Text::ImportCsv)).on_click({
-                let sink = sink_for_menu.clone();
-                move |_, window, cx: &mut App| emit(&sink, TreeRequest::LoadCsv, window, cx)
-              }));
-
-            if is_source {
-              let db_id = db_id.clone();
-              let sink = sink_for_menu.clone();
-              menu
-                .separator()
-                .item(PopupMenuItem::new(locale.text(Text::CloseSource)).on_click(
-                  move |_, window, cx: &mut App| {
-                    emit(
-                      &sink,
-                      TreeRequest::CloseSource {
-                        db_id: db_id.clone(),
-                      },
-                      window,
-                      cx,
-                    );
-                  },
-                ))
-            } else {
-              menu
-            }
-          })
-          .size_full(),
-        )
-        .into_any_element()
+                  ))
+              } else {
+                menu
+              }
+            })
+            .size_full(),
+          )
+          .into_any_element()
+      }
     };
 
-    gpui_kit::component::v_flex()
+    let mut root = gpui_kit::component::v_flex()
       .size_full()
       .min_h_0()
       .bg(paper)
       .child(self.render_toolbar(cx))
+      .child(self.render_segment(cx))
       .child(self.render_head(cx))
-      .child(body)
+      .child(body);
+
+    if self.panel == SidebarPanel::History {
+      root = root.child(self.render_history_foot(cx));
+    }
+    root
   }
+}
+
+/// One history row, flattened for rendering.
+///
+/// Strings are preformatted here (clock, elapsed, row count) so the row builder never needs to
+/// touch `AppState` or the locale again - which is what lets the listeners take `&mut Context`.
+struct HistoryRow {
+  /// The whole record: single click hands it to the preview card, which shows the SQL in full.
+  entry: app_service::HistoryEntry,
+  /// The SQL on one line: newlines and runs of spaces collapse, because the row is 44 px tall.
+  text: String,
+  clock: String,
+  elapsed: String,
+  rows: String,
+  ok: bool,
+  at_ms: i64,
+  loaded: bool,
+}
+
+/// Placeholder for the search box, per panel: the same box filters two different things.
+fn search_placeholder(locale: Locale, panel: SidebarPanel) -> &'static str {
+  match panel {
+    SidebarPanel::Sources => locale.text(Text::SearchPlaceholder),
+    SidebarPanel::History => locale.text(Text::SearchHistory),
+  }
+}
+
+/// First 44 px line of a statement: whitespace runs become one space.
+fn collapse_sql(sql: &str) -> String {
+  sql.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn now_millis() -> i64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|elapsed| elapsed.as_millis() as i64)
+    .unwrap_or(0)
 }
 
 fn emit(sink: &Option<TreeSink>, request: TreeRequest, window: &mut Window, cx: &mut App) {

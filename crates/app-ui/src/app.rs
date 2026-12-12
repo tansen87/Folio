@@ -47,8 +47,8 @@ use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-  App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-  MouseButton, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
+  AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+  IntoElement, MouseButton, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
   StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowControlArea, div, px,
   white,
 };
@@ -151,6 +151,19 @@ pub struct AppRoot {
   /// button (design 0004: the ✕ is quiet until you point at it). A plain field rather than
   /// `group_hover`, whose behaviour on hand-drawn rows has no test coverage in Kit 0.11.
   hovered_tab: Option<String>,
+  /// One history record shown in a floating card (design 0008: single click = view).
+  history_preview: Option<app_service::HistoryEntry>,
+  /// Whether the "clear every recorded run?" confirmation is open.
+  confirm_clear_history: bool,
+  /// A short "SQL copied" pill at the bottom: 1.5 s, then it removes itself.
+  ///
+  /// Deliberately not a notice: the bell panel is the record of things that happened *outside*
+  /// the current view, and "you pressed copy" is not one of them.
+  copied_sql: bool,
+  /// Root focus handle: a transient surface takes focus so Escape reaches `DismissOverlay`
+  /// (key actions are dispatched along the focus chain, and a click on a history row leaves
+  /// nothing focused).
+  focus: gpui_kit::FocusHandle,
 }
 
 impl AppRoot {
@@ -218,6 +231,23 @@ impl AppRoot {
             TreeRequest::CloseSource { db_id } => root.close_source(&db_id, cx),
             TreeRequest::OpenFile => root.pick_source(false, window, cx),
             TreeRequest::LoadCsv => root.open_load_csv(window, cx),
+            TreeRequest::SetPanel(panel) => {
+              let tree = root.tree.clone();
+              tree.update(cx, |tree, cx| tree.set_panel(panel, window, cx));
+            }
+            TreeRequest::FillSql(sql) => root.fill_query(&sql, window, cx),
+            TreeRequest::Preview(entry) => {
+              root.history_preview = Some(entry);
+              // Take focus so Escape reaches `DismissOverlay`; a click on a row focuses nothing.
+              window.focus(&root.focus, cx);
+              cx.notify();
+            }
+            TreeRequest::ClearHistory => {
+              root.confirm_clear_history = true;
+              window.focus(&root.focus, cx);
+              cx.notify();
+            }
+            TreeRequest::ExportHistory => root.export_history(cx),
           });
         }
       }));
@@ -289,6 +319,10 @@ impl AppRoot {
       update,
       _update_guard: update_guard,
       hovered_tab: None,
+      history_preview: None,
+      confirm_clear_history: false,
+      copied_sql: false,
+      focus: cx.focus_handle(),
     };
 
     // Must come after both `views` / `tree` are in place: restore creates tab entities and loads the tree.
@@ -832,6 +866,66 @@ impl AppRoot {
     cx.notify();
   }
 
+  /// History row gesture (design 0008): put a statement into the workspace.
+  ///
+  /// The sidebar only has a string, and the root is the one place that knows which tab is
+  /// active, so the routing lives here:
+  ///
+  /// - active tab is a query -> load it there (the editor's `set_value` keeps the caret and
+  ///   the undo stack when the text is already the same);
+  /// - active tab is a table, or nothing is open -> open a query tab, because there is no
+  ///   editor to fill.
+  ///
+  /// It only loads. Running stays a deliberate act (the toolbar button or Ctrl-Enter): a double
+  /// click in a browsing list should never execute SQL against a user's database.
+  fn fill_query(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
+    let active = self.app.read(cx).tabs.active_id.clone();
+    let query_view = active.as_ref().and_then(|id| match self.views.get(id) {
+      Some(TabView::Query(view)) => Some(view.clone()),
+      _ => None,
+    });
+
+    if let Some(view) = query_view {
+      view.update(cx, |view, cx| view.set_sql(sql, window, cx));
+    } else {
+      let db_id = self
+        .app
+        .read(cx)
+        .db_list
+        .active_id
+        .clone()
+        .unwrap_or_default();
+      self.open_query_tab(&db_id, sql, window, cx);
+    }
+    cx.notify();
+  }
+
+  /// Write `history.sql` and report where it went in the status bar (the same line the CSV
+  /// export uses).
+  fn export_history(&mut self, cx: &mut Context<Self>) {
+    let started = std::time::Instant::now();
+    let result = self.app.read(cx).export_history();
+    match result {
+      Ok(path) => {
+        let status = StatusLine::Exported {
+          path: path.display().to_string(),
+          millis: started.elapsed().as_millis(),
+        };
+        self
+          .app
+          .update(cx, |state, cx| state.set_status(status, cx));
+      }
+      Err(err) => {
+        log::warn!("导出执行历史失败: {err}");
+        self.app.update(cx, |state, cx| {
+          state.push_notice(NoticeLevel::Error, NoticeBody::Sentence(Text::ExportFailed));
+          cx.notify();
+        });
+      }
+    }
+    cx.notify();
+  }
+
   /// Close a tab. When the current tab closes, activate the next one with "left neighbor first".
   pub fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
     self.views.remove(tab_id);
@@ -944,12 +1038,17 @@ impl Render for AppRoot {
     for notice in &toasts {
       toast_views.push(self.render_toast(notice, cx));
     }
+    // Vertically centred card for the clear confirmation; the render method needs a top edge
+    // because the card is positioned absolutely (a flex wrapper would swallow backdrop clicks).
+    let confirm_top = (window.viewport_size().height - px(150.)) * 0.5;
 
     gpui_kit::component::v_flex()
       .id("app-root")
       .relative()
       .size_full()
       .min_h_0()
+      // Focusable so the transient surfaces can take focus and receive Escape.
+      .track_focus(&self.focus)
       // Global actions: Ctrl-N new query, Ctrl-W close current tab.
       //
       // `.id()` is required: `on_action` belongs to `InteractiveElement`, which only
@@ -1089,12 +1188,67 @@ impl Render for AppRoot {
       .when(self.notice_panel_open, |this| {
         this.child(self.render_notice_panel(cx))
       })
+      // "SQL copied" pill: bottom centre, 1.5 s, gone without leaving a trace.
+      .when(self.copied_sql, |this| {
+        this.child(
+          div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(34.))
+            .flex()
+            .justify_center()
+            .child(
+              gpui_kit::component::h_flex()
+                .items_center()
+                .gap_2()
+                .h(px(28.))
+                .px_3()
+                .rounded_full()
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .shadow_lg()
+                .child(
+                  Icon::new(IconName::Check)
+                    .xsmall()
+                    .text_color(cx.theme().sidebar_primary),
+                )
+                .child(
+                  div()
+                    .text_xs()
+                    .text_color(cx.theme().foreground)
+                    .child(locale.text(Text::CopiedSql)),
+                ),
+            ),
+        )
+      })
       // Update surface: a click-catching layer closes it, then the panel sits above it.
       .when(self.update.read(cx).open(), |this| {
         this
           .child(self.render_update_overlay(cx))
           .child(self.update.clone())
       })
+      // History surfaces (design 0008): the preview card and the clear confirmation. Each
+      // carries its own click-catching layer, so the order is backdrop -> card.
+      .when(self.history_preview.is_some(), |this| {
+        this.child(self.render_history_preview(sidebar_width, cx))
+      })
+      .when(self.confirm_clear_history, |this| {
+        this.child(self.render_clear_history_confirm(confirm_top, cx))
+      })
+      // Esc closes whichever surface is on top. The handler is only attached while one is
+      // open, so an unopened preview does not swallow the key from the search box.
+      .when(
+        self.history_preview.is_some() || self.confirm_clear_history,
+        |this| {
+          this.on_action(cx.listener(|this, _: &crate::DismissOverlay, _, cx| {
+            this.history_preview = None;
+            this.confirm_clear_history = false;
+            cx.notify();
+          }))
+        },
+      )
   }
 }
 
@@ -1506,6 +1660,285 @@ impl AppRoot {
       )
   }
 
+  /// Full statement card (design 0008): what a single click on a history row opens.
+  ///
+  /// A floating card rather than a wider sidebar: the row can only show one truncated line, and
+  /// a 272 px column cannot widen itself for a forty-line statement. It is anchored to the
+  /// sidebar's right edge, below the query toolbar, so it never covers the list it came from.
+  fn render_history_preview(&self, sidebar_width: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    let Some(entry) = self.history_preview.clone() else {
+      return div().into_any_element();
+    };
+    let theme = cx.theme();
+    let locale = self.app.read(cx).locale;
+    let (bg, border, fg, muted, radius) = (
+      theme.popover,
+      theme.border,
+      theme.foreground,
+      theme.muted_foreground,
+      theme.radius_lg,
+    );
+    let mono = theme.mono_font_family.clone();
+    let danger = theme.danger;
+    let stamp = format!(
+      "{} {}",
+      crate::format::history_day_label(entry.at_ms, now_millis(), locale),
+      crate::format::history_clock(entry.at_ms)
+    );
+    let meta_rows = if entry.ok {
+      locale.history_rows(entry.rows)
+    } else {
+      locale.text(Text::Failed).to_string()
+    };
+    let source = entry
+      .source
+      .as_deref()
+      .and_then(|path| {
+        std::path::Path::new(path)
+          .file_name()
+          .map(|name| name.to_string_lossy().to_string())
+      })
+      .unwrap_or_default();
+    let sql_for_copy = entry.sql.clone();
+
+    div()
+      // The wrapper is itself absolute and full-size: `left`/`top` on the card resolve against
+      // this element, not against the zero-height flex slot it occupies at the end of the root.
+      //
+      // Clicking the wrapper closes the preview; the card stops that mousedown so clicks on
+      // its buttons are not swallowed first. A sibling backdrop does **not** work here: mouse
+      // dispatch walks by z-index, and the full-size layer took the click before the card.
+      .absolute()
+      .inset_0()
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+          this.history_preview = None;
+          cx.notify();
+        }),
+      )
+      .child(
+        gpui_kit::component::v_flex()
+          .id("history-preview")
+          .absolute()
+          .left(sidebar_width + px(10.))
+          // Top-aligned with the first line of the editor, not with the toolbar: 112 is where
+          // the toolbar ends, the editor's own line box starts 12 px below it (measured on the
+          // running window), so the card's top edge sits exactly on line 1.
+          .top(px(124.))
+          .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+          .w(px(440.))
+          .max_h(px(520.))
+          .overflow_hidden()
+          .rounded(radius)
+          .border_1()
+          .border_color(border)
+          .bg(bg)
+          .shadow_lg()
+          .child(
+            gpui_kit::component::h_flex()
+              .items_center()
+              .justify_between()
+              .h(px(34.))
+              .px_3()
+              .border_b_1()
+              .border_color(border)
+              .child(
+                div()
+                  .text_sm()
+                  .font_weight(FontWeight::SEMIBOLD)
+                  .child(locale.text(Text::PreviewSql)),
+              )
+              .child(
+                gpui_kit::component::h_flex()
+                  .items_center()
+                  .gap_1()
+                  .child(
+                    Button::new("history-preview-copy")
+                      .ghost()
+                      .xsmall()
+                      .icon(Icon::new(IconName::Copy))
+                      .label(locale.text(Text::CopySql))
+                      .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                          sql_for_copy.clone(),
+                        ));
+                        // A 1.5 s pill at the bottom: copy is a moment, not a record.
+                        this.copied_sql = true;
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                          cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1500))
+                            .await;
+                          let _ = this.update(cx, |this, cx| {
+                            this.copied_sql = false;
+                            cx.notify();
+                          });
+                        })
+                        .detach();
+                      })),
+                  )
+                  .child(
+                    Button::new("history-preview-close")
+                      .ghost()
+                      .xsmall()
+                      .icon(Icon::new(IconName::X))
+                      .on_click(cx.listener(|this, _, _, cx| {
+                        this.history_preview = None;
+                        cx.notify();
+                      })),
+                  ),
+              ),
+          )
+          .child(
+            gpui_kit::component::v_flex()
+              .id("history-preview-body")
+              .max_h(px(360.))
+              .overflow_y_scroll()
+              .px_3()
+              .py_3()
+              .child(
+                div()
+                  .w_full()
+                  .whitespace_normal()
+                  .text_size(px(11.5))
+                  .line_height(px(18.))
+                  .font_family(mono.clone())
+                  .text_color(fg)
+                  .child(SharedString::from(entry.sql.clone())),
+              ),
+          )
+          .child(
+            gpui_kit::component::h_flex()
+              .flex_none()
+              .items_center()
+              .gap_2()
+              .h(px(30.))
+              .px_3()
+              .border_t_1()
+              .border_color(border)
+              .text_size(px(10.5))
+              .font_family(mono.clone())
+              .text_color(muted)
+              .child(div().child(SharedString::from(stamp)))
+              .child(div().w(px(2.)).h(px(2.)).rounded(px(1.)).bg(muted))
+              .child(
+                div().child(SharedString::from(crate::format::format_elapsed(
+                  std::time::Duration::from_millis(entry.elapsed_ms),
+                ))),
+              )
+              .child(div().w(px(2.)).h(px(2.)).rounded(px(1.)).bg(muted))
+              .child(
+                div()
+                  .text_color(if entry.ok { muted } else { danger })
+                  .child(SharedString::from(meta_rows)),
+              )
+              .child(div().flex_1())
+              .child(div().min_w_0().truncate().child(SharedString::from(source))),
+          ),
+      )
+      .into_any_element()
+  }
+
+  /// "Clear every recorded run?" confirmation. Clearing is final (there is no undo file), so it
+  /// never happens straight from the menu.
+  fn render_clear_history_confirm(&self, top: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    let theme = cx.theme();
+    let locale = self.app.read(cx).locale;
+    let count = self.app.read(cx).history.len();
+    let (bg, border, fg, muted, radius) = (
+      theme.popover,
+      theme.border,
+      theme.foreground,
+      theme.muted_foreground,
+      theme.radius_lg,
+    );
+
+    div()
+      .absolute()
+      .inset_0()
+      // The dim layer *is* the wrapper: a click anywhere outside the card cancels, and the card
+      // stops its own mousedown so the buttons still get their click.
+      .bg(theme.overlay)
+      .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+          this.confirm_clear_history = false;
+          cx.notify();
+        }),
+      )
+      .child(
+        // A strip only as tall as the card, so it does not stretch the card to full height.
+        div()
+          .absolute()
+          .left_0()
+          .right_0()
+          .top(top)
+          .flex()
+          .justify_center()
+          .child(
+            gpui_kit::component::v_flex()
+              .id("clear-history-card")
+              .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+              .w(px(380.))
+              .gap_2()
+              .p_4()
+              .rounded(radius)
+              .border_1()
+              .border_color(border)
+              .bg(bg)
+              .shadow_lg()
+              .child(
+                div()
+                  .text_sm()
+                  .font_weight(FontWeight::SEMIBOLD)
+                  .text_color(fg)
+                  .child(locale.text(Text::ClearHistoryTitle)),
+              )
+              .child(
+                div()
+                  .text_xs()
+                  .text_color(muted)
+                  .child(locale.history_clear_body(count)),
+              )
+              .child(
+                gpui_kit::component::h_flex()
+                  .justify_end()
+                  .gap_2()
+                  .pt_2()
+                  .child(
+                    Button::new("clear-history-cancel")
+                      .ghost()
+                      .xsmall()
+                      .label(locale.text(Text::Cancel))
+                      .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_clear_history = false;
+                        cx.notify();
+                      })),
+                  )
+                  .child(
+                    Button::new("clear-history-confirm")
+                      .danger()
+                      .xsmall()
+                      .label(locale.text(Text::ClearHistory))
+                      .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirm_clear_history = false;
+                        this.history_preview = None;
+                        this.app.update(cx, |state, cx| {
+                          state.clear_history(cx);
+                          state.push_notice(
+                            NoticeLevel::Info,
+                            NoticeBody::Sentence(Text::HistoryCleared),
+                          );
+                        });
+                        cx.notify();
+                      })),
+                  ),
+              ),
+          ),
+      )
+  }
+
   /// Notification centre panel, anchored above the bell.
   /// Transparent layer under the update panel: a click anywhere outside closes it.
   fn render_update_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1653,6 +2086,14 @@ impl AppRoot {
 
 /// Whether a query tab's editor text differs from the SQL that produced its active result.
 ///
+/// Wall clock in Unix milliseconds, for the history preview's day label.
+fn now_millis() -> i64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|elapsed| elapsed.as_millis() as i64)
+    .unwrap_or(0)
+}
+
 /// One string compare at render time; a stored flag would need every edit path to remember to
 /// set and clear it, and `Tab.sql` is already the single source of truth.
 fn tab_is_dirty(tab: &crate::state::Tab) -> bool {

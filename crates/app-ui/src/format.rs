@@ -279,6 +279,68 @@ pub fn format_elapsed(elapsed: std::time::Duration) -> String {
   }
 }
 
+/// Local wall clock of a history run: `14:02`.
+///
+/// The file stores Unix milliseconds, and the conversion happens here: the list is for humans
+/// sitting in one timezone, and a timestamp that never leaves the process has no business
+/// carrying a zone.
+pub fn history_clock(at_ms: i64) -> String {
+  history_local(at_ms).format("%H:%M").to_string()
+}
+
+/// Day separator above a group of history rows: `今天 12-12` / `昨天 12-11` / `12-09`.
+///
+/// The date rides next to "today" / "yesterday" on purpose: the words are relative to *now*,
+/// and a list that stays open past midnight would otherwise relabel itself with no way to tell
+/// which day a row belongs to.
+pub fn history_day_label(at_ms: i64, now_ms: i64, locale: app_service::Locale) -> String {
+  use app_service::Text;
+  let at = history_local(at_ms).date_naive();
+  let today = history_local(now_ms).date_naive();
+  if at == today {
+    return format!("{} {}", locale.text(Text::Today), at.format("%m-%d"));
+  }
+  if today.pred_opt() == Some(at) {
+    return format!("{} {}", locale.text(Text::Yesterday), at.format("%m-%d"));
+  }
+  at.format("%m-%d").to_string()
+}
+
+/// Unix milliseconds -> local time. A value the clock cannot represent (a hand-edited file can
+/// hold anything) falls back to "now" instead of failing the whole list.
+fn history_local(at_ms: i64) -> chrono::DateTime<chrono::Local> {
+  use chrono::TimeZone as _;
+  chrono::Local
+    .timestamp_millis_opt(at_ms)
+    .single()
+    .unwrap_or_else(chrono::Local::now)
+}
+
+/// Render the whole history as one runnable `.sql` file.
+///
+/// Oldest first, unlike the list: a file is read top to bottom and "what I did that day" only
+/// makes sense in the order it happened. Each statement gets a comment header with its own
+/// duration and row count, and a missing trailing `;` is added - a history export is meant to
+/// be runnable, not to be a byte-for-byte transcript.
+pub fn history_to_sql(entries: &[app_service::HistoryEntry]) -> String {
+  let mut out = String::from("-- Folio · SQL history\n");
+  for entry in entries.iter().rev() {
+    let stamp = history_local(entry.at_ms).format("%Y-%m-%d %H:%M");
+    let failed = if entry.ok { "" } else { " · failed" };
+    out.push_str(&format!(
+      "\n-- {stamp} · {} ms · {} rows{failed}\n",
+      entry.elapsed_ms, entry.rows
+    ));
+    let sql = entry.sql.trim_end();
+    out.push_str(sql);
+    if !sql.ends_with(';') {
+      out.push(';');
+    }
+    out.push('\n');
+  }
+  out
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -287,6 +349,74 @@ mod tests {
 
   fn float_array(values: &[Option<f64>]) -> ArrayRef {
     Arc::new(Float64Array::from(values.to_vec()))
+  }
+
+  /// History rows speak local wall-clock time, and the day header says which day in words
+  /// *and* in numbers - "today" alone goes stale the moment the list outlives midnight.
+  #[test]
+  fn history_rows_show_local_time_and_group_by_day() {
+    use chrono::TimeZone as _;
+    let local = |y, m, d, h, min| {
+      chrono::Local
+        .with_ymd_and_hms(y, m, d, h, min, 0)
+        .single()
+        .expect("本地时间")
+        .timestamp_millis()
+    };
+    let today = local(2026, 12, 12, 14, 2);
+    let yesterday = local(2026, 12, 11, 22, 41);
+    let older = local(2026, 12, 9, 18, 3);
+
+    assert_eq!(history_clock(today), "14:02");
+    assert_eq!(
+      history_day_label(today, today + 3_000, app_service::Locale::ZhHans),
+      "今天 12-12"
+    );
+    assert_eq!(
+      history_day_label(yesterday, today, app_service::Locale::ZhHans),
+      "昨天 12-11"
+    );
+    assert_eq!(
+      history_day_label(older, today, app_service::Locale::ZhHans),
+      "12-09"
+    );
+    assert_eq!(
+      history_day_label(today, today, app_service::Locale::En),
+      "Today 12-12"
+    );
+  }
+
+  /// The export is meant to be runnable: oldest statement first, a comment header per entry,
+  /// and a trailing `;` where the user left one out.
+  #[test]
+  fn history_exports_oldest_first_as_runnable_sql() {
+    use app_service::HistoryEntry;
+    let entries = vec![
+      HistoryEntry {
+        sql: "select 2;".into(),
+        at_ms: 1_700_000_100_000,
+        elapsed_ms: 12,
+        rows: 2,
+        ok: true,
+        ..HistoryEntry::default()
+      },
+      HistoryEntry {
+        sql: "select 1".into(),
+        at_ms: 1_700_000_000_000,
+        elapsed_ms: 5,
+        rows: 1,
+        ok: false,
+        ..HistoryEntry::default()
+      },
+    ];
+
+    let sql = history_to_sql(&entries);
+    let first = sql.find("select 1").expect("旧语句在前");
+    let second = sql.find("select 2").expect("新语句在后");
+    assert!(first < second, "导出文件按时间正序, 与列表相反");
+    assert!(sql.contains("select 1;"), "缺分号要补上");
+    assert!(sql.contains("select 2;"), "已有分号不再重复");
+    assert!(sql.contains("failed"), "失败记录在导出里也要标出来");
   }
 
   #[test]

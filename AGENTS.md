@@ -41,9 +41,10 @@ README 已按 P1/P2 现状重写(含截图), 但验收与架构仍**以代码和
 | `scripts/check-ui-strings.sh` | 用户可见文案必须走 `Text` 目录, 硬编码中文即失败 | 加/改 UI 文案后 |
 
 `app-service` 内部按域拆分, 改哪块一目了然: `db_service.rs`(查询/导出/CSV 导入)、`dialect.rs`
-(数据源描述 + 连接构造 + 缓存键)、`settings.rs`(JSON 配置)、`sql_completion.rs`(补全, 
-纯函数, 922 行是最大单文件)、`sql_format.rs`(格式化 + 剥离分页包装)、`export.rs`(格式与分隔符校验)、
-`error.rs`(`ServiceError`)、`i18n/`(语言解析 + 文案表, 见 `docs/design/0006_i18n.html`).
+(数据源描述 + 连接构造 + 缓存键)、`settings.rs`(JSON 配置)、`history.rs`(执行历史, 独立
+`history.json`)、`sql_completion.rs`(补全, 纯函数, 922 行是最大单文件)、`sql_format.rs`
+(格式化 + 剥离分页包装)、`export.rs`(格式与分隔符校验)、`error.rs`(`ServiceError`)、
+`i18n/`(语言解析 + 文案表, 见 `docs/design/0006_i18n.html`).
 
 `app-ui` 内部: `state.rs` 是状态中心(`AppState` / `DbList` / `TabManager` / `locale`),
 `table_data.rs` 管 `RecordBatch` 与分页簿记, `tree_data.rs` 是树的数据模型(可无窗口单测),
@@ -309,6 +310,26 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **通知只存运行期**: 错误与结果统一 `state.push_notice(level, message)`, 进 `AppState.notices`
   (新→旧, 最多 50 条); `AppRoot` 的状态观察者负责弹 5 秒底部 toast, 状态栏右侧铃铛打开历史面板.
   不要再调 Kit 的 `window.push_notification`, 也不要把通知写进 session.
+- **执行历史是侧栏的第二页(0008)**: 侧栏顶部一个 `数据源 | 历史` 分段(`DbTreeView::panel`,
+  切换时按面板重建搜索框换占位符, 输入内容保留). 历史行 44 px 两行: 等宽 SQL 首行(空白折成
+  一个空格) + `时间 · 耗时 · 行数`, 失败行用红字「失败」而不是红底; 与编辑器当前语句相同的
+  **最新**一条挂 2×18 铜刻线. 手势只读不跑: **单击 = 查看**(浮层显示完整 SQL + 元信息, 可复制,
+  Esc/点空白/✕ 关闭), **双击 = 回填**(填当前查询标签; 活动标签是表或没有标签时开新标签).
+  执行仍然是显式动作(执行按钮 / Ctrl-Enter)——浏览列表里的双击不该对用户的库执行 SQL.
+  列表头 `⋯` 是历史级动作: 清空(二次确认, `confirm_clear_history`)与导出
+  `folio_history_<时间戳>.sql` 到**程序所在目录**(`current_exe().parent()`, 成功走
+  `StatusLine::Exported`). 预览卡的「复制 SQL」只弹 1.5 s 的底部小胶囊(`copied_sql`), **不进**通知中心.
+  预览卡顶边对齐编辑器首行(工具栏底 112 + 编辑器行盒 12 = `top(124)`), 左缘贴侧栏右侧.
+  浮层的写法: 外层 `div().absolute().inset_0()` 自己负责"点空白关闭", 卡片 `cx.stop_propagation()`
+  挡住自己的按下事件; **不要**再加一个全屏兄弟 `div` 当背景板——鼠标命中按 z-index 走, 那个兄弟会把
+  卡片上的点击先吃掉(按钮点不动、卡片一点就关). 另外, 包一层的普通 `div` 零高度、不是定位祖先,
+  卡片会落到窗口外, 所以外层必须也是 `absolute().inset_0()`.
+  数据在 `app-service/src/history.rs`: 独立 `history.json`(与 `settings.json` 同目录, 上限 500,
+  超限丢最旧), **每次执行落地后**写盘(不是退出时), 失败记录保留. 记录点是 `QueryView` 订阅
+  `TableViewEvent::Loaded`(事件带 `elapsed_ms` / `rows`, 失败用墙钟补耗时); SQL 取发起执行时
+  捕获的 `last_run`, 不读完成后可能已被改过的编辑器. `QueryView::set_sql` 必须同时写 `Tab.sql`:
+  `SqlEditor::set_value` 会先把值标成"已同步", 编辑器的 Change 回调因此跳过, 只改编辑器会让
+  session 与铜刻线都停在旧语句.
 
 ## 6. 常见改动配方
 
@@ -410,7 +431,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 原型见 `docs/design/0003_titlebar_menu.html`)、
 自动更新 0007(标题栏入口 + 320 px 七档面板、HTTPS 清单与 semver 比较、流式下载 + minisign 验签、
 安装器交接与退出前落盘、启动 30 s / 每 24 h 的自动检查与失败退避)、
-侧栏分隔线可拖动(200–520 px, 松手把宽度写进 `settings.json`, 重启保持).
+侧栏分隔线可拖动(200–520 px, 松手把宽度写进 `settings.json`, 重启保持)、
+执行历史 0008(侧栏 `数据源 | 历史` 分段、44 px 两行行、单击回填/双击执行、失败留痕、
+独立 `history.json` 上限 500、每次执行落盘).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 
