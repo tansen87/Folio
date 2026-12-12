@@ -78,7 +78,7 @@ impl Connection for DuckDbConnection {
     let sql = format!(
       "select * from information_schema.columns where table_schema='{db}' and table_name='{tbl}'"
     );
-    log::info!("show columns: {}", &sql);
+    log::info!("show columns: {sql}");
     // Inline `query` instead of calling it: `query` takes `op_lock` again, and the lock is not
     // reentrant.
     let _guard = self.op();

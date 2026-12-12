@@ -86,14 +86,13 @@ fn open_with_view(
 
 /// Element id of a grid cell as `test_support` prints it.
 ///
-/// Two shapes: scrollable columns register `table-cell-{row}:{col}`, fixed ones (the `#`
-/// gutter) `table-cell:{row}:{col}`.
+/// gpui-kit 0.13 packs the row and column into one `u64` (`row << 32 | col`) under the single
+/// name `table-cell`, so the fixed `#` gutter and the scrollable columns use the same shape.
 fn cell_id(row: usize, col: usize) -> String {
-  if col == 0 {
-    format!("table-cell:{row}:{col}")
-  } else {
-    format!("table-cell-{row}:{col}")
-  }
+  format!(
+    "NamedInteger(\"table-cell\", {})",
+    ((row as u64) << 32) | col as u64
+  )
 }
 
 /// Element id of a column header (delegate column index, so 0 is the `#` corner).

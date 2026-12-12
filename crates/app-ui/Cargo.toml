@@ -6,7 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-gpui-kit = { version = "=0.11.0", features = [
+gpui-kit = { version = "=0.13.0", features = [
   "component",
   "assets",
   "decimal",
@@ -32,7 +32,7 @@ duckdb = { workspace = true }
 tempfile = "3"
 # 无头窗口测试: 验证 `Ctrl-Enter` 的键位派发路径、拖拽落点这类「只有真实
 # 帧才能观察」的行为.见 `tests/ctrl_enter.rs`.
-gpui-kit = { version = "=0.11.0", features = [
+gpui-kit = { version = "=0.13.0", features = [
   "component",
   "assets",
   "decimal",

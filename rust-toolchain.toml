@@ -1,0 +1,7 @@
+# gpui-kit 0.13 (gpui-pre 0.3.16) calls `str::trim_prefix`, which is stable from
+# Rust 1.100 on. An older compiler fails inside the proc-macro crate with E0658
+# before any Folio code is looked at, so the toolchain is pinned here rather than
+# left to whatever `rustup default` happens to be.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

@@ -1,6 +1,8 @@
 [workspace]
 members = ["crates/datasource", "crates/app-service", "crates/app-ui", "crates/folio"]
 resolver = "2"
+# gpui-kit 0.13 needs `str::trim_prefix`, stable from 1.100 - see rust-toolchain.toml, which is
+# what actually selects the compiler (`[workspace]` has no `rust-version` key).
 
 [profile.release]
 codegen-units = 1 # Allows LLVM to perform better optimization.
@@ -17,8 +19,12 @@ opt-level = 2
 [workspace.dependencies]
 async-trait = "^0.1.92"
 anyhow = "^1.0.105"
+# duckdb is pinned to 1.10506.1 below, and that crate builds its result reader on
+# arrow 58 - a 60.x here compiles but produces two RecordBatch types that cannot
+# be passed to each other (E0271/E0308 in `dialect/duckdb`). Bump arrow only
+# together with duckdb.
 arrow = { version = "^58", features = ["prettyprint", "csv"] }
-chrono = "^0.4"
+chrono = "^0.4.46"
 chrono-tz = "^0.10.4"
 duckdb = { version = "=1.10506.1", features = [
     "extensions-full",
@@ -28,10 +34,11 @@ futures-util = "^0.3.34"
 glob = "^0.3.4"
 itertools = "^0.15.0"
 log = "^0.4.35"
-minisign-verify = "0.3"
+minisign-verify = "0.3.2"
 pollster = "^1.0.3"
 thiserror = "^2"
 dirs = "^6"
+# Same constraint as `arrow`: parquet's RecordBatch must be duckdb's.
 parquet = "^58"
 regex = "^1.13.2"
 rust_decimal = "^1.43.0"
@@ -40,12 +47,16 @@ semver = "^1"
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
 sys-locale = "0.3"
-sqlparser = { version = "^0.62.0", features = ["json_example"] }
-sqlformat = "^0.5"
-time = "^0.3"
-tokio = { version = "^1.49", features = ["macros", "test-util"] }
+sqlparser = { version = "^0.64.0", features = ["json_example"] }
+sqlformat = "^0.5.1"
+time = "^0.3.55"
+tokio = { version = "^1.54.2", features = ["macros", "test-util"] }
 nanoid = "^0.5.0"
 url = "^2.5.9"
 uuid = { version = "^1.29.3", features = ["v4"] }
-ureq = { version = "^3.5.2", default-features = false, features = ["rustls"] }
+# Pinned below 3.6: ureq 3.6's `rustls` feature selects the aws-lc-rs provider,
+# and aws-lc-sys needs NASM on Windows to assemble its crypto. 3.5.x stays on
+# ring, so the build needs no assembler. Raise this only together with a NASM
+# step in CI.
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
 walkdir = "^2.5.1"

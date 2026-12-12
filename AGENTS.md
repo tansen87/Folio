@@ -169,6 +169,14 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+工具链由 `rust-toolchain.toml` 选 `stable`, **必须 ≥ 1.100**: `gpui-kit 0.13` 依赖的
+`gpui-pre-macros 0.3.16` 用了 `str::trim_prefix`, 老编译器会在 proc-macro 里报 E0658,
+连 Folio 自己的代码都轮不到编译(`rustup update stable` 即可)。
+
+两条依赖约束不要顺手放开, 否则编译期就失败: `arrow`/`parquet` 必须跟着 `duckdb`(它读
+arrow 58, 装成 60 会出现两个 `RecordBatch` 类型, E0271); `ureq` 固定在 `=3.5.2`, 3.6 的
+`rustls` 特性改用 aws-lc-rs, 而在 Windows 上编 `aws-lc-sys` 需要 NASM。
+
 启动时的环境变量: 
 
 | 变量 | 作用 |

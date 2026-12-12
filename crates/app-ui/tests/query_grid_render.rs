@@ -160,7 +160,7 @@ fn query_result_rows_are_laid_out(cx: &mut gpui_kit::TestAppContext) {
       let name = format!("{:?}", snapshot.path().last());
       if name.contains("table-inner") {
         inner_height = snapshot.bounds().size.height;
-      } else if name.contains("table-cell-") {
+      } else if name.contains("table-cell") {
         cell_heights.push(snapshot.bounds().size.height);
       }
     }

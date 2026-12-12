@@ -73,10 +73,10 @@ impl DuckDbSyncConnection {
 
   pub fn drop_table(&self, table: &str) -> Result<()> {
     let sql = format!("DROP VIEW IF EXISTS {table}");
-    log::warn!("drop: {}", &sql);
+    log::warn!("drop: {sql}");
     self.inner.execute(&sql, [])?;
     let sql = format!("DROP TABLE IF EXISTS {table}");
-    log::warn!("drop: {}", &sql);
+    log::warn!("drop: {sql}");
     self.inner.execute(&sql, [])?;
     Ok(())
   }

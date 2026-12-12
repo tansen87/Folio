@@ -78,6 +78,8 @@ fn main() {
           ..Default::default()
         }
       };
+      // `open_window` hands back a task now: run it to completion and log a failure, which is
+      // all the old `.expect` could do here - there is no App handle to panic into a dialog.
       gpui_kit::open_window(window_options, cx, move |window, cx| {
         match mode.as_deref() {
           // Unset -> the P1 main window.
@@ -121,7 +123,7 @@ fn main() {
           }
         }
       })
-      .expect("failed to open window");
+      .detach_and_log_err(cx);
 
       // The custom shell already paints its own edges; Windows' accent frame would add a
       // 1px blue line on the left / right / bottom, so collapse the non-client area.

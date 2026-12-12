@@ -166,7 +166,7 @@ pub fn detect_separator(path: &str) -> anyhow::Result<u8> {
 
   let mut lines_iter = reader.lines();
 
-  let seg_symbols = [b';', b',', b'\t', b'|', b'^'];
+  let seg_symbols = *b";,\t|^";
   let mut separators_count: HashMap<u8, usize> = seg_symbols.iter().map(|&c| (c, 0)).collect();
   let mut max_count = 0;
   let mut separator = b',';

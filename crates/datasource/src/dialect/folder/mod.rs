@@ -72,7 +72,7 @@ impl Connection for FolderConnection {
     } else {
       String::new()
     };
-    log::info!("show columns: {}", &sql);
+    log::info!("show columns: {sql}");
     self.query(&sql, 0, 0).await
   }
 
@@ -151,7 +151,7 @@ impl Connection for FolderConnection {
     if sql.is_empty() {
       return Err(anyhow::anyhow!("file does not exist"));
     }
-    log::info!("show columns: {}", &sql);
+    log::info!("show columns: {sql}");
 
     let describe = format!("SELECT * FROM (DESCRIBE {sql})");
     let res = self.query(&describe, 0, 0).await;
