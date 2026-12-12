@@ -73,20 +73,40 @@ pub fn count_matches(entries: &[HistoryEntry], query: &str) -> usize {
   entries.iter().filter(|entry| matches(entry, query)).count()
 }
 
-/// Reads and writes `history.json`. No gpui, no window: usable from tests.
+/// File name of the history list, written next to the executable.
+pub const HISTORY_FILE_NAME: &str = "folio_execute_history.json";
+
+/// Reads and writes [`HISTORY_FILE_NAME`]. No gpui, no window: usable from tests.
 #[derive(Debug, Clone)]
 pub struct HistoryService {
   path: PathBuf,
 }
 
 impl HistoryService {
-  /// The file that sits next to the settings file (`<config>/folio/history.json`).
+  /// The folder the running binary lives in, or `.` when the exe path is unavailable.
   ///
-  /// Derived from the settings path so a test that points settings at a temp file also gets a
-  /// temp history, instead of writing into the developer's own config.
-  pub fn next_to(settings_path: &Path) -> Self {
+  /// History is per-copy-of-the-app rather than per-user: it is a scratch list of what this
+  /// Folio did, and keeping it beside the exe (like the `.sql` export) means the whole record
+  /// travels with the app and is gone when the folder is. A read-only install folder makes the
+  /// save fail, which is logged and otherwise harmless - the panel keeps working for the
+  /// session.
+  pub fn app_dir() -> PathBuf {
+    std::env::current_exe()
+      .ok()
+      .and_then(|exe| exe.parent().map(Path::to_path_buf))
+      .unwrap_or_else(|| PathBuf::from("."))
+  }
+
+  /// `folio_execute_history.json` beside the executable.
+  pub fn in_app_dir() -> Self {
+    Self::in_dir(&Self::app_dir())
+  }
+
+  /// The history file inside `dir`. Tests point this at a temp folder so they never touch the
+  /// developer's own build directory.
+  pub fn in_dir(dir: &Path) -> Self {
     Self {
-      path: settings_path.with_file_name("history.json"),
+      path: dir.join(HISTORY_FILE_NAME),
     }
   }
 
@@ -225,11 +245,13 @@ mod tests {
     assert!(!svc.load()[0].ok);
   }
 
-  /// History lives beside the settings file, so a temp settings path keeps tests out of the
-  /// developer's real config directory.
+  /// The list sits in the app folder under its own name, not in the per-user config folder.
   #[test]
-  fn history_sits_next_to_settings() {
-    let svc = HistoryService::next_to(Path::new("/tmp/folio/settings.json"));
-    assert_eq!(svc.path(), Path::new("/tmp/folio/history.json"));
+  fn history_file_is_named_and_placed_for_the_app_folder() {
+    let svc = HistoryService::in_dir(Path::new("/tmp/folio"));
+    assert_eq!(
+      svc.path(),
+      Path::new("/tmp/folio/folio_execute_history.json")
+    );
   }
 }

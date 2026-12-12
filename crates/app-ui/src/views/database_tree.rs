@@ -139,7 +139,7 @@ pub enum TreeRequest {
   FillSql(String),
   /// Open the "clear every record" confirmation.
   ClearHistory,
-  /// Write the whole history to `history.sql` beside `history.json`.
+  /// Write the whole history to `folio_history_<stamp>.sql` beside the app.
   ExportHistory,
 }
 

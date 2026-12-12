@@ -670,7 +670,8 @@
   <h2>落地 <span>按现有模块接，不新开面板</span></h2>
   <ul class="plain">
     <li><b>数据</b>：每次执行落地落一条 <code>HistoryEntry</code>——SQL 原文、数据源 path、时间、
-      耗时、行数、成功/失败。存独立的 <code>history.json</code>，上限 500，超出丢最旧；每次执行后落盘。</li>
+      耗时、行数、成功/失败。存程序所在目录的 <code>folio_execute_history.json</code>，上限 500，
+      超出丢最旧；每次执行后落盘，与导出文件同一处。</li>
     <li><b>视图</b>：<code>views/database_tree.rs</code> 里加一页（<code>SidebarPanel</code>），顶部是
       <code>数据源 / 历史</code> 分段，搜索框按面板换占位符；面板选择只活在视图里，不落盘。</li>
     <li><b>手势</b>：单击 = 查看（浮层显示完整 SQL，可复制，Esc / 点空白 / ✕ 关闭，顶边与编辑器首行齐平）；
@@ -688,7 +689,8 @@
     <li>侧栏切到「历史」再切回「数据源」，树的展开状态、当前数据源铜刻线都不变。</li>
     <li>单击一条：浮层显示完整 SQL 与元信息，编辑器<b>不变</b>；Esc / 点空白 / ✕ 都能关掉。</li>
     <li>双击一条：编辑器出现同一段 SQL，行号铜色跟着走，铜刻线只有一条，<b>不执行</b>。</li>
-    <li><code>⋯</code> 里「清空历史」先出二次确认，确认后列表空、<code>history.json</code> 变成 <code>[]</code>；
+    <li><code>⋯</code> 里「清空历史」先出二次确认，确认后列表空、<code>folio_execute_history.json</code> 变成
+      <code>[]</code>；
       「导出为 .sql」在程序目录落下 <code>folio_history_&lt;时间戳&gt;.sql</code>，状态栏显示落点。</li>
     <li>点卡片上的按钮只做按钮的事（复制 / ✕ / 清空），不会因为点到卡片就关掉浮层。</li>
     <li>拖侧栏到 200 与 520，SQL 首行都只截断、不换行；44 px 行高不变。</li>

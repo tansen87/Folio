@@ -168,7 +168,8 @@ pub struct AppRoot {
 
 impl AppRoot {
   pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-    Self::with_settings(SettingsService::with_default_path(), window, cx)
+    let app = cx.new(AppState::new);
+    Self::from_state(app, window, cx)
   }
 
   /// Switch the UI language (title-bar menu; also the entry the switch tests use).
@@ -201,7 +202,14 @@ impl AppRoot {
     cx: &mut Context<Self>,
   ) -> Self {
     let app = cx.new(|cx| AppState::with_settings_service(settings_service, cx));
+    Self::from_state(app, window, cx)
+  }
 
+  /// Everything after the state exists: theme, tree, the rest of the chrome.
+  ///
+  /// Split out so `new` (history beside the exe) and `with_settings` (history in the test's own
+  /// folder) share one wiring path instead of duplicating it.
+  fn from_state(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
     // Apply the saved theme preference once at startup.
     let preference = app.read(cx).settings.theme;
     theme::apply(preference, Some(window), cx);

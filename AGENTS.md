@@ -42,7 +42,7 @@ README 已按 P1/P2 现状重写(含截图), 但验收与架构仍**以代码和
 
 `app-service` 内部按域拆分, 改哪块一目了然: `db_service.rs`(查询/导出/CSV 导入)、`dialect.rs`
 (数据源描述 + 连接构造 + 缓存键)、`settings.rs`(JSON 配置)、`history.rs`(执行历史, 独立
-`history.json`)、`sql_completion.rs`(补全, 纯函数, 922 行是最大单文件)、`sql_format.rs`
+`folio_execute_history.json`)、`sql_completion.rs`(补全, 纯函数, 922 行是最大单文件)、`sql_format.rs`
 (格式化 + 剥离分页包装)、`export.rs`(格式与分隔符校验)、`error.rs`(`ServiceError`)、
 `i18n/`(语言解析 + 文案表, 见 `docs/design/0006_i18n.html`).
 
@@ -324,8 +324,11 @@ cargo clippy --workspace --all-targets -- -D warnings
   挡住自己的按下事件; **不要**再加一个全屏兄弟 `div` 当背景板——鼠标命中按 z-index 走, 那个兄弟会把
   卡片上的点击先吃掉(按钮点不动、卡片一点就关). 另外, 包一层的普通 `div` 零高度、不是定位祖先,
   卡片会落到窗口外, 所以外层必须也是 `absolute().inset_0()`.
-  数据在 `app-service/src/history.rs`: 独立 `history.json`(与 `settings.json` 同目录, 上限 500,
-  超限丢最旧), **每次执行落地后**写盘(不是退出时), 失败记录保留. 记录点是 `QueryView` 订阅
+  数据在 `app-service/src/history.rs`: 独立 `folio_execute_history.json`(**程序所在目录**,
+  与导出 `.sql` 同一处, 不是 `%APPDATA%`; 上限 500,
+  超限丢最旧), **每次执行落地后**写盘(不是退出时), 失败记录保留. 目录只在 `AppState::new`
+  里取 `HistoryService::app_dir()`, `with_settings_service`(测试入口)改放设置文件旁边, 否则
+  headless 测试会往 `target/debug` 里写; 装到只读目录时保存失败只记日志, 面板当次会话照常可用. 记录点是 `QueryView` 订阅
   `TableViewEvent::Loaded`(事件带 `elapsed_ms` / `rows`, 失败用墙钟补耗时); SQL 取发起执行时
   捕获的 `last_run`, 不读完成后可能已被改过的编辑器. `QueryView::set_sql` 必须同时写 `Tab.sql`:
   `SqlEditor::set_value` 会先把值标成"已同步", 编辑器的 Change 回调因此跳过, 只改编辑器会让
@@ -432,8 +435,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 自动更新 0007(标题栏入口 + 320 px 七档面板、HTTPS 清单与 semver 比较、流式下载 + minisign 验签、
 安装器交接与退出前落盘、启动 30 s / 每 24 h 的自动检查与失败退避)、
 侧栏分隔线可拖动(200–520 px, 松手把宽度写进 `settings.json`, 重启保持)、
-执行历史 0008(侧栏 `数据源 | 历史` 分段、44 px 两行行、单击回填/双击执行、失败留痕、
-独立 `history.json` 上限 500、每次执行落盘).
+执行历史 0008(侧栏 `数据源 | 历史` 分段、44 px 两行行、单击查看/双击回填、失败留痕、
+独立 `folio_execute_history.json` 上限 500、每次执行落盘、导出到程序目录).
 
 **未实现(文档已规划, 代码里没有, 别以为是自己漏看)**: 
 

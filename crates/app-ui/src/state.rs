@@ -613,8 +613,9 @@ pub struct AppState {
   pub notices: Vec<Notice>,
   /// Executed statements, newest first (design 0008).
   ///
-  /// Not part of `settings`: it lives in its own `history.json` and is written after every run,
-  /// so a SQL statement never ends up in the hand-editable configuration file.
+  /// Not part of `settings`: it lives in its own `folio_execute_history.json` beside the
+  /// executable and is written after every run, so a SQL statement never ends up in the
+  /// hand-editable configuration file.
   pub history: Vec<HistoryEntry>,
   history_service: HistoryService,
   next_notice_id: u64,
@@ -623,20 +624,36 @@ pub struct AppState {
 
 impl AppState {
   pub fn new(cx: &mut Context<Self>) -> Self {
-    Self::with_settings_service(SettingsService::with_default_path(), cx)
+    Self::with_history(
+      SettingsService::with_default_path(),
+      HistoryService::in_app_dir(),
+      cx,
+    )
   }
 
   /// Same, with the settings file chosen by the caller.
   ///
   /// Exists so the startup language can be tested against a known file instead of the
-  /// developer's own `settings.json`.
-  pub fn with_settings_service(settings_service: SettingsService, _cx: &mut Context<Self>) -> Self {
+  /// developer's own `settings.json`. History follows the settings folder here (a temp dir in
+  /// tests) rather than the running binary's folder, which would be `target/debug`.
+  pub fn with_settings_service(settings_service: SettingsService, cx: &mut Context<Self>) -> Self {
+    let dir = settings_service
+      .path()
+      .parent()
+      .map(std::path::Path::to_path_buf)
+      .unwrap_or_else(|| std::path::PathBuf::from("."));
+    Self::with_history(settings_service, HistoryService::in_dir(&dir), cx)
+  }
+
+  /// The real constructor: settings, plus wherever history is supposed to live.
+  fn with_history(
+    settings_service: SettingsService,
+    history_service: HistoryService,
+    _cx: &mut Context<Self>,
+  ) -> Self {
     let settings = settings_service.load();
     // Resolve once: "follow system" is a startup decision, not a per-frame query (design §9).
     let locale = settings.language.resolve();
-    // Derived from the settings path so tests with a temp settings file also write history to
-    // that temp directory, not into the developer's real config folder.
-    let history_service = HistoryService::next_to(settings_service.path());
     let history = history_service.load();
 
     Self {
@@ -656,7 +673,7 @@ impl AppState {
     }
   }
 
-  /// Record one finished run (design 0008), newest first, then write `history.json`.
+  /// Record one finished run (design 0008), newest first, then write the history file.
   ///
   /// Persisting after every run - rather than only on quit - is what makes the list survive a
   /// crash or a kill from the task manager. The file is capped at
@@ -683,17 +700,20 @@ impl AppState {
     cx.notify();
   }
 
-  /// Write every statement to `folio_history_<timestamp>.sql`, next to the running executable.
+  /// Write every statement to `folio_history_<timestamp>.sql`, in the same folder as the
+  /// history file (the executable's own directory).
   ///
   /// A fixed sibling of the binary rather than a save dialog: the export is a whole-session
-  /// dump with no per-run options, the status bar states where it landed, and putting it where
-  /// the user launched the app from means they can find it without hunting through `%APPDATA%`.
+  /// dump with no per-run options, the status bar states where it landed, and putting it next
+  /// to the app means the user can find it without hunting through `%APPDATA%`.
   /// The timestamp keeps consecutive exports from overwriting each other.
   pub fn export_history(&self) -> std::io::Result<std::path::PathBuf> {
-    let dir = std::env::current_exe()
-      .ok()
-      .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-      .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let dir = self
+      .history_service
+      .path()
+      .parent()
+      .map(std::path::Path::to_path_buf)
+      .unwrap_or_else(HistoryService::app_dir);
     let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
     let path = dir.join(format!("folio_history_{stamp}.sql"));
     std::fs::write(&path, crate::format::history_to_sql(&self.history))?;
@@ -1072,7 +1092,7 @@ mod tests {
     assert_eq!(status.text(locale), "Ready");
   }
 
-  /// A finished run lands in `history.json` next to the settings file, newest first.
+  /// A finished run lands in the history file (temp folder in this test), newest first.
   ///
   /// The point of the test is the wiring, not the file format (`app-service` covers that):
   /// recording through `AppState` has to reach disk, or the panel forgets everything on restart.
@@ -1119,7 +1139,7 @@ mod tests {
     });
     assert_eq!(sqls, vec!["update orders set x = 1", "select 1"]);
 
-    let reloaded = app_service::HistoryService::next_to(&settings_path).load();
+    let reloaded = app_service::HistoryService::in_dir(dir.path()).load();
     assert_eq!(reloaded.len(), 2, "每次执行都要落盘, 崩溃才不丢历史");
     assert!(!reloaded[0].ok, "失败记录也保留");
   }
